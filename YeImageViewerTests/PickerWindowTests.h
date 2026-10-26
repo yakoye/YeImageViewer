@@ -255,10 +255,15 @@ inline int runPickerWindowProbe(const std::filesystem::path& viewer,const std::f
             break;
         }
         const auto sequence=GetClipboardSequenceNumber();
-        if(cycle%2) SendMessageW(overlay,WM_RBUTTONDOWN,0,0);
+        if(cycle%2) {
+            SendMessageW(overlay,WM_RBUTTONDOWN,0,0);
+            check("right button down keeps overlay until release",IsWindow(overlay));
+            SendMessageW(overlay,WM_RBUTTONUP,0,0);
+        }
         else if(cycle==2)physicalKey(VK_ESCAPE);else SendMessageW(overlay,WM_KEYDOWN,VK_ESCAPE,0);
         for(int i=0;i<200 && IsWindow(overlay);++i) Sleep(10);
         check("cancel removes overlay without clipboard write",!IsWindow(overlay) && sequence==GetClipboardSequenceNumber());
+        check("cancel does not open viewer context menu",!find(L"#32768"));
         // 窗口销毁先于创建线程释放全部GDI；必须等待真实会话结束，不能抢在析构中测量。
         bool workerIdle=false;
         for(int i=0;i<300&&!workerIdle;++i){const auto state=readWindowProbe(probe);workerIdle=state.contains("screenPickerBusy")&&state.at("screenPickerBusy")==0;if(!workerIdle)Sleep(10);}

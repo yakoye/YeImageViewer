@@ -7578,6 +7578,7 @@ int WINAPI wWinMain(
         LocalFree(arguments);CoUninitialize();return okay?0:2;
     }
     if(arguments&&argumentCount==3&&std::wstring_view(arguments[1])==L"--color-panel-offscreen-selftest"){
+        GlobalVar::settingPath=(std::filesystem::absolute(arguments[2]).parent_path()/L"YeImageViewer.db").wstring();
         bool okay=false;try{okay=ScreenColorWindow::offscreenSelfTest();std::ofstream report(std::filesystem::path(arguments[2]),std::ios::binary);report<<ScreenColorWindow::diagnostics();}catch(...){}
         LocalFree(arguments);CoUninitialize();return okay?0:2;
     }
