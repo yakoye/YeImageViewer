@@ -27,6 +27,8 @@ inline constexpr int LOGICAL_GAP_BELOW = 6;
 constexpr int scaled(int logical, int dpi) {
     return logical * dpi / 96;
 }
+// 测量和布局都使用物理像素；不能再次除以 DPI。
+constexpr int measuredTextWidth(int physicalWidth,int dpi){return physicalWidth+scaled(2,dpi);}
 
 // 信息条贴在画布左上角，宽度由文字宽度决定，最宽不超过画布的一半——
 // 再长就会横穿整个画面，比没有还碍眼，超出部分交给绘制方省略。

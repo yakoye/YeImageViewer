@@ -1,5 +1,6 @@
 #include "D3D11App.h"
 #include "StartupTrace.h"
+#include "SlideshowPolicy.h"
 #include "BackgroundPolicy.h"
 #include "MonitorPlacement.h"
 #include "FramePacingPolicy.h"
@@ -832,6 +833,15 @@ HMENU D3D11App::CreateContextMenu(HWND hwnd) {
     }
     AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::saveImageCopy,
         trW(L"保存旋转/镜像后的副本…", L"Save rotated/mirrored copy…", L"儲存旋轉/鏡像後的副本…"));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::saveImageOriginal,
+        trW(L"保存旋转/镜像到原图",L"Save rotation/mirror to original",L"儲存旋轉/鏡像至原圖"));
+    const auto slideshowMenu=CreatePopupMenu();
+    for(size_t i=0;i<SlideshowPolicy::INTERVAL_SECONDS.size();++i){
+        const int seconds=SlideshowPolicy::INTERVAL_SECONDS[i];
+        const auto caption=std::to_wstring(seconds)+trW(L" 秒",L" seconds",L" 秒");
+        AppendMenuW(slideshowMenu,MF_STRING|(GlobalVar::settingParameter.pptTimeout==seconds?MF_CHECKED:0),UINT(ContextMenu::slideshowIntervalFirst)+i,caption.c_str());
+    }
+    AppendMenuW(hMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(slideshowMenu),trW(L"幻灯片播放间隔",L"Slideshow interval",L"投影片播放間隔"));
     const auto* app=reinterpret_cast<D3D11App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(app && app->CanBrowseLayers()) AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::psdLayers,
         trW(L"图层与通道", L"Layers and channels", L"圖層與通道"));

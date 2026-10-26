@@ -12,7 +12,7 @@ namespace ViewerOptions {
 inline constexpr std::size_t STORAGE_BASE = 256;
 inline constexpr std::size_t SLOT_COUNT = 16;
 inline constexpr uint32_t STORAGE_MAGIC = 0x564F5054u; // "VOPT"
-inline constexpr uint32_t STORAGE_VERSION = 5;
+inline constexpr uint32_t STORAGE_VERSION = 6;
 
 inline constexpr std::size_t MAGIC_INDEX = STORAGE_BASE + 0;
 inline constexpr std::size_t VERSION_INDEX = STORAGE_BASE + 1;
@@ -30,6 +30,7 @@ inline constexpr std::size_t FULLSCREEN_INFO_INDEX = STORAGE_BASE + 9;
 inline constexpr std::size_t RIGHT_DRAG_INDEX = STORAGE_BASE + 10; // 0关闭/1上放大/2反转
 inline constexpr std::size_t RIGHT_DRAG_SENSITIVITY = STORAGE_BASE + 11;
 inline constexpr std::size_t TRANSFORM_SAVE_HINT = STORAGE_BASE + 12;
+inline constexpr std::size_t INFO_TEXT_ONLY = STORAGE_BASE + 13;
 
 enum class DoubleClickAction : uint32_t {
     ToggleFullscreen = 0,
@@ -108,6 +109,7 @@ inline void reset(uint32_t* storage, std::size_t count) {
     storage[LIVE_PHOTO_SOUND_INDEX] = DEFAULT_LIVE_PHOTO_SOUND ? 1u : 0u;
     storage[FULLSCREEN_INFO_INDEX] = DEFAULT_FULLSCREEN_INFO ? 1u : 0u;
     storage[RIGHT_DRAG_INDEX]=0;storage[RIGHT_DRAG_SENSITIVITY]=9;storage[TRANSFORM_SAVE_HINT]=1;
+    storage[INFO_TEXT_ONLY]=0;
 }
 
 inline void initialize(uint32_t* storage, std::size_t count) {
@@ -132,6 +134,7 @@ inline void initialize(uint32_t* storage, std::size_t count) {
     if (version < 4)
         storage[FULLSCREEN_INFO_INDEX] = DEFAULT_FULLSCREEN_INFO ? 1u : 0u;
     if(version<5){storage[RIGHT_DRAG_INDEX]=0;storage[RIGHT_DRAG_SENSITIVITY]=9;storage[TRANSFORM_SAVE_HINT]=1;}
+    if(version<6||storage[INFO_TEXT_ONLY]>1)storage[INFO_TEXT_ONLY]=0;
     storage[VERSION_INDEX] = STORAGE_VERSION;
     if(storage[RIGHT_DRAG_INDEX]>2)storage[RIGHT_DRAG_INDEX]=0;
     if(storage[RIGHT_DRAG_SENSITIVITY]>19)storage[RIGHT_DRAG_SENSITIVITY]=9;

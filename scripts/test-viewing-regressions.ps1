@@ -199,14 +199,14 @@ function Set-Option([int]$Row,[int]$Option,[int]$Slot,[string]$Field='') {
         Start-Sleep -Milliseconds 50
     } while ([DateTime]::UtcNow -lt $deadline)
     if ($settings -eq [IntPtr]::Zero) { throw '设置窗口未打开' }
-    $counts = @(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,20,2,20)
+    $counts = @(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,20,2,20,3,20,2,2)
     $naturalY = 52 + 216 + $Row*48 + 19
     $steps = [Math]::Max(0,[int][Math]::Ceiling(($naturalY-500)/72.0))
     for ($step=0; $step -lt $steps; $step++) { Message $settings 0x020A 4287102976 }
     $scale = [ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
     $cell = [Math]::Floor(406/$counts[$Row])
     $x = [int][Math]::Round((176 + $cell*($Option+0.5))*$scale)
-    if($Row -eq 24 -or $Row -eq 26) {$x=[int][Math]::Round((188 + [Math]::Round(315*$Option/19))*$scale)}
+    if($Row -in 24,26,28) {$x=[int][Math]::Round((188 + [Math]::Round(315*$Option/19))*$scale)}
     $y = [int][Math]::Round(($naturalY-$steps*72)*$scale)
     Click $settings $x $y
     if ($InertiaOnly -and $Row -eq 26 -and $Option -eq 4) {
@@ -363,7 +363,10 @@ function Test-PsdDock {
     $s=Start-Viewer $fixture
     $s=Wait-State {param($v) $v.layerEntry -eq '1' -and $v.contextLayers -eq '1'} '实际图层能力检测未完成'
     Assert-True ($s.contextTools -eq '0') '多图层文档直接提供图层入口，不经过轻工具中转'
-    Command 1402
+    $entryPoint=([int]$s.layerButtonX -band 65535) -bor (([int]$s.layerButtonY -band 65535) -shl 16)
+    Message $window 0x0200 0 $entryPoint
+    $s=Wait-State {param($v) $v.toolbarVisible -eq '1'} '鼠标移入图层按钮未保留工具栏'
+    Click $window ([int]$s.layerButtonX) ([int]$s.layerButtonY)
     Start-Sleep -Milliseconds 300
     Assert-True ([ViewingRegressionNative]::Find($process.Id,'YeImageViewer.PsdLayers') -eq [IntPtr]::Zero) 'PSD菜单只打开主窗口面板，不创建旧图层弹窗'
     $s=Wait-State {param($v) $v.dockOpen -eq '1' -and $v.dockBusy -eq '0' -and $v.dockLayers -eq '3'} 'PSD停靠面板未完成索引'
@@ -616,9 +619,9 @@ function Open-PanPopover {
 }
 function Set-Pan([int]$Level = -1) {
     $s=Open-PanPopover
-    if ($Level -lt 0) {
+    if ($Level -lt 0 -and $s.panMode -ne '0') {
         Click $window ([int]((Number $s 'panAutoX')+(Number $s 'panAutoW')/2)) ([int]((Number $s 'panAutoY')+(Number $s 'panAutoH')/2))
-    } else {
+    } elseif ($Level -ge 0) {
         Click $window ([int]((Number $s 'panTrackX')+(Number $s 'panTrackW')*$Level/11)) ([int]((Number $s 'panTrackY')+(Number $s 'panTrackH')/2))
     }
     Message $window 0x0100 0x1B
@@ -669,6 +672,18 @@ function Test-ResidualPan {
 
 function Test-SensitivitySliders {
     $s=Set-Option 12 0 323
+    $s=Open-PanPopover
+    foreach($prefix in @('panAuto','inertiaToggle')){
+        $field=if($prefix -eq 'panAuto'){'panMode'}else{'inertiaEnabled'}
+        for($repeat=0;$repeat -lt 4;$repeat++){
+            $expected=1-[int]$s[$field]
+            Click $window ([int]((Number $s ($prefix+'X'))+(Number $s ($prefix+'W'))/2)) ([int]((Number $s ($prefix+'Y'))+(Number $s ($prefix+'H'))/2))
+            $s=Wait-State {param($v) [int]$v[$field] -eq $expected} ('开关点击未生效：'+$field)
+            Assert-True ($s.panPopover -eq '1') ('连续点击'+$field+'每次均切换，弹层保持打开')
+        }
+    }
+    Message $window 0x0100 0x1B
+    $s=Wait-State {param($v) $v.panPopover -eq '0'} '开关验收后弹层未关闭'
     foreach($kind in @(1,2)) {
         $prefix=if($kind -eq 1){'autoSensitivity'}else{'inertiaSensitivityTrack'}
         $field=if($kind -eq 1){'panSensitivity'}else{'inertiaSensitivity'}
@@ -1148,7 +1163,7 @@ function Test-ShortcutAudit {
         if($name -and $name -ne 'Count') {$actionNumbers[$name]=$number; $number++}
     }
     $rows=@([regex]::Matches($settingSource,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
-    Assert-True ($rows.Count -eq 35 -and $actionNumbers.Count -eq 35 -and (@($rows | Select-Object -Unique).Count -eq 35)) '快捷键审计清单覆盖全部生产界面动作且无重复'
+    Assert-True ($rows.Count -eq 36 -and $actionNumbers.Count -eq 36 -and (@($rows | Select-Object -Unique).Count -eq 36)) '快捷键审计清单覆盖全部生产界面动作且无重复'
     for($bindingIndex=0;$bindingIndex -lt $rows.Count;$bindingIndex++) {
         $settings=Open-ShortcutSettings
         $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
@@ -1219,11 +1234,15 @@ function Test-ShortcutAudit {
 }
 
 function Test-SettingsAudit {
-    $counts=@(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,20,2,20)
+    Command 1505
+    $s=Wait-State {param($v) $v.slideshowSeconds -eq '15'} '幻灯片15秒选项未生效'
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.slideshowSeconds -eq '15') '幻灯片间隔退出重启后保留'
+    $counts=@(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,20,2,20,3,20,2,2)
     $fields=@('settingSwitchAnimation','settingTheme','settingLanguage','settingRightClick',
         'pref325','pref259','pref258','pref261','pref263','pref262','pref264','pref265',
         'pref323','pref324','pref322','pref326','pref327','pref328','pref329','pref330',
-        'pref331','pref332','pref333','pref334','pref356','pref362','pref363')
+        'pref331','pref332','pref333','pref334','pref356','pref362','pref363','pref266','pref267','pref268','pref269')
     $checks=@('settingRotateAnimation','settingZoomAnimation','settingDeleteConfirm','settingColor',
         'settingActualPreferred','settingRememberMonitor')
     $report=[Collections.Generic.List[object]]::new()

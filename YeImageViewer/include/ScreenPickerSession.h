@@ -248,7 +248,7 @@ private:
         // DwmFlush 同步合成，不靠某个像素颜色猜窗口是否已消失。
         const bool okay = capture();
         if (!okay) status = trW(L"桌面读取失败 · F5 重试 / Esc 退出", L"Capture failed · F5 retry / Esc exit", L"桌面讀取失敗 · F5 重試 / Esc 結束");
-        else status.clear();
+        else status=trW(L"已更新屏幕快照；取色历史未改变",L"Snapshot refreshed; history unchanged",L"已更新螢幕快照；取色歷史未變更");
         for (auto& m : monitors) {ShowWindow(m->window, SW_SHOWNOACTIVATE);InvalidateRect(m->window,nullptr,FALSE);}
         if (!monitors.empty()) { SetForegroundWindow(monitors.front()->window); SetFocus(monitors.front()->window); }
         recapturing = false;
@@ -327,7 +327,7 @@ private:
             trW(L"Esc/右键：取消",L"Esc / right click: Cancel",L"Esc/右鍵：取消"),
             trW(L"方向键：移动1px",L"Arrows: Move 1 px",L"方向鍵：移動1px"),
             trW(L"Ctrl+方向键：移动10px",L"Ctrl + arrows: Move 10 px",L"Ctrl+方向鍵：移動10px"),
-            trW(L"F2：偏好",L"F2: Preferences",L"F2：偏好"),
+            trW(L"F2：偏好设置",L"F2: Preferences",L"F2：偏好設定"),
             trW(L"空格/F5：重新抓屏",L"Space / F5: Recapture",L"空白鍵/F5：重新擷取")};
         if(!settings.showHints)rows.resize(2);
         if(!status.empty())rows.push_back(status);
@@ -465,11 +465,16 @@ private:
         case WM_LBUTTONDOWN:
             // 未移动鼠标时保留方向键微调的逻辑采样点；实际移动则同步最后位置。
             self->syncPointer();self->confirm();return 0;
-        case WM_RBUTTONDOWN: case WM_CLOSE: self->close(Cancelled); return 0;
+        case WM_RBUTTONDOWN: SetCapture(hwnd); return 0;
+        case WM_RBUTTONUP: if(GetCapture()==hwnd)ReleaseCapture();self->close(Cancelled);return 0;
+        case WM_CONTEXTMENU:return 0;
+        case WM_CLOSE: self->close(Cancelled); return 0;
         case WM_KEYDOWN: self->key(hwnd,w,(l & (1LL<<30))!=0); return 0;
         case WM_SYSKEYDOWN: if(w==VK_F4) self->close(Cancelled); return 0;
         case WM_ACTIVATEAPP:
-            if (!w && !self->recapturing && !self->closing && !self->menuOpen) self->close(Cancelled);
+            // 隐藏/恢复快照窗口可能留下延迟的失活消息；仅在确实失焦时取消。
+            if (!w && !self->recapturing && !self->closing && !self->menuOpen &&
+                std::none_of(self->monitors.begin(),self->monitors.end(),[](const auto& m){return m->window==GetForegroundWindow();}))self->close(Cancelled);
             return 0;
         case WM_DISPLAYCHANGE: self->close(Cancelled); return 0; // 不在已变拓扑上使用旧帧。
         case WM_DPICHANGED:
@@ -701,6 +706,8 @@ public:
                 check("cancel and ordinary copies do not add history",colorData.count(false)==historyStart);
                 } else if(scenario==1) {
                     SendMessageW(overlay,WM_RBUTTONDOWN,0,0);
+                    check("right down keeps overlay until release",!session.closing);
+                    SendMessageW(overlay,WM_RBUTTONUP,0,0);
                     check("right click cancels without additional clipboard write",session.closing && session.result==Cancelled && sequence==GetClipboardSequenceNumber());
                 check("right cancel does not add history",colorData.count(false)==historyStart);
                 } else {

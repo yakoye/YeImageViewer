@@ -11,7 +11,7 @@
 namespace ShortcutConfig {
 
 inline constexpr uint32_t STORAGE_MAGIC = 0x594B4559u; // "YKEY"
-inline constexpr uint32_t STORAGE_VERSION = 6;
+inline constexpr uint32_t STORAGE_VERSION = 7;
 
 // 各历史版本的动作数量。新动作只能追加在 Action 末尾：动作的枚举值就是它在存储里的
 // 下标，中间插入会让其后所有已保存的自定义绑定整体错位。升级时要按「存的是哪一版」
@@ -68,6 +68,7 @@ enum class Action : uint32_t {
     CopyToTarget,
     MoveToTarget,
     ScreenPicker,
+    ColorPanel,
     Count,
 };
 
@@ -122,6 +123,7 @@ inline constexpr std::array<uint32_t, static_cast<std::size_t>(Action::Count)> D
     0,                         // CopyToTarget
     0,                         // MoveToTarget
     0,                         // ScreenPicker: 不抢占用户已绑定的快捷键
+    binding('P', MODIFIER_CONTROL | MODIFIER_SHIFT), // 颜色面板；迁移遇到冲突则留空
 };
 
 static_assert(DEFAULT_BINDINGS.size() == static_cast<std::size_t>(Action::Count));
@@ -136,6 +138,7 @@ constexpr std::size_t bindingCountForVersion(uint32_t version) {
     case 2: return VERSION2_BINDING_COUNT;
     case 3: return VERSION3_BINDING_COUNT;
     case 4: case 5: return VERSION5_BINDING_COUNT;
+    case 6: return 35;
     default: return DEFAULT_BINDINGS.size();
     }
 }

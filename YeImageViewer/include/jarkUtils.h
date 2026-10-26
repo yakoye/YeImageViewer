@@ -475,6 +475,9 @@ enum class ContextMenu :int {
     saveImageCopy = 1400, screenColorPicker, psdLayers,
     colorEditor,
     imageColorPicker,
+    saveImageOriginal,
+    slideshowIntervalFirst=1500,
+    slideshowIntervalLast=1509,
 };
 
 struct Action {
@@ -502,6 +505,9 @@ public:
 
     void push(Action action) {
         std::lock_guard<std::mutex> lock(mtx);
+
+        // 鼠标高频缩放直接更新视图状态，连续刷新只需绘制最后状态，避免积压重复整帧。
+        if(!queue.empty()&&action.action==ActionENUM::refresh&&queue.back().action==ActionENUM::refresh)return;
 
         if (!queue.empty() && action.action == ActionENUM::slide) {
             Action& back = queue.back();

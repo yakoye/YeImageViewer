@@ -822,6 +822,7 @@ void expectZoomEditPolicy() {
 }
 
 void expectSlideshowPolicy() {
+    passOrFail("幻灯片按持久化秒数调度且边界受限",SlideshowPolicy::intervalMs(1)==1000&&SlideshowPolicy::intervalMs(15)==15000&&SlideshowPolicy::intervalMs(999)==300000&&SlideshowPolicy::intervalMs(0)==1000);
     passOrFail("slideshow advances every three seconds only with multiple images",
         SlideshowPolicy::INTERVAL_MS == 3000 &&
         !SlideshowPolicy::canPlay(1) && SlideshowPolicy::canPlay(2) &&
@@ -1192,7 +1193,7 @@ void expectLivePhotoOptions() {
     upgraded[LIVE_PHOTO_SOUND_INDEX] = 1u;
     initialize(upgraded.data(), upgraded.size());
     passOrFail("version 2 settings survive while new fields are seeded",
-        upgraded[VERSION_INDEX] == STORAGE_VERSION && STORAGE_VERSION == 5u &&
+        upgraded[VERSION_INDEX] == STORAGE_VERSION && upgraded[INFO_TEXT_ONLY]==0 &&
         livePhotoAutoSound(upgraded.data()) == DEFAULT_LIVE_PHOTO_SOUND &&
         fullscreenInfoBar(upgraded.data()) == DEFAULT_FULLSCREEN_INFO &&
         openMode(upgraded.data()) == OpenMode::FitImage &&
@@ -1408,13 +1409,17 @@ void expectImageViewTransform() {
     }
     passOrFail("修复前未交换宽高的生产调用在非方形夹具确实失败",oldFailed);
     RightDragZoom::Gesture gesture;gesture.begin(100,100,65536);
+    bool steady=true;for(int x=110;x<800;++x)steady &= !gesture.move(x,100+x%3-1,96,19,false);
+    passOrFail("水平右拖与一像素噪声不缩放，但消费拖动防止菜单穿透",steady&&gesture.release());
+    gesture.begin(100,100,65536);
     passOrFail("右拖阈值内不缩放且短按保留原右键行为",!gesture.move(102,103,96,9,false)&&!gesture.release());
     gesture.begin(100,100,65536);const auto up=gesture.move(100,0,96,9,false),down=gesture.move(100,200,96,9,false);
     passOrFail("右拖上放大下缩小，按起点计算不累计漂移",up&&down&&*up>65536&&*down<65536&&gesture.move(100,100,96,9,false)==65536&&gesture.release());
     gesture.begin(0,0,65536);const auto reverse=gesture.move(0,100,96,9,true);gesture.cancel();
     passOrFail("反转方向且捕获取消后吞掉右键抬起",reverse&&*reverse>65536&&!gesture.held()&&gesture.release()&&!gesture.release());
     gesture.begin(0,0,65536);const auto normal=gesture.move(0,-100,96,9,false);gesture.begin(0,0,65536);
-    passOrFail("右拖缩放按DPI等比例且最高灵敏度真正更高",gesture.move(0,-200,192,9,false)==normal&&gesture.move(0,-200,192,19,false)>normal);
+    const auto scaled=gesture.move(0,-200,192,9,false);gesture.begin(0,0,65536);
+    passOrFail("右拖缩放按DPI等比例且最高灵敏度真正更高",scaled==normal&&gesture.move(0,-200,192,19,false)>normal);
     const auto identity = ImageViewTransform::displayToSource(2, 3, 10, 8, 0, false, false);
     const auto horizontal = ImageViewTransform::displayToSource(2, 3, 10, 8, 0, true, false);
     const auto vertical = ImageViewTransform::displayToSource(2, 3, 10, 8, 0, false, true);
@@ -2805,6 +2810,10 @@ void expectOperationToast() {
 }
 
 void expectFullscreenInfoBar() {
+    {ImageInfoPresentation::Model model;model.basic={{"檔案名稱","picture.png"},{"檔案大小","25 KiB"},{"解析度","100 × 200 px"}};model.fileDate="2026-10-26 10:20:30";
+        passOrFail("纯文字信息固定名称大小日期分辨率顺序且支持繁体",ImageInfoPresentation::textOnlyRows(model)==std::vector<std::string>{"picture.png","25 KiB","2026-10-26 10:20:30","100 × 200 px"});}
+    for(int dpi:{96,144,192,288}){const int measured=300*dpi/96;const auto r=FullscreenInfoBar::place(3840,2160,dpi,FullscreenInfoBar::measuredTextWidth(measured,dpi));
+        passOrFail("高DPI标题预留完整物理宽度，不误裁倍率末尾百分号",r.width-2*FullscreenInfoBar::scaled(FullscreenInfoBar::LOGICAL_PADDING_X,dpi)>=measured+1);}
     // 信息条贴左上角，宽度跟着文字走，但最宽不超过画布一半——再长就横穿整个画面。
     const auto narrow = FullscreenInfoBar::place(1920, 1080, 96, 300);
     passOrFail("fullscreen info bar hugs the top-left corner",
@@ -2925,6 +2934,16 @@ void expectShortcutConfig() {
             ShortcutConfig::DEFAULT_BINDINGS[ShortcutConfig::actionIndex(ShortcutConfig::Action::OpenFile)] &&
         ShortcutConfig::keyName(ShortcutConfig::binding(0x71), UiLanguage::SIMPLIFIED) == "F2");
 
+    for(bool conflict:{false,true}){
+        auto legacy=storage;legacy[ShortcutConfig::VERSION_INDEX]=6;
+        legacy[ShortcutConfig::BINDING_BASE_INDEX+ShortcutConfig::actionIndex(ShortcutConfig::Action::ColorPanel)]=0;
+        const auto panelKey=ShortcutConfig::DEFAULT_BINDINGS[ShortcutConfig::actionIndex(ShortcutConfig::Action::ColorPanel)];
+        if(conflict)ShortcutConfig::setBinding(legacy.data(),ShortcutConfig::Action::OpenFile,panelKey);
+        ShortcutConfig::initialize(legacy.data(),legacy.size());
+        passOrFail("v6升级颜色面板快捷键：无冲突补默认，冲突保留用户旧映射",
+            ShortcutConfig::getBinding(legacy.data(),ShortcutConfig::Action::ColorPanel)==(conflict?0:panelKey)&&
+            (!conflict||ShortcutConfig::getBinding(legacy.data(),ShortcutConfig::Action::OpenFile)==panelKey));
+    }
     for (uint32_t oldVersion = 1; oldVersion <= 4; ++oldVersion) {
         auto legacy = storage;
         legacy[ShortcutConfig::VERSION_INDEX] = oldVersion;

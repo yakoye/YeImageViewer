@@ -75,7 +75,7 @@ inline void expectPickerCore() {
     old[ShortcutConfig::BINDING_BASE_INDEX]=ShortcutConfig::binding('X',ShortcutConfig::MODIFIER_ALT);
     old[ShortcutConfig::BINDING_BASE_INDEX+34]=0xFFFFFFFF;
     ShortcutConfig::initialize(old.data(),old.size());
-    passOrFail("v5升级保留用户快捷键及阅读滚轮，仅补无绑定取色动作",old[ShortcutConfig::VERSION_INDEX]==6 &&
+    passOrFail("v5升级保留用户快捷键及阅读滚轮，补齐新增动作",old[ShortcutConfig::VERSION_INDEX]==ShortcutConfig::STORAGE_VERSION &&
         old[ShortcutConfig::READER_WHEEL_BASE_INDEX]==static_cast<uint32_t>(ShortcutConfig::WheelAction::PanHorizontal) &&
         old[ShortcutConfig::BINDING_BASE_INDEX]==ShortcutConfig::binding('X',ShortcutConfig::MODIFIER_ALT) && old[ShortcutConfig::BINDING_BASE_INDEX+34]==0);
     passOrFail("快取格式 HEX 六位大写", format({18,171,239},Format::Hex)==L"#12ABEF");

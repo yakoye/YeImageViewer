@@ -39,6 +39,7 @@ private:
     cv::Mat m_inputBgrMat;  // 输入的图像
     cv::Mat m_uiCanvas;     // UI 画布
     std::vector<cv::Mat> buttonColorMode;
+    explicit Printer(std::nullptr_t){Init();}
 
     void Init() {
         textDrawer.setSize(24);
@@ -85,6 +86,17 @@ private:
     }
 
 public:
+    static bool offscreenPreviewTest(){
+        const auto language=GlobalVar::settingParameter.UI_LANG;const bool dark=GlobalVar::isCurrentUIDarkMode;bool okay=true;
+        for(uint32_t lang=0;lang<3;++lang)for(bool theme:{false,true}){
+            GlobalVar::settingParameter.UI_LANG=lang;GlobalVar::isCurrentUIDarkMode=theme;
+            Printer printer(nullptr);printer.params.colorMode=0;printer.params.brightness=printer.params.contrast=100;printer.params.invertColors=false;
+            printer.params.previewImage=cv::Mat(800,800,CV_8UC3,cv::Scalar(60,100,140));printer.drawingUI();
+            cv::Mat expected(800,800,CV_8UC4,cv::Scalar(60,100,140,255));
+            okay &= cv::norm(printer.m_uiCanvas(cv::Rect(0,150,800,800)),expected,cv::NORM_INF)==0;
+        }
+        GlobalVar::settingParameter.UI_LANG=language;GlobalVar::isCurrentUIDarkMode=dark;return okay;
+    }
     static inline volatile bool isWorking = false;
     static inline volatile HWND hwnd = nullptr;
 
@@ -467,8 +479,8 @@ public:
             jarkUtils::overlayImg(m_uiCanvas, buttonPrint, 600, 0);
             jarkUtils::overlayImg(m_uiCanvas, trackbarBg, 0, 50);
         }
-        textDrawer.putAlignLeft(m_uiCanvas, { 120, 60, 200, 900 }, std::format("{:3} %", params.brightness).c_str(), GlobalVar::currentTheme.FG);
-        textDrawer.putAlignLeft(m_uiCanvas, { 120, 110, 200, 900 }, std::format("{:3} %", params.contrast).c_str(), GlobalVar::currentTheme.FG);
+        textDrawer.putAlignLeft(m_uiCanvas, { 120, 60, 120, 30 }, std::format("{:3} %", params.brightness).c_str(), GlobalVar::currentTheme.FG);
+        textDrawer.putAlignLeft(m_uiCanvas, { 120, 110, 120, 30 }, std::format("{:3} %", params.contrast).c_str(), GlobalVar::currentTheme.FG);
 
         drawProgressBar(m_uiCanvas, { 250, 60, 500, 30 }, params.brightness / 200.0);
         drawProgressBar(m_uiCanvas, { 250, 110, 500, 30 }, params.contrast / 200.0);

@@ -226,6 +226,8 @@ private:
                     &GlobalVar::settingParameter.reserve[ViewerOptions::RIGHT_DRAG_SENSITIVITY],20 },
                 { toCvRect(SettingLayout::GENERAL_RADIOS[29]), {136,94,95},
                     &GlobalVar::settingParameter.reserve[ViewerOptions::TRANSFORM_SAVE_HINT] },
+                { toCvRect(SettingLayout::GENERAL_RADIOS[30]), {137,138,139},
+                    &GlobalVar::settingParameter.reserve[ViewerOptions::INFO_TEXT_ONLY] },
             };
         }
 
@@ -364,7 +366,7 @@ private:
             drawSegment(page, radio);
         textDrawer.putAlignLeft(page,
             scaleRect({36, SettingLayout::GENERAL_RADIOS.back().y + 38, 548, 18}),
-            tr("智能灵敏度仅影响自动拖拽；惯性灵敏度仅影响松手后", "Auto sensitivity: drag; inertia sensitivity: release", "智慧靈敏度僅影響自動拖曳；慣性靈敏度僅影響鬆手後"), secondaryText());
+            tr("智能灵敏度越高，快速拖动时移动越远；固定倍率不受影响", "Higher auto sensitivity: faster drag moves farther; fixed gain unchanged", "智慧靈敏度越高，快速拖曳時移動越遠；固定倍率不受影響"), secondaryText());
         textDrawer.putAlignLeft(page,
             scaleRect({36, SettingLayout::GENERAL_RADIOS.back().y + 56, 548, 18}),
             tr("Shift 精细拖动不触发惯性", "Shift precision drag does not coast", "Shift 精細拖曳不觸發慣性"), secondaryText());
@@ -505,6 +507,7 @@ private:
             ShortcutItem{ ShortcutConfig::Action::CopyToTarget, "复制到指定位置", "Copy to folder", "複製到指定位置" },
             ShortcutItem{ ShortcutConfig::Action::MoveToTarget, "移动到指定位置", "Move to folder", "移動到指定位置" },
             ShortcutItem{ ShortcutConfig::Action::ScreenPicker, "取色", "Pick color", "取色" },
+            ShortcutItem{ ShortcutConfig::Action::ColorPanel, "颜色面板", "Color panel", "色彩面板" },
         };
 
     bool editingReaderWheel = false;

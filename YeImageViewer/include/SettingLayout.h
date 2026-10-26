@@ -54,7 +54,7 @@ inline constexpr int GENERAL_DISPLAY_CARD_Y =
 
 // 单选组的几何。定义在卡片之前，好让卡片高度和编辑器起点从行数推导出来——
 // 写死数字的话，每次增减单选组都得手算一遍，漏改就会和下面的编辑器卡片重叠。
-inline constexpr int GENERAL_RADIO_COUNT = 30;
+inline constexpr int GENERAL_RADIO_COUNT = 31;
 inline constexpr int GENERAL_RADIO_FIRST_Y = GENERAL_DISPLAY_CARD_Y + 38;
 inline constexpr int GENERAL_RADIO_PITCH = 48;
 inline constexpr int GENERAL_RADIO_HEIGHT = 38;
@@ -165,7 +165,7 @@ constexpr Rect associationButtonRect(int index, int buttonsY) {
 inline constexpr int SHORTCUT_KEYBOARD_ROW_Y = 288;
 inline constexpr int SHORTCUT_KEYBOARD_ROW_HEIGHT = 40;
 // 保持布局头独立；单元测试与真实界面审计分别反核动作数量。
-inline constexpr int SHORTCUT_KEYBOARD_ROW_COUNT = 35;
+inline constexpr int SHORTCUT_KEYBOARD_ROW_COUNT = 36;
 inline constexpr Rect SHORTCUT_TARGET_HEADER{ 36,
     SHORTCUT_KEYBOARD_ROW_Y + SHORTCUT_KEYBOARD_ROW_COUNT * SHORTCUT_KEYBOARD_ROW_HEIGHT + 16, 548, 32 };
 inline constexpr int SHORTCUT_TARGET_ROW_Y = SHORTCUT_TARGET_HEADER.y + 36;

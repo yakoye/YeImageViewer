@@ -666,6 +666,23 @@ public:
         dock.reset();if(!wait()||!dock.image().empty())return false;
         dock.selected=0;dock.setBlend("mul ");if(!wait()||dock.image().empty()||dock.exportImage().at<cv::Vec4b>(0,0)!=cv::Vec4b(0,127,0,255))return false;
         dock.setBlend("norm");if(!wait()||!dock.image().empty())return false;
+        // 所有隐藏顺序和逐步结果都比独立的三色叠加预期，不能只测从顶到底。
+        std::array<int,3> order{0,1,2};
+        do{
+            dock.reset();if(!wait())return false;std::array<bool,3> visible{true,true,true};
+            for(int index:order){
+                dock.toggle(index);visible[index]=false;if(!wait())return false;
+                cv::Vec4b expected(0,0,0,0);
+                if(visible[2])expected={255,0,0,255};if(visible[1])expected={0,255,0,255};
+                if(visible[0]){if(expected[3])expected={uint8_t(expected[0]*127/255),uint8_t(expected[1]*127/255),128,255};else expected={0,0,255,128};}
+                if(dock.exportImage().empty())return false;
+                const auto actual=dock.exportImage().at<cv::Vec4b>(0,0);
+                for(int channel=0;channel<4;++channel)if(std::abs(int(actual[channel])-int(expected[channel]))>1)return false;
+            }
+            // 在合成中途追加操作，只交付最后的显隐意图。
+            for(int index:order){dock.toggle(index);dock.poll(file,nullptr);}
+            if(!wait()||dock.visibleCount()!=3||!dock.image().empty())return false;
+        }while(std::next_permutation(order.begin(),order.end()));
         const bool oldTheme=GlobalVar::isCurrentUIDarkMode;
         TextDrawer text;
         for(int dpi:{96,192,288})for(bool dark:{false,true}) {

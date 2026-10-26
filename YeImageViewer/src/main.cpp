@@ -73,7 +73,7 @@
 */
 
 std::wstring_view appName = L"YeImageViewer";
-std::wstring_view appVersion = L"v1.39.0";
+std::wstring_view appVersion = L"v1.39.1-rc1";
 constinit int appVersionCode = 13803; // 主版本*10000 + 次版本*100 + 修订版本
 
 std::wstring_view RepositoryLink = L"https://github.com/yakoye/YeImageViewer";
@@ -641,7 +641,7 @@ public:
 
     void scheduleSlideshowNext() {
         slideshowNextAt = std::chrono::steady_clock::now() +
-            std::chrono::milliseconds(SlideshowPolicy::INTERVAL_MS);
+            std::chrono::milliseconds(SlideshowPolicy::intervalMs(GlobalVar::settingParameter.pptTimeout));
     }
 
     void stopSlideshow() {
@@ -2305,6 +2305,11 @@ public:
         switch ((uint64_t)btnState)
         {
         case WM_LBUTTONDOWN: {//左键
+            if(CanBrowseLayers()&&!readingEnabled()&&extraUIFlag==ShowExtraUI::bottomToolbar&&
+                OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y)){
+                presentationClickCandidate=presentationCloseClickCandidate=false;mouseIsPressing=false;
+                OnContextMenuCommand(WPARAM(ContextMenu::psdLayers));dockPress=true;return;
+            }
             if(savePromptVisible()){
                 const auto prompt=savePromptLayout();
                 if(savePromptPress.begin(prompt,x,y)){
@@ -2344,7 +2349,10 @@ public:
                     if (probeInput) probePressRoute = 2;
                     mouseIsPressing = false; presentationClickCandidate = false;
                     if (PanPopoverLayout::automatic(panel).contains(x, y)) {
-                        GlobalVar::settingParameter.reserve[PanOptions::MODE] = 0;
+                        auto& mode=GlobalVar::settingParameter.reserve[PanOptions::MODE];mode=mode?0:1;
+                    }
+                    else if (PanPopoverLayout::fixedLabel(panel).contains(x,y)) {
+                        GlobalVar::settingParameter.reserve[PanOptions::MODE]=1;
                     }
                     else if (PanPopoverLayout::inertiaToggle(panel).contains(x, y)) {
                         auto& enabled = GlobalVar::settingParameter.reserve[KineticOptions::ENABLED];
@@ -2532,6 +2540,7 @@ public:
             if(!colorMenuRequested&&!rightClickMenuRequested&&!(savePromptVisible()&&savePromptLayout().panel.contains(x,y))&&GlobalVar::settingParameter.reserve[ViewerOptions::RIGHT_DRAG_INDEX]&&
                 curPar.imageAssetPtr&&!curPar.imageAssetPtr->isLoading&&hasCurrentImagePath()&&x<imageViewportWidth()&&
                 !(extraUIFlag==ShowExtraUI::bottomToolbar&&OverlayLayout::toolbarRect(winWidth,winHeight,overlayDpi()).contains(x,y))){
+                stopKinetic();stopKeyboardPan();heldZoomKey=0;
                 curPar.selectZoomTarget(curPar.zoomCur);rightZoomSlide=curPar.slideCur;rightZoom.begin(x,y,curPar.zoomCur);SetCapture(m_hWnd);
             }
             return;
@@ -2830,6 +2839,10 @@ public:
                 cursorPos = CursorPos::centerArea;
                 break;
             }
+
+            if(CanBrowseLayers()&&!readingEnabled()&&
+                OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y))
+                cursorPos=CursorPos::toolbar;
 
             if (y < 50 && abs(x - winWidth / 2) < 100) {
                 cursorPos = CursorPos::centerTop;
@@ -3304,6 +3317,9 @@ public:
         case ShortcutConfig::Action::ScreenPicker:
             openScreenPicker();
             break;
+        case ShortcutConfig::Action::ColorPanel:
+            openColorPanel();
+            break;
         }
         return true;
     }
@@ -3755,6 +3771,19 @@ public:
                 if(!okay&&failed==1){cv::imwrite((directory/"actual.png").string(),actual);cv::imwrite((directory/"expected.png").string(),expected);}
             }
         }
+        OperateQueue queue;for(int i=0;i<1000;++i)queue.push({ActionENUM::refresh});queue.push({ActionENUM::nextImg});queue.push({ActionENUM::refresh});
+        const bool queueOkay=queue.get().action==ActionENUM::refresh&&queue.get().action==ActionENUM::nextImg&&queue.get().action==ActionENUM::refresh&&queue.get().action==ActionENUM::none;
+        if(!queueOkay)++failed;log<<(queueOkay?"PASS ":"FAIL ")<<"refresh coalescing preserves action order\n";
+        const bool printOkay=Printer::offscreenPreviewTest();if(!printOkay)++failed;log<<(printOkay?"PASS ":"FAIL ")<<"print percentages stay outside preview\n";
+        for(bool dark:{false,true})for(uint32_t level=0;level<4;++level){
+            cv::Mat canvas(100,120,CV_8UC4,cv::Scalar(80,100,120,255));
+            const uint32_t background=ViewerOptions::withPanelAlpha(dark?ImageInfoPresentation::DARK_PANEL_BACKGROUND:ImageInfoPresentation::LIGHT_PANEL_BACKGROUND,static_cast<ViewerOptions::InfoPanelOpacity>(level));
+            ImageInfoPalette palette{background,dark?ImageInfoPresentation::DARK_PANEL_BORDER:ImageInfoPresentation::LIGHT_PANEL_BORDER};
+            drawInfoPanelBackdrop(canvas,{10,10,100,80},8,palette);
+            cv::Mat expected(1,1,CV_8UC4,cv::Scalar(80,100,120,255)),overlay(1,1,CV_8UC4,jarkUtils::to_cv_scalar(background));jarkUtils::overlayImg(expected,overlay,0,0);
+            const bool okay=cv::norm(canvas(cv::Rect(60,50,1,1)),expected,cv::NORM_INF)<=1;
+            if(!okay)++failed;log<<(okay?"PASS ":"FAIL ")<<"info opacity dark="<<dark<<" level="<<level<<"\n";
+        }
         log<<"passed="<<passed<<" failed="<<failed<<"\n";return failed==0&&passed==48;
     }
 
@@ -3839,6 +3868,10 @@ public:
     void OnContextMenuCommand(WPARAM wParam) override {
         stopKinetic();
         const int commandId = static_cast<int>(LOWORD(wParam));
+        if(commandId>=int(ContextMenu::slideshowIntervalFirst)&&commandId<=int(ContextMenu::slideshowIntervalLast)){
+            GlobalVar::settingParameter.pptTimeout=SlideshowPolicy::INTERVAL_SECONDS[commandId-int(ContextMenu::slideshowIntervalFirst)];
+            if(slideshowPlaying)scheduleSlideshowNext();operateQueue.push({ActionENUM::refresh});return;
+        }
         if (commandId >= static_cast<int>(ContextMenu::readerToggle) && commandId <= static_cast<int>(ContextMenu::readerNext)) {
             auto* options = GlobalVar::settingParameter.reserve;
             const auto command = static_cast<ContextMenu>(commandId);
@@ -3899,6 +3932,7 @@ public:
 
         switch ((ContextMenu)wParam) {
         case ContextMenu::saveImageCopy: saveCurrentImageCopy(); break;
+        case ContextMenu::saveImageOriginal: saveCurrentOriginal(); break;
         case ContextMenu::screenColorPicker: openScreenPicker(); break;
         case ContextMenu::colorEditor: openColorPanel(); break;
         case ContextMenu::psdLayers:
@@ -5055,13 +5089,9 @@ public:
         cv::extractChannel(maskSurface, mask, 3);
         blurred.copyTo(canvas(clipped), mask);
 
-        auto border = roundedSurface(panel.width, panel.height, radius, palette.border);
-        jarkUtils::overlayImg(canvas, border, panel.x, panel.y);
-        if (panel.width > 2 && panel.height > 2) {
-            auto fill = roundedSurface(panel.width - 2, panel.height - 2,
-                std::max(1, radius - 1), palette.background);
-            jarkUtils::overlayImg(canvas, fill, panel.x + 1, panel.y + 1);
-        }
+        // 边框只能画轮廓，不能先铺满不透明底色再盖透明填充。
+        auto surface = roundedSurface(panel.width, panel.height, radius, palette.background, palette.border);
+        jarkUtils::overlayImg(canvas, surface, panel.x, panel.y);
     }
 
     // 当前图的解码结果，信息面板与直方图都要用
@@ -5126,6 +5156,12 @@ public:
             imageInfoModelCache = ImageInfoPresentation::build(
                 asset ? asset->exifInfo : std::string_view{}, language,
                 imageColorMode(asset), currentColorSpaceName(), currentJpegQualityFactor());
+            if(hasCurrentImagePath()){
+                WIN32_FILE_ATTRIBUTE_DATA data{};FILETIME local{};SYSTEMTIME time{};
+                if(GetFileAttributesExW(imgFileList[curFileIdx].c_str(),GetFileExInfoStandard,&data)&&
+                    FileTimeToLocalFileTime(&data.ftLastWriteTime,&local)&&FileTimeToSystemTime(&local,&time))
+                    imageInfoModelCache.fileDate=std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}",time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond);
+            }
         }
         return imageInfoModelCache;
     }
@@ -5408,6 +5444,18 @@ public:
             imageInfoCloseRect = {};
             return;
         }
+        if(GlobalVar::settingParameter.reserve[ViewerOptions::INFO_TEXT_ONLY]){
+            imageInfoPanelRect={};imageInfoCloseRect={};
+            const int dpi=overlayDpi(),font=MulDiv(14,dpi,96),line=MulDiv(24,dpi,96),margin=MulDiv(16,dpi,96);
+            textDrawer.setSize(font);int y=margin+FullscreenInfoBar::badgeTopOffset(fullscreenInfoBarVisible(),dpi);
+            for(const auto& value:ImageInfoPresentation::textOnlyRows(currentImageInfoModel())){
+                if(!value.empty()){const cv::Rect r{margin,y,std::max(1,canvas.cols-margin*2),line};
+                    textDrawer.putAlignLeft(canvas,{r.x+1,r.y+1,r.width,r.height},value.c_str(),0xFF000000u);
+                    textDrawer.putAlignLeft(canvas,r,value.c_str(),0xFFFFFFFFu);}
+                y+=line;
+            }
+            return;
+        }
         drawImageInfoCard(canvas, ImageInfoPresentation::Mode::Full);
     }
 
@@ -5536,16 +5584,16 @@ public:
         const auto* options = GlobalVar::settingParameter.reserve;
         textDrawer.setSize(std::max(10, std::min(
             OverlayLayout::scaled(16, OverlayLayout::dpiScale(overlayDpi())), automatic.height/2)));
-        const std::string label = std::format("{}   {}", options[PanOptions::MODE] == 0 ? "●" : "○",
-            tr("自动拖拽", "Automatic drag", "自動拖曳"));
+        const std::string label = std::format("{}：{}",tr("自动拖拽", "Automatic drag", "自動拖曳"),
+            options[PanOptions::MODE]==0?tr("开启", "On", "開啟"):tr("关闭（固定倍率）", "Off (fixed gain)", "關閉（固定倍率）"));
         textDrawer.putAlignLeft(canvas, toCvRect(automatic), label.c_str(), 0xFFE6EAF2u);
         const std::string fixed = std::format("{}  {}", tr("固定倍率", "Fixed multiplier", "固定倍率"),
             PanOptions::LABELS[options[PanOptions::FIXED]]);
         textDrawer.putAlignLeft(canvas,
             toCvRect(PanPopoverLayout::fixedLabel(panel)),
             fixed.c_str(), options[PanOptions::MODE] ? 0xFF60A5FAu : 0xFF9AA5B8u);
-        const std::string inertia = std::format("{}  {}", options[KineticOptions::ENABLED] ? "●" : "○",
-            tr("惯性滑动", "Inertia", "慣性滑動"));
+        const std::string inertia = std::format("{}：{}",tr("惯性滑动", "Inertia", "慣性滑動"),
+            options[KineticOptions::ENABLED]?tr("开启", "On", "開啟"):tr("关闭", "Off", "關閉"));
         textDrawer.putAlignLeft(canvas, toCvRect(PanPopoverLayout::inertiaToggle(panel)), inertia.c_str(), 0xFFE6EAF2u);
         for (int kind = 1; kind <= 2; ++kind) {
             const auto level = options[kind == 1 ? PanOptions::SENSITIVITY : KineticOptions::SENSITIVITY];
@@ -5571,6 +5619,14 @@ public:
     }
 
     void drawViewerToolbar(cv::Mat& canvas) {
+        if(CanBrowseLayers()){
+            const auto r=OverlayLayout::layerButtonRect(canvas.cols,canvas.rows,overlayDpi());
+            const bool hover=r.contains(mousePos.x,mousePos.y);
+            const auto surface=roundedSurface(r.width,r.height,std::max(2,r.height/5),hover?0xEF395A88u:0xD10D0F14u);
+            jarkUtils::overlayImg(canvas,surface,r.x,r.y);
+            textDrawer.setSize(std::max(10,r.height/2));
+            textDrawer.putAlignCenter(canvas,toCvRect(r),tr("图层","Layers","圖層"),0xFFFFFFFFu);
+        }
         const auto toolbar = OverlayLayout::toolbarRect(canvas.cols, canvas.rows, overlayDpi());
         auto pill = roundedSurface(toolbar.width, toolbar.height,
             std::max(8, toolbar.height / 3), 0xD10D0F14u, OverlayLayout::TOOLBAR_BORDER);
@@ -5804,7 +5860,7 @@ public:
             infoBarUtf8Title = jarkUtils::wstringToUtf8(currentTitleText);
             const int measured = textDrawer.measureWidth(infoBarUtf8Title.c_str());
             infoBarTextWidth = measured > 0 ?
-                MulDiv(measured, USER_DEFAULT_SCREEN_DPI, dpi) + 2 :
+                FullscreenInfoBar::measuredTextWidth(measured,dpi) :
                 static_cast<int>(currentTitleText.size()) * 8;
             infoBarMeasuredTitle = currentTitleText;
             infoBarMeasuredDpi = dpi;
@@ -5892,6 +5948,7 @@ public:
         put("zoom", curPar.displayZoomPercent());
         put("dockOpen",psdDock.opened()?1:0);put("dockBusy",psdDock.busy()?1:0);
         put("layerEntry",CanBrowseLayers()?1:0);
+        {const auto r=OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi());put("layerButtonX",r.x+r.width/2);put("layerButtonY",r.y+r.height/2);}
         put("screenPickerBusy",ScreenPickerSession::isRunning()?1:0);
         put("screenPickerWorker",ScreenPickerSession::workerThreadId());
         put("colorPanelBusy",ScreenColorWindow::isRunning()?1:0);
@@ -5961,6 +6018,7 @@ public:
         put("panPanelW",panPanel.width); put("panPanelH",panPanel.height);
         put("panTrackX",panTrack.x); put("panTrackY",panTrack.y);
         put("panTrackW",panTrack.width); put("panTrackH",panTrack.height);
+        put("slideshowSeconds", GlobalVar::settingParameter.pptTimeout);
         put("panMode", GlobalVar::settingParameter.reserve[PanOptions::MODE]);
         put("panFixed", GlobalVar::settingParameter.reserve[PanOptions::FIXED]);
         put("panSensitivity", GlobalVar::settingParameter.reserve[PanOptions::SENSITIVITY]);

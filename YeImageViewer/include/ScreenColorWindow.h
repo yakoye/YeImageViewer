@@ -405,6 +405,22 @@ class ScreenColorWindow {
     bool testOffscreen(){
         bool okay=true;int passed=0;const auto check=[&](const char* name,bool value){testDiagnostics+=std::string(value?"PASS ":"FAIL ")+name+"\n";okay&=value;if(value)++passed;};
         check("parent always hidden",!IsWindowVisible(window));
+        {ColorLibrary::Store store(ColorLibrary::defaultPath());const auto prefs=store.preferences();auto enabled=prefs;enabled.recordCopies=true;store.preferences(enabled);
+            const auto pickerPath=std::filesystem::path(GlobalVar::settingPath).parent_path()/L"YeImageViewer.color-picker.ini";
+            const auto oldPicker=PickerPreferences::load(pickerPath);auto rgbPicker=oldPicker;rgbPicker.format=int(PickerCore::Format::Rgb);
+            check("history RGB preference written",PickerPreferences::save(pickerPath,rgbPicker));
+            store.record({33,66,99},"screen",ColorLibrary::eventKey());const auto count=store.count(false);SendMessageW(window,WM_COMMAND,411,0);
+            check("history shows and copies selected RGB format",library.testHistoryFormat({33,66,99},PickerCore::Format::Rgb));
+            check("history preference restored",PickerPreferences::save(pickerPath,oldPicker));
+            const auto flow=GetDlgItem(window,424);const LPARAM pos=MAKELPARAM(s(75),s(45));
+            SendMessageW(flow,WM_LBUTTONDOWN,MK_LBUTTON,pos);SendMessageW(flow,WM_LBUTTONUP,0,pos);SendMessageW(flow,WM_LBUTTONDBLCLK,MK_LBUTTON,pos);SendMessageW(flow,WM_LBUTTONUP,0,pos);
+            MSG message{};while(PeekMessageW(&message,window,ColorFlowView::MESSAGE,ColorFlowView::MESSAGE,PM_REMOVE))DispatchMessageW(&message);
+            check("history double click edits without copying or adding record",library.page()==0&&history.current()==ColorValue::Rgb{33,66,99}&&store.count(false)==count);
+            store.preferences(prefs);
+        }
+        check("color panel uses application icon",GetClassLongPtrW(window,GCLP_HICON)==reinterpret_cast<LONG_PTR>(LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDI_YEIMAGEVIEWER))));
+        {ColorFlowView flow;flow.create(window,999);flow.place(0,0,300,240,96,font,false,true);check("dark group heading resets ink after white swatch",flow.testHeadingContrast());}
+        {std::vector<std::wstring> seen;std::wstring previous;bool contiguous=true;for(const auto& e:ColorCatalog::entries())if(e.traditional){if(e.group!=previous){contiguous&=std::find(seen.begin(),seen.end(),e.group)==seen.end();seen.push_back(e.group);previous=e.group;}}check("traditional series is contiguous without losing entries",contiguous);}
         history.reset({12,34,56});change({77,88,99});SendMessageW(window,WM_COMMAND,Original,0);
         check("original button restores current session source",history.current()==ColorValue::Rgb{12,34,56}&&CurrentColor::get()==history.current());
         check("original/current tooltips show real values",tooltips[Original].find(L"#0C2238")!=std::wstring::npos&&tooltips[Current].find(L"#0C2238")!=std::wstring::npos);
@@ -463,7 +479,7 @@ class ScreenColorWindow {
         check("tests never showed the parent",!IsWindowVisible(window));testDiagnostics+="passed="+std::to_string(passed)+"\n";return okay;
     }
     void run(){
-        WNDCLASSW cls{};cls.lpfnWndProc=proc;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=L"YeImageViewer.ColorPicker";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);RegisterClassW(&cls);
+        WNDCLASSW cls{};cls.lpfnWndProc=proc;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=L"YeImageViewer.ColorPicker";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hIcon=LoadIconW(cls.hInstance,MAKEINTRESOURCEW(IDI_YEIMAGEVIEWER));RegisterClassW(&cls);
         dpi=density=GetDpiForSystem();const DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_CLIPCHILDREN,extended=standalone?WS_EX_APPWINDOW:WS_EX_TOOLWINDOW;
         RECT bounds{0,0,s(ColorPanel::WINDOW_WIDTH),s(ColorPanel::WINDOW_HEIGHT)};AdjustWindowRectExForDpi(&bounds,style,FALSE,extended,dpi);
         RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
