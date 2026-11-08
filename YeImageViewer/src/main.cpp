@@ -73,7 +73,7 @@
 */
 
 std::wstring_view appName = L"YeImageViewer";
-std::wstring_view appVersion = L"v1.39.1-rc1";
+std::wstring_view appVersion = L"v1.39.1-rc2";
 constinit int appVersionCode = 13803; // 主版本*10000 + 次版本*100 + 修订版本
 
 std::wstring_view RepositoryLink = L"https://github.com/yakoye/YeImageViewer";
@@ -440,6 +440,7 @@ public:
     std::string interactionProbeLast;
     uint64_t probeWheelCount = 0;
     uint64_t probeRightZoomReleases = 0;
+    bool readerToggleHovered = false;
     int probeWheelIntent = 0;
     uint64_t probePressCount = 0;
     int probePressRoute = 0, probePressX = 0, probePressY = 0;
@@ -1084,7 +1085,7 @@ public:
                 else switchToImage(page, page);
                 return true;
             }
-            else options[ViewingOptions::READING] = 0;
+            else { OnContextMenuCommand(WPARAM(ContextMenu::readerToggle)); return true; }
             readerAnchor = curFileIdx; readerDirty = true; readerTiles.clear();
             readerEnlargement = 1; readerEnlargedGroup = -1; readerCross = 0;
             applyViewingScale(true);
@@ -2310,6 +2311,11 @@ public:
         switch ((uint64_t)btnState)
         {
         case WM_LBUTTONDOWN: {//左键
+            if(hasCurrentImagePath() && !panPopoverOpen && (readingEnabled() || extraUIFlag==ShowExtraUI::bottomToolbar) &&
+                OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y)) {
+                presentationClickCandidate=presentationCloseClickCandidate=false;mouseIsPressing=false;
+                OnContextMenuCommand(WPARAM(ContextMenu::readerToggle));dockPress=true;return;
+            }
             if(CanBrowseLayers()&&!readingEnabled()&&extraUIFlag==ShowExtraUI::bottomToolbar&&
                 OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y)){
                 presentationClickCandidate=presentationCloseClickCandidate=false;mouseIsPressing=false;
@@ -2694,6 +2700,8 @@ public:
     }
 
     void OnMouseMove(WPARAM btnState, int x, int y) override {
+        const bool readerHover=hasCurrentImagePath()&&!panPopoverOpen&&OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y);
+        if(readerHover!=readerToggleHovered){readerToggleHovered=readerHover;operateQueue.push({ActionENUM::refresh});}
         if(savePromptVisible())operateQueue.push({ActionENUM::refresh});
         if(psdDock.move(x,y))operateQueue.push({ActionENUM::refresh});
         if(psdDock.draggingScroll())return;
@@ -2847,6 +2855,7 @@ public:
                 break;
             }
 
+            if(readerToggleHovered) cursorPos=CursorPos::toolbar;
             if(CanBrowseLayers()&&!readingEnabled()&&
                 OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y))
                 cursorPos=CursorPos::toolbar;
@@ -2926,6 +2935,7 @@ public:
     }
 
     void OnMouseLeave() override {
+        readerToggleHovered=false;
         if(psdDock.draggingScroll()&&GetCapture()==m_hWnd)return;
         if(psdDock.move(-1,-1))operateQueue.push({ActionENUM::refresh});
         if ((mouseIsPressing || panSliderDragging) && GetCapture() == m_hWnd) return;
@@ -2939,14 +2949,15 @@ public:
     }
 
     void OnMouseWheel(UINT nFlags, short zDelta, int x, int y) override {
+        if (GetKeyState(VK_MENU) & 0x8000) nFlags |= WheelInput::ALT_FLAG;
         stopKeyboardPan();
         stopKinetic();
         POINT clientPoint{ static_cast<short>(x), static_cast<short>(y) };
         ScreenToClient(m_hWnd, &clientPoint);
-        if(psdDock.wheel(clientPoint.x,clientPoint.y,zDelta)) {
+        if(!(nFlags & WheelInput::ALT_FLAG) && psdDock.wheel(clientPoint.x,clientPoint.y,zDelta)) {
             operateQueue.push({ActionENUM::refresh});return;
         }
-        if (showExif && (nFlags & (MK_CONTROL | MK_SHIFT)) == 0 &&
+        if (showExif && (nFlags & (MK_CONTROL | MK_SHIFT | WheelInput::ALT_FLAG)) == 0 &&
             imageInfoPanelRect.contains(cv::Point{ clientPoint.x, clientPoint.y })) {
             if (imageInfoContentHeight > imageInfoViewportHeight) {
                 const int step = TextRenderingPolicy::scaledPixelSize(54, GetDpiForWindow(m_hWnd));
@@ -2964,11 +2975,13 @@ public:
             WheelInput::resolveReader(nFlags, zDelta, panStep, readerHorizontal(),
                 ShortcutConfig::getReaderWheelAction(shortcutStorage, 0),
                 ShortcutConfig::getReaderWheelAction(shortcutStorage, 1),
-                ShortcutConfig::getReaderWheelAction(shortcutStorage, 2)) :
+                ShortcutConfig::getReaderWheelAction(shortcutStorage, 2),
+                ShortcutConfig::getReaderWheelAction(shortcutStorage, 3)) :
             WheelInput::resolve(nFlags, zDelta, panStep,
             ShortcutConfig::getWheelAction(shortcutStorage, 0),
             ShortcutConfig::getWheelAction(shortcutStorage, 1),
-            ShortcutConfig::getWheelAction(shortcutStorage, 2));
+            ShortcutConfig::getWheelAction(shortcutStorage, 2),
+            ShortcutConfig::getWheelAction(shortcutStorage, 3));
         if (!interactionProbePath.empty()) {
             ++probeWheelCount;
             probeWheelIntent = static_cast<int>(modifiedWheel.intent);
@@ -3326,6 +3339,9 @@ public:
             break;
         case ShortcutConfig::Action::ColorPanel:
             openColorPanel();
+            break;
+        case ShortcutConfig::Action::ToggleReader:
+            OnContextMenuCommand(WPARAM(ContextMenu::readerToggle));
             break;
         }
         return true;
@@ -3895,7 +3911,11 @@ public:
                 }
                 return;
             }
-            if (command == ContextMenu::readerToggle) options[ViewingOptions::READING] ^= 1;
+            if (command == ContextMenu::readerToggle) {
+                options[ViewingOptions::READING] ^= 1;
+                if (readingEnabled() && psdDock.opened()) {psdDock.close();psdDock.layout(winWidth,winHeight,overlayDpi());}
+                stopKeyboardPan();stopKinetic();
+            }
             if (command == ContextMenu::readerVertical) options[ViewingOptions::AXIS] = 0;
             if (command == ContextMenu::readerHorizontal) options[ViewingOptions::AXIS] = 1;
             if (command == ContextMenu::readerSingle) options[ViewingOptions::DOUBLE_PAGE] = 0;
@@ -5625,7 +5645,29 @@ public:
         }
     }
 
+    void drawReaderToggle(cv::Mat& canvas) {
+        if(!hasCurrentImagePath())return;
+        const auto r=OverlayLayout::readerToggleRect(canvas.cols,canvas.rows,overlayDpi());
+        const bool active=readingEnabled(),hover=readerToggleHovered;
+        const auto surface=roundedSurface(r.width,r.height,std::max(2,r.height/5),
+            hover?0xEF395A88u:active?0xEF245B96u:0xD10D0F14u);
+        jarkUtils::overlayImg(canvas,surface,r.x,r.y);
+        textDrawer.setSize(std::max(10,r.height/2));
+        textDrawer.putAlignCenter(canvas,toCvRect(r),active?tr("退出阅读","Exit reader","退出閱讀"):tr("连续阅读","Reading","連續閱讀"),0xFFFFFFFFu);
+        if(hover && !panPopoverOpen){
+            std::string tip=active?tr("退出连续阅读","Exit continuous reading","退出連續閱讀"):tr("进入连续阅读","Enter continuous reading","進入連續閱讀");
+            const auto key=ShortcutConfig::getBinding(GlobalVar::settingParameter.reserve,ShortcutConfig::Action::ToggleReader);
+            if(key)tip+=" ("+ShortcutConfig::keyName(key,GlobalVar::settingParameter.UI_LANG)+")";
+            const auto hint=HintLayout::tooltip(canvas.cols,canvas.rows,r.x+r.width/2,r.y,
+                textDrawer.measureWidth(tip.c_str(),true),textDrawer.getSize(),overlayDpi());
+            const auto bubble=roundedSurface(hint.width,hint.height,HintLayout::scale(7,overlayDpi()),0xE6000000u);
+            jarkUtils::overlayImg(canvas,bubble,hint.x,hint.y);
+            textDrawer.putAlignCenter(canvas,{hint.x,hint.y,hint.width,hint.height},tip.c_str(),0xFFE8EAF0u);
+        }
+    }
+
     void drawViewerToolbar(cv::Mat& canvas) {
+        drawReaderToggle(canvas);
         if(CanBrowseLayers()){
             const auto r=OverlayLayout::layerButtonRect(canvas.cols,canvas.rows,overlayDpi());
             const bool hover=r.contains(mousePos.x,mousePos.y);
@@ -6082,6 +6124,12 @@ public:
         for (size_t slot = ViewingOptions::BASE; slot < ViewingOptions::BASE + ViewingOptions::SLOTS; ++slot)
             put(("pref" + std::to_string(slot)).c_str(), GlobalVar::settingParameter.reserve[slot]);
         put("lock", viewingLocked() ? 1 : 0); put("long", currentIsLongImage() ? 1 : 0);
+        {const auto r=OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi());
+            put("readerButtonX",r.x+r.width/2);put("readerButtonY",r.y+r.height/2);
+            put("readerButtonVisible",hasCurrentImagePath()&&(readingEnabled()||extraUIFlag==ShowExtraUI::bottomToolbar));
+            put("readerButtonHovered",readerToggleHovered);}
+        put("wheel3",static_cast<uint32_t>(ShortcutConfig::getWheelAction(setting.reserve,3)));
+        put("readerWheel3",static_cast<uint32_t>(ShortcutConfig::getReaderWheelAction(setting.reserve,3)));
         put("reader", readingEnabled() ? 1 : 0); put("axis", readerHorizontal() ? 1 : 0);
         put("double", readerDouble() ? 1 : 0); put("shift", readerShift);
         put("readerOffset", readerOffset); put("readerCross", readerCross);
@@ -6157,7 +6205,7 @@ public:
         drawLoadingBadge(canvas);
         drawFrameControls(canvas);
         drawReaderControls(canvas);
-        if (readingEnabled()) drawPanButton(canvas);
+        if (readingEnabled()) {drawPanButton(canvas);drawReaderToggle(canvas);}
         drawToast(canvas);
         drawTransformSavePrompt(canvas);
         drawLivePhotoBadge(canvas);

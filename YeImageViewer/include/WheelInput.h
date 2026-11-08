@@ -8,6 +8,8 @@ namespace WheelInput {
 
 inline constexpr uint32_t SHIFT_FLAG = 0x0004u;
 inline constexpr uint32_t CONTROL_FLAG = 0x0008u;
+// WM_MOUSEWHEEL 不携带 Alt，调用方显式补充，不占用任何 MK_* 位。
+inline constexpr uint32_t ALT_FLAG = 0x10000u;
 
 enum class Intent {
     Default,
@@ -49,10 +51,12 @@ constexpr Result resolveAction(ShortcutConfig::WheelAction action,
 constexpr Result resolve(uint32_t flags, int wheelDelta, int panStep,
     ShortcutConfig::WheelAction plainAction,
     ShortcutConfig::WheelAction controlAction,
-    ShortcutConfig::WheelAction shiftAction) {
-    // Ctrl wins when both modifiers are held, preserving deterministic input.
+    ShortcutConfig::WheelAction shiftAction,
+    ShortcutConfig::WheelAction altAction = ShortcutConfig::WheelAction::SwitchImage) {
+    // 保留 Ctrl > Shift 的旧规则；Alt 在无 Ctrl/Shift 时使用独立配置。
     const auto action = (flags & CONTROL_FLAG) != 0 ? controlAction :
-        (flags & SHIFT_FLAG) != 0 ? shiftAction : plainAction;
+        (flags & SHIFT_FLAG) != 0 ? shiftAction :
+        (flags & ALT_FLAG) != 0 ? altAction : plainAction;
     return resolveAction(action, wheelDelta, panStep);
 }
 
@@ -60,13 +64,15 @@ constexpr Result resolveDefault(uint32_t flags, int wheelDelta, int panStep) {
     return resolve(flags, wheelDelta, panStep,
         ShortcutConfig::DEFAULT_WHEEL_ACTIONS[0],
         ShortcutConfig::DEFAULT_WHEEL_ACTIONS[1],
-        ShortcutConfig::DEFAULT_WHEEL_ACTIONS[2]);
+        ShortcutConfig::DEFAULT_WHEEL_ACTIONS[2],
+        ShortcutConfig::DEFAULT_WHEEL_ACTIONS[3]);
 }
 
 constexpr Result resolveReader(uint32_t flags, int wheelDelta, int panStep, bool horizontal,
     ShortcutConfig::WheelAction plainAction, ShortcutConfig::WheelAction controlAction,
-    ShortcutConfig::WheelAction shiftAction) {
-    auto result = resolve(flags, wheelDelta, panStep, plainAction, controlAction, shiftAction);
+    ShortcutConfig::WheelAction shiftAction,
+    ShortcutConfig::WheelAction altAction = ShortcutConfig::WheelAction::SwitchImage) {
+    auto result = resolve(flags, wheelDelta, panStep, plainAction, controlAction, shiftAction, altAction);
     if (horizontal) {
         if (result.intent == Intent::PanVertical) result = {Intent::PanHorizontal, 0, result.verticalDelta};
         else if (result.intent == Intent::PanHorizontal) result = {Intent::PanVertical, result.horizontalDelta, 0};

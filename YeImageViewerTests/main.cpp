@@ -1,4 +1,4 @@
-#include "LRU.h"
+﻿#include "LRU.h"
 #include "CmykColor.h"
 #include "PsdCompositeDecoder.h"
 #include "RawDecodePolicy.h"
@@ -2050,7 +2050,7 @@ void expectSettingLayout() {
     for (int index = 0; index < 4; ++index)
         everySettingControlHasHitTarget &= hasCenter(
             SettingLayout::associationButtonRect(index, 400), 500);
-    for (int index = 0; index < 3; ++index)
+    for (int index = 0; index < 4; ++index)
         everySettingControlHasHitTarget &= hasCenter(
             SettingLayout::shortcutWheelRow(index), SettingLayout::SHORTCUT_CONTENT_HEIGHT);
     for (int index = 0; index < 2; ++index) {
@@ -2189,7 +2189,7 @@ void expectSettingLayout() {
             SettingLayout::TAB_HEIGHT + rect.y + rect.height / 2, 0,
             associationCount, associationButtonsY).kind == associationKinds[index];
     }
-    for (int index = 0; index < 3; ++index) {
+    for (int index = 0; index < 4; ++index) {
         const auto row = SettingLayout::shortcutWheelRow(index);
         const auto command = SettingCommand::resolve(2, row.x + row.width / 2,
             SettingLayout::TAB_HEIGHT + row.y + row.height / 2, 0);
@@ -2845,6 +2845,19 @@ void expectFullscreenInfoBar() {
 }
 
 void expectWheelInput() {
+    for(uint32_t flags:{WheelInput::ALT_FLAG,WheelInput::ALT_FLAG|WheelInput::CONTROL_FLAG,
+        WheelInput::ALT_FLAG|WheelInput::SHIFT_FLAG,WheelInput::ALT_FLAG|WheelInput::CONTROL_FLAG|WheelInput::SHIFT_FLAG}) {
+        const auto expected=(flags&WheelInput::CONTROL_FLAG)?WheelInput::Intent::PanVertical:
+            (flags&WheelInput::SHIFT_FLAG)?WheelInput::Intent::PanHorizontal:WheelInput::Intent::NextImage;
+        passOrFail("滚轮优先级Ctrl大于Shift大于Alt，旧组合行为不变",WheelInput::resolveDefault(flags,-120,40).intent==expected);
+    }
+    for(int dpi:{96,144,192,288})for(int width:{320,800,1920}){
+        const auto r=OverlayLayout::readerToggleRect(width,900,dpi),layer=OverlayLayout::layerButtonRect(width,900,dpi);
+        const auto bar=OverlayLayout::toolbarRect(width,900,dpi);
+        passOrFail("阅读按钮完整可见且不与图层或主工具栏重叠",r.x>=0&&r.x+r.width<=width&&r.y>=0&&
+            r.y+r.height<=bar.y&&r.x+r.width<=layer.x);
+    }
+
     constexpr int panStep = 96;
     passOrFail("ordinary wheel zooms in or out by default",
         WheelInput::resolveDefault(0, 120, panStep).intent == WheelInput::Intent::ZoomIn &&
@@ -2893,6 +2906,12 @@ void expectWheelInput() {
 void expectShortcutConfig() {
     std::array<uint32_t, 777> storage{};
     ShortcutConfig::initialize(storage.data(), storage.size());
+    passOrFail("Alt wheel has independent defaults in viewer and reader",
+        ShortcutConfig::getWheelAction(storage.data(),3)==ShortcutConfig::WheelAction::SwitchImage &&
+        ShortcutConfig::getReaderWheelAction(storage.data(),3)==ShortcutConfig::WheelAction::SwitchImage);
+    passOrFail("Continuous reader appends a configurable Ctrl R action",
+        static_cast<int>(ShortcutConfig::Action::Count)==37 &&
+        storage[ShortcutConfig::BINDING_BASE_INDEX+36]==ShortcutConfig::binding('R',ShortcutConfig::MODIFIER_CONTROL));
     passOrFail("Ctrl right-click always opens the menu without changing plain right-click",
         ContextMenuPolicy::rightClickOpensMenu(0, false) &&
         ContextMenuPolicy::rightClickOpensMenu(0, true) &&
@@ -2948,6 +2967,29 @@ void expectShortcutConfig() {
             ShortcutConfig::DEFAULT_BINDINGS[ShortcutConfig::actionIndex(ShortcutConfig::Action::OpenFile)] &&
         ShortcutConfig::keyName(ShortcutConfig::binding(0x71), UiLanguage::SIMPLIFIED) == "F2");
 
+    for(uint32_t version=1;version<=7;++version) for(bool conflict:{false,true}) {
+        std::array<uint32_t,777> old{};ShortcutConfig::reset(old.data(),old.size());
+        old[1]=version;
+        // 四组不等于旧默认的值，确保迁移不能覆盖任何已有滚轮映射。
+        old[2]=3;old[3]=2;old[4]=1;old[5]=3;old[6]=1;old[7]=0;
+        old[8]=99;old[9]=99;old[10]=0x12345678;
+        const auto key=ShortcutConfig::binding('R',ShortcutConfig::MODIFIER_CONTROL);
+        old[16]=conflict?key:ShortcutConfig::binding('O',ShortcutConfig::MODIFIER_CONTROL);
+        const auto before=old;ShortcutConfig::initialize(old.data(),old.size());
+        bool preserved=std::equal(before.begin()+2,before.begin()+5,old.begin()+2)&&old[10]==before[10];
+        if(version>=5)preserved&=std::equal(before.begin()+5,before.begin()+8,old.begin()+5);
+        for(std::size_t n=0;n<ShortcutConfig::bindingCountForVersion(version);++n)preserved&=old[16+n]==before[16+n];
+        passOrFail("v1-v7升级保留既有滚轮和按键，Alt独立初始化，Ctrl R冲突不抢占",
+            preserved&&old[8]==3&&old[9]==3&&old[52]==(conflict?0:key));
+        const auto once=old;ShortcutConfig::initialize(old.data(),old.size());
+        passOrFail("第二次读取不重复迁移",old==once);
+    }
+    {
+        auto custom=storage;ShortcutConfig::setWheelAction(custom.data(),3,ShortcutConfig::WheelAction::PanHorizontal);
+        ShortcutConfig::setReaderWheelAction(custom.data(),3,ShortcutConfig::WheelAction::Zoom);
+        ShortcutConfig::initialize(custom.data(),custom.size());
+        passOrFail("两套Alt滚轮互不覆盖也不覆盖普通滚轮",custom[8]==2&&custom[9]==0&&custom[2]==0&&custom[5]==1);
+    }
     for(bool conflict:{false,true}){
         auto legacy=storage;legacy[ShortcutConfig::VERSION_INDEX]=6;
         legacy[ShortcutConfig::BINDING_BASE_INDEX+ShortcutConfig::actionIndex(ShortcutConfig::Action::ColorPanel)]=0;

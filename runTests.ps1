@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$SkipBuild,
     [switch]$CoreOnly
 )
@@ -101,7 +101,7 @@ if ($actualFileVersion -ne $expectedFileVersion) {
 Write-Host "PASS viewer file version is $expectedFileVersion."
 
 # 预发布版的后缀（-rc1 这类）写在 ProductVersion 字符串里，打包脚本据此给安装包命名
-$expectedProductVersion = "1.39.1-rc1"
+$expectedProductVersion = "1.39.1-rc2"
 $actualProductVersion = (Get-Item -LiteralPath $viewer).VersionInfo.ProductVersion
 if ($actualProductVersion -ne $expectedProductVersion) {
     throw "Viewer product version mismatch: expected $expectedProductVersion, got $actualProductVersion."
@@ -2151,10 +2151,10 @@ try {
     [void][YeImageViewerTestNativeV1365]::GetClientRect($escapeSettingWindow, [ref]$escapeSettingRect)
     $escapeSettingWidth = $escapeSettingRect.Right - $escapeSettingRect.Left
     if ($escapeSettingWidth -le 0) { $escapeSettingWidth = 620 }
-    # 「关闭图片」是键盘快捷键里的第 5 行（下标 4）：行 y = 288 + 4*40，x 见 SettingLayout 的
+    # 「关闭图片」是键盘快捷键里的第 5 行（下标 4）：行 y = 330 + 4*40，x 见 SettingLayout 的
     # SHORTCUT_CLEAR_X；再加上标签页高度 52 换算成窗口坐标。
     $clearX = [int][Math]::Round((36 + 512 + 15) * $escapeSettingWidth / 620.0)
-    $clearY = [int][Math]::Round((52 + 288 + 4 * 40 + 20) * $escapeSettingWidth / 620.0)
+    $clearY = [int][Math]::Round((52 + 330 + 4 * 40 + 20) * $escapeSettingWidth / 620.0)
     $clearPosition = [IntPtr](($clearY -shl 16) -bor ($clearX -band 0xFFFF))
     [void][YeImageViewerTestNativeV1365]::SendMessage(
         $escapeSettingWindow, 0x0201, [UIntPtr]1, $clearPosition)
@@ -2624,7 +2624,7 @@ function Set-CloseImageShortcut {
     [void][YeImageViewerTestNativeV1365]::GetClientRect($settingWindow, [ref]$rect)
     $width = $rect.Right - $rect.Left
     if ($width -le 0) { $width = 620 }
-    $rowCenterY = 52 + 288 + 4 * 40 + 20
+    $rowCenterY = 52 + 330 + 4 * 40 + 20
     $targetX = if ($Assign) { 36 + 256 + 125 } else { 36 + 512 + 15 }
     $x = [int][Math]::Round($targetX * $width / 620.0)
     $y = [int][Math]::Round($rowCenterY * $width / 620.0)
@@ -3277,7 +3277,7 @@ try {
     $targetKeyboardCountMatch = [regex]::Match($targetLayoutSource, 'SHORTCUT_KEYBOARD_ROW_COUNT\s*=\s*(\d+)')
     if (-not $targetKeyboardCountMatch.Success) { throw '无法读取快捷键生产布局行数' }
     $targetKeyboardCount = [int]$targetKeyboardCountMatch.Groups[1].Value
-    $targetRowY = 288 + $targetKeyboardCount * 40 + 16 + 36
+    $targetRowY = 330 + $targetKeyboardCount * 40 + 16 + 36
     $targetContentHeight = $targetRowY + 2 * 46 + 10 + 20
     $targetScrollOffset = $targetContentHeight - (620 - 52)
     for ($operation = 0; $operation -lt 2; $operation++) {
@@ -3312,7 +3312,7 @@ try {
         Start-Sleep -Milliseconds 200
 
         $bindingX = [int][Math]::Round(417 * $targetSettingsScale)
-        $bindingY = [int][Math]::Round((52 + 288 + (32 + $operation) * 40 + 20 -
+        $bindingY = [int][Math]::Round((52 + 330 + (32 + $operation) * 40 + 20 -
             $targetScrollOffset) * $targetSettingsScale)
         $bindingPosition = [IntPtr](($bindingY -shl 16) -bor $bindingX)
         [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0201,
@@ -4523,6 +4523,7 @@ foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
 
 & (Join-Path $repoRoot 'scripts/test-menu-monitor-regressions.ps1') -Viewer $viewer -Fixture $commonPngFixture
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -FeedbackWindowOnly
+& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -FeedbackInputOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -PanOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -KeyboardPanOnly

@@ -3,6 +3,7 @@
     [string]$Animation = (Join-Path $PSScriptRoot '../test/format corpus/files/animated.gif'),
     [switch]$KeepEvidence,
     [switch]$FeedbackWindowOnly,
+    [switch]$FeedbackInputOnly,
     [switch]$SettingsDpiOnly,
     [switch]$PanOnly,
     [switch]$KeyboardPanOnly,
@@ -341,6 +342,92 @@ function Test-FeedbackWindow {
     if($failures.Count){throw ('窗口反馈专项失败：'+($failures -join '；'))}
 }
 
+function Invoke-AltWheel([int]$Delta) {
+    $s=Read-State
+    $point=New-Object ViewingRegressionNative+POINT
+    $point.X=[int]([int]$s.width/2);$point.Y=[int]([int]$s.height/2)
+    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$point)
+    [ViewingRegressionNative]::Activate($window)
+    [void][ViewingRegressionNative]::SetCursorPos($point.X,$point.Y)
+    Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) 'Alt滚轮只注入当前测试窗口'
+    [ViewingRegressionNative]::keybd_event(0x12,0,0,[UIntPtr]::Zero)
+    try {
+        Start-Sleep -Milliseconds 100
+        if([ViewingRegressionNative]::GetForegroundWindow() -ne $window){throw 'Alt滚轮期间前台切换'}
+        [uint32]$data=if($Delta -lt 0){4294967296L+$Delta}else{$Delta}
+        [ViewingRegressionNative]::mouse_event(0x0800,0,0,$data,[UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 150
+    } finally {[ViewingRegressionNative]::keybd_event(0x12,0,2,[UIntPtr]::Zero)}
+}
+function Invoke-ReaderShortcut {
+    [ViewingRegressionNative]::Activate($window)
+    Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) '阅读快捷键只注入当前测试窗口'
+    [ViewingRegressionNative]::keybd_event(0x11,0,0,[UIntPtr]::Zero)
+    try {
+        [ViewingRegressionNative]::keybd_event(0x52,0,0,[UIntPtr]::Zero)
+        [ViewingRegressionNative]::keybd_event(0x52,0,2,[UIntPtr]::Zero)
+    } finally {[ViewingRegressionNative]::keybd_event(0x11,0,2,[UIntPtr]::Zero)}
+}
+function Test-FeedbackInput {
+    $s=Read-State
+    Assert-True ($s.wheel3 -eq '3' -and $s.readerWheel3 -eq '3') '两套Alt默认切图，旧滚轮映射不变'
+    $before=$s.image;Invoke-AltWheel -120
+    $s=Wait-State {param($v) $v.image -ne $before -and $v.loading -eq '0'} '单图Alt滚轮未切换图片'
+    Assert-True ([ViewingRegressionNative]::Find($process.Id,'#32768') -eq [IntPtr]::Zero) 'Alt松开不遗留系统菜单'
+    $image=$s.image;Invoke-ReaderShortcut
+    $s=Wait-State {param($v) $v.reader -eq '1' -and $v.readerWaiting -eq '0'} 'Ctrl R未进入连续阅读'
+    Assert-True ($s.image -eq $image -and $s.readerButtonVisible -eq '1') '进入阅读保持当前图，启用态退出按钮可见'
+    Invoke-AltWheel -120
+    $s=Wait-State {param($v) $v.image -ne $image -and $v.readerWaiting -eq '0'} '阅读Alt滚轮未切换图片'
+    $image=$s.image
+    Click $window ([int]$s.readerButtonX) ([int]$s.readerButtonY)
+    $s=Wait-State {param($v) $v.reader -eq '0'} '浮动按钮未退出阅读'
+    Assert-True ($s.image -eq $image) '退出阅读保持当前图'
+    $point=New-Object ViewingRegressionNative+POINT
+    $point.X=[int]$s.readerButtonX;$point.Y=[int]$s.readerButtonY
+    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$point)
+    [void][ViewingRegressionNative]::SetCursorPos($point.X,$point.Y)
+    $s=Wait-State {param($v) $v.readerButtonVisible -eq '1' -and $v.readerButtonHovered -eq '1'} '普通窗口未显示阅读按钮悬停'
+    Save-ClientEvidence $window 'reading-entry-hover'
+    Click $window ([int]$s.readerButtonX) ([int]$s.readerButtonY)
+    $s=Wait-State {param($v) $v.reader -eq '1' -and $v.readerWaiting -eq '0'} '浮动按钮未进入阅读'
+    Assert-True ($s.image -eq $image) '按钮进入与快捷键采用同一规则'
+    Save-ClientEvidence $window 'reading-entry-active'
+    Invoke-ReaderShortcut
+    $s=Wait-State {param($v) $v.reader -eq '0'} 'Ctrl R未退出连续阅读'
+    # 两套Alt改绑分别持久化，改绑后实际缩放，普通滚轮三种旧映射不变。
+    foreach($reading in @(0,1)) {
+        $settings=Open-ShortcutSettings;$scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
+        Click $settings ([int]((371+142*$reading)*$scale)) ([int](104*$scale))
+        Click $settings ([int](436*$scale)) ([int](271*$scale))
+        Message $settings 0x0010
+        $field=if($reading){'readerWheel3'}else{'wheel3'}
+        $s=Wait-State {param($v) $v[$field] -eq '0'} 'Alt配置未切换为缩放'
+    }
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.wheel3 -eq '0' -and $s.readerWheel3 -eq '0' -and $s.wheel0 -eq '0' -and $s.wheel1 -eq '1' -and $s.wheel2 -eq '2' -and $s.readerWheel0 -eq '1') '两套Alt和原滚轮方案跨重启独立保存'
+    foreach($reading in @(0,1)) {
+        if($reading){Invoke-ReaderShortcut;$s=Wait-State {param($v) $v.reader -eq '1' -and $v.readerWaiting -eq '0'} '准备阅读缩放失败'}
+        $before=Read-State;Invoke-AltWheel 120
+        $s=Wait-State {param($v) [double]$v.zoomRaw -gt [double]$before.zoomRaw -and $v.viewSettled -eq '1'} '改绑Alt未实际放大'
+        Assert-True ($s.image -eq $before.image) 'Alt改绑缩放不再切图'
+    }
+    # 在快捷键页重新绑定 F5，验证清空旧 Ctrl R 并跨重启生效。
+    $settings=Open-ShortcutSettings;$scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
+    $natural=52+330+40*36+20;$steps=[int][Math]::Ceiling(($natural-500)/72.0)
+    for($i=0;$i -lt $steps;$i++){Message $settings 0x020A 4287102976}
+    Click $settings ([int](417*$scale)) ([int](($natural-$steps*72)*$scale))
+    Message $settings 0x0100 0x74;Message $settings 0x0101 0x74;Message $settings 0x0010
+    $s=Wait-State {param($v) $v.binding36 -eq '116'} '阅读开关未改绑F5'
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.binding36 -eq '116' -and $s.reader -eq '1') '阅读模式及新快捷键跨重启保留'
+    Invoke-ReaderShortcut;Start-Sleep -Milliseconds 200;$s=Read-State
+    Assert-True ($s.reader -eq '1') '改绑后旧Ctrl R不再生效'
+    Message $window 0x0100 0x74;Message $window 0x0101 0x74
+    $s=Wait-State {param($v) $v.reader -eq '0'} 'F5未实际退出阅读'
+    Write-Host ("第二批输入窗口专项通过：$script:passed 项")
+}
+
 function Test-DefaultWheel {
     $s=Set-Option 12 0 323
     [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,20,20,800,650,0x0014)
@@ -376,7 +463,7 @@ function Test-ReaderWheel {
     $s=Set-Option 21 0 332
     for($axis=0;$axis -lt 2;$axis++) {
         $s=Set-Option 20 $axis 331
-        for($modifier=0;$modifier -lt 3;$modifier++) {
+        for($modifier=0;$modifier -lt 4;$modifier++) {
             for($choice=0;$choice -lt 4;$choice++) {
                 $settings=Open-ShortcutSettings
                 $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
@@ -407,8 +494,8 @@ function Test-ReaderWheel {
                     $canonical=[Math]::Round((Number $before 'zoom')*65536/100)
                     Assert-True ((Number $before 'zoomRaw') -eq $canonical) ("阅读轴 $axis 连续离散放大不累积定点误差或伪档位：$($before.zoomRaw) / $canonical")
                 }
-                $flags=@(0,8,4)[$modifier]
-                Message $window 0x020A (4287102976 -bor $flags)
+                $flags=@(0,8,4,0)[$modifier]
+                if($modifier -eq 3){Invoke-AltWheel -120}else{Message $window 0x020A (4287102976 -bor $flags)}
                 Start-Sleep -Milliseconds 400
                 $step=if($axis -eq 0){((Number $before 'height')-52)/5.0}else{(Number $before 'width')/5.0}
                 $crossStep=if($axis -eq 0){(Number $before 'width')/5.0}else{((Number $before 'height')-52)/5.0}
@@ -427,7 +514,7 @@ function Test-ReaderWheel {
         }
     }
     $settings=Open-ShortcutSettings; $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](494*$scale)) ([int](274*$scale))
+    Click $settings ([int](494*$scale)) ([int](316*$scale))
     Message $settings 0x0010; Start-Sleep -Milliseconds 200
     Stop-Viewer; $s=Start-Viewer $paths[0]
     Assert-True ($s.readerWheel0 -eq '1' -and $s.readerWheel1 -eq '0' -and $s.readerWheel2 -eq '2' -and
@@ -599,7 +686,7 @@ function Test-KeyboardPan {
     $source=Get-Content (Join-Path $PSScriptRoot '../YeImageViewer/include/Setting.h') -Raw
     $rows=@([regex]::Matches($source,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
     $row=[Array]::IndexOf($rows,'PanUp')
-    $natural=52+288+40*$row+20
+    $natural=52+330+40*$row+20
     $steps=[Math]::Max(0,[int][Math]::Ceiling(($natural-500)/72.0))
     for($i=0;$i -lt $steps;$i++) {Message $settings 0x020A 4287102976}
     $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
@@ -1295,11 +1382,11 @@ function Test-ShortcutAudit {
         if($name -and $name -ne 'Count') {$actionNumbers[$name]=$number; $number++}
     }
     $rows=@([regex]::Matches($settingSource,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
-    Assert-True ($rows.Count -eq 36 -and $actionNumbers.Count -eq 36 -and (@($rows | Select-Object -Unique).Count -eq 36)) '快捷键审计清单覆盖全部生产界面动作且无重复'
+    Assert-True ($rows.Count -eq 37 -and $actionNumbers.Count -eq 37 -and (@($rows | Select-Object -Unique).Count -eq 37)) '快捷键审计清单覆盖全部生产界面动作且无重复'
     for($bindingIndex=0;$bindingIndex -lt $rows.Count;$bindingIndex++) {
         $settings=Open-ShortcutSettings
         $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-        $natural=52+288+40*$bindingIndex+20
+        $natural=52+330+40*$bindingIndex+20
         $steps=[Math]::Max(0,[int][Math]::Ceiling(($natural-500)/72.0))
         for($step=0;$step -lt $steps;$step++) {Message $settings 0x020A 4287102976}
         $cy=[int](($natural-$steps*72)*$scale)
@@ -1323,12 +1410,12 @@ function Test-ShortcutAudit {
     # 恢复默认必须重新提供 F1/F3 等入口；后续使用固定菜单命令不依赖改绑。
     $settings=Open-ShortcutSettings
     $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](494*$scale)) ([int](274*$scale))
+    Click $settings ([int](494*$scale)) ([int](316*$scale))
     Message $settings 0x0010; Start-Sleep -Milliseconds 200
     $s=Read-State
     Assert-True ($s.binding27 -eq '114' -and $s.wheel0 -eq '0' -and $s.wheel1 -eq '1' -and $s.wheel2 -eq '2') '快捷键页恢复默认同时还原键盘与滚轮'
     $s=Set-Pan 11
-    for($modifier=0;$modifier -lt 3;$modifier++) {
+    for($modifier=0;$modifier -lt 4;$modifier++) {
         for($wheelChoice=0;$wheelChoice -lt 4;$wheelChoice++) {
             $settings=Open-ShortcutSettings
             $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
@@ -1345,8 +1432,8 @@ function Test-ShortcutAudit {
             $before=$s
             $x=[int]((Number $s 'width')/2); $y=[int]((Number $s 'height')/2)
             Message $window 0x0200 0 (($x -band 65535) -bor ($y -shl 16))
-            $flags=@(0,8,4)[$modifier]
-            Message $window 0x020A (7864320 -bor $flags)
+            $flags=@(0,8,4,0)[$modifier]
+            if($modifier -eq 3){Invoke-AltWheel 120}else{Message $window 0x020A (7864320 -bor $flags)}
             Start-Sleep -Milliseconds 350; $s=Read-State
             $panStep=[Math]::Floor(((Number $before 'width')+(Number $before 'height'))/16)
             $worked=switch($wheelChoice) {
@@ -1566,6 +1653,7 @@ try {
 
     $s = Start-Viewer $paths[0]
     if ($FeedbackWindowOnly) {Test-FeedbackWindow;return}
+    if ($FeedbackInputOnly) {Test-FeedbackInput;return}
     if ($PsdDockOnly -or $PsdDockDataOnly) {Test-PsdDock;return}
     if ($SettingsDpiOnly) {Test-AssociationDpi; return}
     if ($PanOnly) {Stop-Viewer; $s=Start-Viewer $tall; Test-Pan; return}

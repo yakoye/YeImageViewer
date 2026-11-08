@@ -160,7 +160,7 @@ inline Command resolve(int tab, int x, int windowY, int scrollOffset,
             if (contains(SettingLayout::shortcutTargetChoose(index), x, y))
                 return { Kind::ShortcutTargetChoose, index, -1 };
         }
-        for (int index = 0; index < 3; ++index) {
+        for (int index = 0; index < 4; ++index) {
             if (contains(SettingLayout::shortcutWheelRow(index), x, y))
                 return { Kind::ShortcutWheel, index, -1 };
         }

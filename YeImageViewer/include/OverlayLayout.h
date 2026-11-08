@@ -177,6 +177,10 @@ constexpr Rect layerButtonRect(int width,int height,int dpi=BASE_DPI){
     const auto bar=toolbarRect(width,height,dpi);const int scale=toolbarScale(width,dpi),w=scaled(78,scale),h=scaled(30,scale);
     return {bar.x+bar.width-w,std::max(0,bar.y-h-scaled(6,scale)),w,h};
 }
+constexpr Rect readerToggleRect(int width,int height,int dpi=BASE_DPI){
+    const auto bar=toolbarRect(width,height,dpi);const int scale=toolbarScale(width,dpi),w=scaled(112,scale),h=scaled(30,scale);
+    return {bar.x,std::max(0,bar.y-h-scaled(6,scale)),w,h};
+}
 constexpr Rect toolbarPlayPauseRect(int width, int height, int dpi = BASE_DPI) { return baseToolbarButtonRect(width, height, 265 + PAN_INSERT_WIDTH + NAV_INSERT_WIDTH, BASE_BUTTON_SIZE, dpi); }
 constexpr Rect toolbarNextRect(int width, int height, int dpi = BASE_DPI) { return baseToolbarButtonRect(width, height, 300 + PAN_INSERT_WIDTH + NAV_INSERT_WIDTH, BASE_BUTTON_SIZE, dpi); }
 constexpr Rect zoomFitRect(int width, int height, int dpi = BASE_DPI) { return baseToolbarButtonRect(width, height, 350 + PAN_INSERT_WIDTH + NAV_INSERT_WIDTH, BASE_BUTTON_SIZE, dpi); }

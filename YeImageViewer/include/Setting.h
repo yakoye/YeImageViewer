@@ -508,6 +508,7 @@ private:
             ShortcutItem{ ShortcutConfig::Action::MoveToTarget, "移动到指定位置", "Move to folder", "移動到指定位置" },
             ShortcutItem{ ShortcutConfig::Action::ScreenPicker, "取色", "Pick color", "取色" },
             ShortcutItem{ ShortcutConfig::Action::ColorPanel, "颜色面板", "Color panel", "色彩面板" },
+            ShortcutItem{ ShortcutConfig::Action::ToggleReader, "连续阅读开关", "Toggle continuous reading", "連續閱讀開關" },
         };
 
     bool editingReaderWheel = false;
@@ -670,10 +671,10 @@ private:
                 tr("单图", "Single image", "單圖") : tr("连续阅读", "Continuous reading", "連續閱讀"),
                 selected ? 0xFFFFFFFFu : primaryText());
         }
-        static constexpr std::array<const char*, 3> wheelZH{ "滚轮", "Ctrl + 滚轮", "Shift + 滚轮" };
-        static constexpr std::array<const char*, 3> wheelEN{ "Wheel", "Ctrl + wheel", "Shift + wheel" };
-        static constexpr std::array<const char*, 3> wheelTW{ "滾輪", "Ctrl + 滾輪", "Shift + 滾輪" };
-        for (int index = 0; index < 3; ++index) {
+        static constexpr std::array<const char*, 4> wheelZH{ "滚轮", "Ctrl + 滚轮", "Shift + 滚轮", "Alt + 滚轮" };
+        static constexpr std::array<const char*, 4> wheelEN{ "Wheel", "Ctrl + wheel", "Shift + wheel", "Alt + wheel" };
+        static constexpr std::array<const char*, 4> wheelTW{ "滾輪", "Ctrl + 滾輪", "Shift + 滾輪", "Alt + 滾輪" };
+        for (int index = 0; index < 4; ++index) {
             const cv::Rect row = toCanvasRect(SettingLayout::shortcutWheelRow(index));
             cv::line(page, { row.x, row.y }, { row.x + row.width, row.y },
                 jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_TAG), 1);
@@ -1178,7 +1179,7 @@ private:
                 shortcutCapture.reset(); isNeedRefreshUI = true; return;
             }
         }
-        for (int index = 0; index < 3; ++index) {
+        for (int index = 0; index < 4; ++index) {
             const cv::Rect row = toCvRect(SettingLayout::shortcutWheelRow(index));
             if (!isInside(x, y, row))
                 continue;
