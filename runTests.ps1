@@ -1961,10 +1961,20 @@ finally {
 }
 
 Write-Host "Checking installed Paint and RIOT through configured editor commands..."
+# Store 更新后旧包目录可能仍存在，但该 EXE 已不能作为当前画图启动。
+# 使用本用户实际登记的包；Windows 10 的经典版则保留系统目录回退。
+$installedPaintPath = Join-Path $env:SystemRoot 'System32/mspaint.exe'
+if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+    $paintPackage = Get-AppxPackage -Name Microsoft.Paint -ErrorAction SilentlyContinue |
+        Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
+    if ($paintPackage -and $paintPackage.InstallLocation) {
+        $installedPaintPath = Join-Path $paintPackage.InstallLocation 'PaintApp/mspaint.exe'
+    }
+}
 $installedEditorDefinitions = @(
     @{
         Name = "画图"
-        Path = "C:\Program Files\WindowsApps\Microsoft.Paint_11.2605.81.0_x64__8wekyb3d8bbwe\PaintApp\mspaint.exe"
+        Path = $installedPaintPath
         ProcessName = "mspaint"
     },
     @{
@@ -2015,6 +2025,7 @@ else {
 
         for ($index = 0; $index -lt $availableInstalledEditors.Count; $index++) {
             $definition = $availableInstalledEditors[$index]
+            Write-Host "Installed editor: $($definition.Name) — $($definition.Path)"
             $existingIds = @(Get-Process -Name $definition.ProcessName -ErrorAction SilentlyContinue |
                 ForEach-Object Id)
             if ($existingIds.Count -gt 0) {
@@ -4511,6 +4522,7 @@ foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
 }
 
 & (Join-Path $repoRoot 'scripts/test-menu-monitor-regressions.ps1') -Viewer $viewer -Fixture $commonPngFixture
+& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -FeedbackWindowOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -PanOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -KeyboardPanOnly

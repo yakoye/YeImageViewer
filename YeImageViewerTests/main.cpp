@@ -1816,6 +1816,20 @@ void expectMonitorPlacement() {
     const auto clamped = MonitorPlacement::restore({ 1800, 900, 3000, 1800 }, monitors[0].workArea);
     passOrFail("restored windows are clamped inside the selected monitor work area",
         clamped.left == 720 && clamped.top == 140 && clamped.right == 1920 && clamped.bottom == 1040);
+    for (int dpi : {96, 144, 192, 288}) {
+        const int width = 600 * dpi / 96, height = 550 * dpi / 96;
+        const auto centered = MonitorPlacement::centeredNear({400, 200, 3400, 2000},
+            width, height, {0, 0, 3840, 2160});
+        passOrFail("设置页按最终DPI外框居中，不按旧逻辑尺寸定位",
+            std::abs(centered.left + centered.right - 3800) <= 1 &&
+            std::abs(centered.top + centered.bottom - 2200) <= 1 &&
+            centered.width() == width && centered.height() == height);
+    }
+    const auto secondary = MonitorPlacement::centeredNear({-1100, 100, -100, 900},
+        600, 550, {-1280, 0, 0, 1040});
+    passOrFail("设置页在负坐标副屏仍以调用窗口居中", secondary.left == -900 && secondary.top == 225);
+    const auto edge = MonitorPlacement::centeredNear({0, 0, 400, 300}, 600, 550, {0, 40, 1280, 1040});
+    passOrFail("设置页居中后避开工作区左上边界", edge.left == 0 && edge.top == 40 && edge.width() == 600);
 }
 
 void expectToolbarIcons(const std::vector<std::string>& paths) {

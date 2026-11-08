@@ -1489,8 +1489,8 @@ private:
         textDrawer.setSize(uiFontPixelSize());
     }
 
-    void windowsMainLoop() {
-        if (!createWindow(winWidth, winHeight, windowsClassName, getUIStringW(39)))
+    void windowsMainLoop(HWND placementWindow) {
+        if (!createWindow(winWidth, winHeight, windowsClassName, getUIStringW(39), placementWindow))
             return;
         hwnd = m_hwnd;
         // 建好窗口才知道所在显示器的 DPI。画布按物理像素重建，MatWindow 贴图时源和
@@ -1526,11 +1526,11 @@ public:
     static inline volatile HWND hwnd = nullptr;
     static inline volatile int curTabIdx = 0;
 
-    explicit Setting(int tabIdx = 0) {
+    explicit Setting(int tabIdx = 0, HWND placementWindow = nullptr) {
         requestExitFlag = false;
         isWorking = true;
         Init(tabIdx);
-        windowsMainLoop();
+        windowsMainLoop(placementWindow);
         persistSettings();
         requestExitFlag = false;
         isWorking = false;

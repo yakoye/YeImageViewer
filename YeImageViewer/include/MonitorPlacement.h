@@ -97,4 +97,12 @@ inline Rect restore(Rect relativeWindow, Rect workArea) {
     return { left, top, left + width, top + height };
 }
 
+// 用最终外框尺寸居中，负坐标副屏、靠边的调用窗口也不能让弹窗跑出工作区。
+inline Rect centeredNear(Rect reference, int width, int height, Rect workArea) {
+    if (!reference.valid()) reference = workArea;
+    const int left = reference.left + (reference.width() - width) / 2;
+    const int top = reference.top + (reference.height() - height) / 2;
+    return restore(toRelative({left, top, left + width, top + height}, workArea), workArea);
+}
+
 }

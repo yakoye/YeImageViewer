@@ -1,12 +1,14 @@
 #pragma once
 
 #include "jarkUtils.h"
+#include "MonitorPlacement.h"
 
 // 轻量基类：为 Setting/Printer 提供 Win32 窗口骨架
 // 使用 GDI StretchDIBits 渲染 cv::Mat
 class MatWindow {
 protected:
     HWND m_hwnd = nullptr;
+    HWND m_placementWindow = nullptr; // 仅作定位参考，不改变独立窗口的所有权和关闭行为。
     std::wstring m_className;
     std::wstring m_title;
     // 逻辑尺寸：子类的 cv::Mat 画布按它绘制，与窗口的物理像素尺寸无关。
@@ -31,8 +33,8 @@ protected:
     int dpiFittedToWorkArea(int dpi) const {
         if (m_width <= 0 || m_height <= 0)
             return dpi;
-        HMONITOR monitor = m_hwnd ?
-            MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST) :
+        HMONITOR monitor = (m_hwnd || IsWindow(m_placementWindow)) ?
+            MonitorFromWindow(m_hwnd ? m_hwnd : m_placementWindow, MONITOR_DEFAULTTONEAREST) :
             MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
         MONITORINFO info{ .cbSize = sizeof(MONITORINFO) };
         if (!monitor || !GetMonitorInfoW(monitor, &info))
@@ -71,7 +73,9 @@ protected:
             SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
     }
 
-    bool createWindow(int width, int height, const wchar_t* className, const wchar_t* title) {
+    bool createWindow(int width, int height, const wchar_t* className, const wchar_t* title,
+        HWND placementWindow = nullptr) {
+        m_placementWindow = IsWindow(placementWindow) ? placementWindow : nullptr;
         m_width = width;
         m_height = height;
         m_className = className;
@@ -95,7 +99,7 @@ protected:
 
         // 进程声明了 PerMonitorHighDPIAware，Windows 不会替我们放大，窗口必须自己按
         // DPI 撑到应有的物理尺寸，否则高分屏上整个界面只有该有大小的 1/缩放倍数。
-        m_dpi = static_cast<int>(GetDpiForSystem());
+        m_dpi = static_cast<int>(m_placementWindow ? GetDpiForWindow(m_placementWindow) : GetDpiForSystem());
         if (m_dpi <= 0)
             m_dpi = USER_DEFAULT_SCREEN_DPI;
         const UINT frameDpi = static_cast<UINT>(m_dpi);
@@ -106,12 +110,24 @@ protected:
         if (!AdjustWindowRectExForDpi(&rc, style, FALSE, 0, frameDpi))
             AdjustWindowRect(&rc, style, FALSE);
 
+        MONITORINFO placementMonitor{sizeof(placementMonitor)};
+        RECT reference{};
+        const bool center = m_placementWindow && GetWindowRect(m_placementWindow, &reference) &&
+            GetMonitorInfoW(MonitorFromWindow(m_placementWindow, MONITOR_DEFAULTTONEAREST), &placementMonitor);
+        auto centered = [&](int w, int h) {
+            return MonitorPlacement::centeredNear(
+                {reference.left, reference.top, reference.right, reference.bottom}, w, h,
+                {placementMonitor.rcWork.left, placementMonitor.rcWork.top,
+                    placementMonitor.rcWork.right, placementMonitor.rcWork.bottom});
+        };
+        const auto initial = center ? centered(rc.right - rc.left, rc.bottom - rc.top) : MonitorPlacement::Rect{};
+
         m_hwnd = CreateWindowExW(
             0,
             className,
             title,
             style,
-            CW_USEDEFAULT, CW_USEDEFAULT,
+            center ? initial.left : CW_USEDEFAULT, center ? initial.top : CW_USEDEFAULT,
             rc.right - rc.left, rc.bottom - rc.top,
             NULL, NULL, hInstance, this  // 传递 this 指针
         );
@@ -129,6 +145,15 @@ protected:
             m_dpi = dpiFittedToWorkArea(actualDpi);
             // 即使内容缩放没变，实际落点的标题栏 DPI 仍可能与系统默认不同。
             applyDpiScaledSize();
+        }
+
+        if (center) {
+            RECT actual{};
+            if (GetWindowRect(m_hwnd, &actual)) {
+                const auto position = centered(actual.right - actual.left, actual.bottom - actual.top);
+                SetWindowPos(m_hwnd, nullptr, position.left, position.top, 0, 0,
+                    SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
         }
 
         jarkUtils::disableWindowResize(m_hwnd);

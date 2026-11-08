@@ -2,6 +2,7 @@
     [string]$Viewer = (Join-Path $PSScriptRoot '../x64/Release/YeImageViewer.exe'),
     [string]$Animation = (Join-Path $PSScriptRoot '../test/format corpus/files/animated.gif'),
     [switch]$KeepEvidence,
+    [switch]$FeedbackWindowOnly,
     [switch]$SettingsDpiOnly,
     [switch]$PanOnly,
     [switch]$KeyboardPanOnly,
@@ -71,6 +72,7 @@ public static class ViewingRegressionNative {
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd,int id);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -261,6 +263,84 @@ function Test-KeyboardSmooth {
     Write-Host ("WASD 连续平移回归通过：$script:passed 项")
 }
 
+# GitHub #4 / #5：核对实际窗口与图像位置，不能仅凭设置槽位已持久化判定通过。
+function Test-FeedbackWindow {
+    $failures = [Collections.Generic.List[string]]::new()
+    function Check-Feedback([bool]$Okay, [string]$Label) {
+        if ($Okay) { Assert-True $true $Label }
+        else { $failures.Add($Label); Write-Host ('FAIL ' + $Label) }
+    }
+    $s=Set-Option 12 0 323
+    $s=Set-Option 15 0 325
+    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,70,70,713,487,0x0014)
+    Start-Sleep -Milliseconds 200
+    $before=New-Object ViewingRegressionNative+RECT
+    [void][ViewingRegressionNative]::GetWindowRect($window,[ref]$before)
+    Stop-Viewer
+    $s=Start-Viewer $paths[0]
+    $after=New-Object ViewingRegressionNative+RECT
+    [void][ViewingRegressionNative]::GetWindowRect($window,[ref]$after)
+    Check-Feedback (($after.Right-$after.Left) -eq ($before.Right-$before.Left) -and
+        ($after.Bottom-$after.Top) -eq ($before.Bottom-$before.Top)) `
+        ("普通窗口记住上次大小：实际外框 $($before.Right-$before.Left)×$($before.Bottom-$before.Top) → $($after.Right-$after.Left)×$($after.Bottom-$after.Top)")
+
+    # 放大主窗以让设置页有足够空间居中；窗口坐标采用实际物理像素。
+    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,150,100,1000,850,0x0014)
+    Message $window 0x0100 0x70
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    do {
+        $settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd')
+        if($settings -ne [IntPtr]::Zero){break}
+        Start-Sleep -Milliseconds 50
+    } while([DateTime]::UtcNow -lt $deadline)
+    if($settings -eq [IntPtr]::Zero){throw '设置窗口未打开'}
+    Start-Sleep -Milliseconds 150
+    $parent=New-Object ViewingRegressionNative+RECT
+    $child=New-Object ViewingRegressionNative+RECT
+    [void][ViewingRegressionNative]::GetWindowRect($window,[ref]$parent)
+    [void][ViewingRegressionNative]::GetWindowRect($settings,[ref]$child)
+    # 本专项采用工作区可容纳的主窗口；小屏的边缘夹取由几何单元覆盖。
+    Check-Feedback ([Math]::Abs(($parent.Left+$parent.Right)-($child.Left+$child.Right)) -le 2 -and
+        [Math]::Abs(($parent.Top+$parent.Bottom)-($child.Top+$child.Bottom)) -le 2) '设置窗口按最终外框在调用主窗居中'
+    Message $settings 0x0010
+    Start-Sleep -Milliseconds 200
+
+    $s=Set-Option 27 1 266
+    $s=Set-Option 28 9 267
+    foreach($side in @(-1,1)) {
+        Message $window 0x0100 0x31; Message $window 0x0101 0x31
+        $s=Wait-State {param($v) $v.viewSettled -eq '1' -and $v.slideX -eq '0' -and $v.zoomRaw -eq '65536'} '实际大小重置后图片未居中'
+        $beforeZoom=[double]$s.zoomRaw
+        $beforeSlideX=[double]$s.slideX;$beforeSlideY=[double]$s.slideY
+        $releaseBefore=[uint64]$s.rightZoomReleases
+        $x=[int]([double]$s.width/2+$side*[double]$s.width/4)
+        $y=[int]([double]$s.height/2)
+        $origin=New-Object ViewingRegressionNative+POINT
+        [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$origin)
+        [ViewingRegressionNative]::Activate($window)
+        [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x,$origin.Y+$y)
+        Start-Sleep -Milliseconds 200
+        Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) '离中心右拖前确认前台'
+        [ViewingRegressionNative]::mouse_event(0x0008,0,0,0,[UIntPtr]::Zero)
+        try {
+            $s=Wait-State {param($v) $v.rightZoomHeld -eq '1'} '离中心右拖未捕获真实按下'
+            for($i=1;$i -le 80;$i++) {
+                if([ViewingRegressionNative]::GetForegroundWindow() -ne $window){throw '离中心右拖时前台切换，停止注入'}
+                [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x,$origin.Y+$y-$i)
+                Start-Sleep -Milliseconds 1
+            }
+        } finally {[ViewingRegressionNative]::mouse_event(0x0010,0,0,0,[UIntPtr]::Zero)}
+        $s=Wait-State {param($v) [uint64]$v.rightZoomReleases -gt $releaseBefore -and $v.rightZoomHeld -eq '0'} '离中心右拖未完成松键'
+        Check-Feedback ([double]$s.zoomRaw -gt $beforeZoom) '离中心起拖实际放大'
+        # 奇数像素高度可留下 1px 初始偏移；中心缩放应保持偏移/倍率的图像坐标不变。
+        $ratio=[double]$s.zoomRaw/$beforeZoom
+        Check-Feedback ([Math]::Abs([double]$s.slideX-$beforeSlideX*$ratio) -le 1 -and
+            [Math]::Abs([double]$s.slideY-$beforeSlideY*$ratio) -le 1) `
+            ("右拖从第 $side 侧起拖仍以窗口中心缩放：slide=$beforeSlideX,$beforeSlideY → $($s.slideX),$($s.slideY)")
+    }
+    if($failures.Count){throw ('窗口反馈专项失败：'+($failures -join '；'))}
+}
+
 function Test-DefaultWheel {
     $s=Set-Option 12 0 323
     [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,20,20,800,650,0x0014)
@@ -364,6 +444,10 @@ function Test-PsdDock {
     $s=Wait-State {param($v) $v.layerEntry -eq '1' -and $v.contextLayers -eq '1'} '实际图层能力检测未完成'
     Assert-True ($s.contextTools -eq '0') '多图层文档直接提供图层入口，不经过轻工具中转'
     $entryPoint=([int]$s.layerButtonX -band 65535) -bor (([int]$s.layerButtonY -band 65535) -shl 16)
+    $entryScreen=New-Object ViewingRegressionNative+POINT
+    $entryScreen.X=[int]$s.layerButtonX;$entryScreen.Y=[int]$s.layerButtonY
+    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$entryScreen)
+    [void][ViewingRegressionNative]::SetCursorPos($entryScreen.X,$entryScreen.Y)
     Message $window 0x0200 0 $entryPoint
     $s=Wait-State {param($v) $v.toolbarVisible -eq '1'} '鼠标移入图层按钮未保留工具栏'
     Click $window ([int]$s.layerButtonX) ([int]$s.layerButtonY)
@@ -671,6 +755,50 @@ function Test-ResidualPan {
 }
 
 function Test-SensitivitySliders {
+    $initial=Read-State
+    $s=Set-Option 27 1 266
+    $s=Set-Option 28 9 267
+    $x=[int]([int]$s.width/2);$y=[int]([int]$s.height/2)
+    $point=($x -band 65535) -bor (($y -band 65535) -shl 16)
+    $beforeZoom=[double]$s.zoomRaw
+    $releaseBefore=[uint64]$s.rightZoomReleases
+    $origin=New-Object ViewingRegressionNative+POINT
+    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$origin)
+    [ViewingRegressionNative]::Activate($window)
+    [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x,$origin.Y+$y)
+    Start-Sleep -Milliseconds 200
+    Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) '右拖真输入前确认测试窗口在前台'
+    # 真正按住右键，避免合成消息与 Windows 的真实“未按键移动”互相矛盾。
+    [ViewingRegressionNative]::mouse_event(0x0008,0,0,0,[UIntPtr]::Zero)
+    try {
+        $s=Wait-State {param($v) $v.rightZoomHeld -eq '1'} '水平右拖未捕获真实按下'
+        for($i=1;$i -le 80;$i++) {
+            if([ViewingRegressionNative]::GetForegroundWindow() -ne $window){throw '右拖时前台切换，停止注入'}
+            [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x+$i,$origin.Y+$y+$i%3-1)
+            Start-Sleep -Milliseconds 1
+        }
+    } finally {[ViewingRegressionNative]::mouse_event(0x0010,0,0,0,[UIntPtr]::Zero)}
+    $s=Wait-State {param($v) [uint64]$v.rightZoomReleases -gt $releaseBefore -and $v.rightZoomHeld -eq '0'} '水平右拖松键未由生产探针确认'
+    Assert-True ([double]$s.zoomRaw -eq $beforeZoom -and [ViewingRegressionNative]::Find($process.Id,'#32768') -eq [IntPtr]::Zero) '近水平右拖含一像素噪声：倍率不变且不弹菜单'
+    $releaseBefore=[uint64]$s.rightZoomReleases
+    [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x,$origin.Y+$y)
+    Start-Sleep -Milliseconds 200
+    Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) '纵向右拖真输入前确认测试窗口在前台'
+    [ViewingRegressionNative]::mouse_event(0x0008,0,0,0,[UIntPtr]::Zero)
+    try {
+        $s=Wait-State {param($v) $v.rightZoomHeld -eq '1'} '纵向右拖未捕获真实按下'
+        for($i=1;$i -le 80;$i++) {
+            if([ViewingRegressionNative]::GetForegroundWindow() -ne $window){throw '右拖时前台切换，停止注入'}
+            [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x,$origin.Y+$y-$i)
+            Start-Sleep -Milliseconds 1
+        }
+    } finally {[ViewingRegressionNative]::mouse_event(0x0010,0,0,0,[UIntPtr]::Zero)}
+    $expected=$beforeZoom*[Math]::Exp(80*96/[double]$s.dpi*(0.0025+0.0006*9))
+    # 两逻辑像素的滞回允许最后采样点落在终点之前，但不能累计偏移或回到旧倍率。
+    $s=Wait-State {param($v) [uint64]$v.rightZoomReleases -gt $releaseBefore -and $v.rightZoomHeld -eq '0'} '快速右拖松键未由生产探针确认'
+    Assert-True ([Math]::Abs([double]$s.zoomRaw-$expected)/$expected -lt 0.02) '连续80次快速右拖最终倍率匹配绝对起点，未积累抖动'
+    $s=Set-Option 27 ([int]$initial.pref266) 266
+    $s=Set-Option 28 ([int]$initial.pref267) 267
     $s=Set-Option 12 0 323
     $s=Open-PanPopover
     foreach($prefix in @('panAuto','inertiaToggle')){
@@ -998,8 +1126,12 @@ function Test-Inertia {
         $distance=(Number $s 'inertiaReleaseY')-(Number $s 'slideY')
         $seconds=(Number $s 'inertiaDuration')
         $velocity=-(Number $s 'inertiaVY')
-        Assert-True ($distance -gt 20 -and [Math]::Abs($distance-$velocity*$seconds/3) -le 2) `
-            ("惯性第 $($level+1) 档终点符合减速曲线，松手后额外移动 $distance px，不重复乘拖拽倍率")
+        # 最低启动速度为 240 DIP/s，第一档时长 0.18s，合法终点可低至 14.4 DIP；
+        # 不能假定调度后的真实输入速度必然足以滑过 20px。核对速度门槛、档位时长和积分终点。
+        Assert-True ($distance -gt 0 -and $velocity*96/[double]$s.dpi -ge 240 -and
+            [Math]::Abs($seconds-(0.18+0.075*$level)) -lt 0.00001 -and
+            [Math]::Abs($distance-$velocity*$seconds/3) -le 2) `
+            ("惯性第 $($level+1) 档终点符合减速曲线，位移=$distance px，速度=$velocity px/s，时长=$seconds s，不重复乘拖拽倍率")
         $results.Add([pscustomobject]@{档位=$level+1;时长=$seconds;松手速度=$velocity;滑行距离=$distance})
     }
     $results | Export-Csv -LiteralPath (Join-Path $evidence '惯性二十档实际位移.csv') -NoTypeInformation -Encoding utf8BOM
@@ -1433,6 +1565,7 @@ try {
     if ($SettingsDpiOnly) {$env:YEIMAGEVIEWER_TEST_REGISTRY_SANDBOX=$registrySandbox}
 
     $s = Start-Viewer $paths[0]
+    if ($FeedbackWindowOnly) {Test-FeedbackWindow;return}
     if ($PsdDockOnly -or $PsdDockDataOnly) {Test-PsdDock;return}
     if ($SettingsDpiOnly) {Test-AssociationDpi; return}
     if ($PanOnly) {Stop-Viewer; $s=Start-Viewer $tall; Test-Pan; return}
@@ -1557,7 +1690,12 @@ try {
     $after = Read-State
     Assert-True ($after.slideX -eq '0' -and [Math]::Abs((Number $after 'top')-$beforeTop+80) -le 3) '2 倍拖拽产生双倍位移'
     $beforeTop = Number $after 'top'
-    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,0,0,[int]$after.width,[int]$after.height-100,0x0016)
+    # “记住上次大小”修复后可能恢复到最小窗口，不能再假定总能缩小100像素。
+    # SetWindowPos 接收外框尺寸；小窗口改为增高，保持同一取景不变量。
+    $outer=New-Object ViewingRegressionNative+RECT
+    [void][ViewingRegressionNative]::GetWindowRect($window,[ref]$outer)
+    $targetHeight=($outer.Bottom-$outer.Top)+$(if(($outer.Bottom-$outer.Top) -gt 450){-100}else{100})
+    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,0,0,$outer.Right-$outer.Left,$targetHeight,0x0016)
     $s = Wait-State {param($v) $v.height -ne $after.height} '长图调整窗口尺寸未生效'
     Assert-True ([Math]::Abs((Number $s 'top')-$beforeTop) -le 2 -and $s.zoom -eq '100') '窗口变高或变矮保留长图取景和原始比例，不跳回顶部'
     Message $window 0x0100 0x26

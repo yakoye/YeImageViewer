@@ -439,6 +439,7 @@ public:
     std::wstring interactionProbePath;
     std::string interactionProbeLast;
     uint64_t probeWheelCount = 0;
+    uint64_t probeRightZoomReleases = 0;
     int probeWheelIntent = 0;
     uint64_t probePressCount = 0;
     int probePressRoute = 0, probePressX = 0, probePressY = 0;
@@ -1787,7 +1788,11 @@ public:
         if (m_pD3DDevice == nullptr)
             return S_FALSE;
 
-        applyDefaultWindowSize();
+        // 基类已恢复保存的普通窗口矩形；这里重算默认尺寸会把“记住上次大小”覆盖。
+        const auto* options = GlobalVar::settingParameter.reserve;
+        if (options[ViewingOptions::SHAPE] != static_cast<uint32_t>(ViewingOptions::Shape::Normal) ||
+            options[ViewingOptions::WINDOW] != static_cast<uint32_t>(ViewingOptions::Window::Remember))
+            applyDefaultWindowSize();
 
         return S_OK;
     }
@@ -2652,6 +2657,7 @@ public:
 
         case WM_RBUTTONUP: {//右键
             const bool zoomGesture=rightZoom.release();
+            ++probeRightZoomReleases;
             if(GetCapture()==m_hWnd)ReleaseCapture();
             if(zoomGesture){curPar.selectZoomTarget(curPar.zoomCur);rightClickMenuRequested=colorMenuRequested=false;return;}
             if(colorMenuRequested){colorMenuRequested=false;rightClickMenuRequested=false;openColorPanel();return;}
@@ -2697,8 +2703,9 @@ public:
                 GlobalVar::settingParameter.reserve[ViewerOptions::RIGHT_DRAG_INDEX]==2);
             if(zoom){
                 const auto previous=curPar.zoomTarget;const double ratio=double(*zoom)/rightZoom.initialZoom();
-                const double ax=rightZoom.x()-imageViewportWidth()/2.,ay=rightZoom.y()-winHeight/2.;
-                curPar.slideCur=curPar.slideTarget=Cood{int(std::lround(ax+(rightZoomSlide.x-ax)*ratio)),int(std::lround(ay+(rightZoomSlide.y-ay)*ratio))};
+                // 右拖与方向键一样围绕窗口中心缩放，不让起拖位置改变图片的平移。
+                // 从手势初始偏移计算，避免高频消息的整数取整累计漂移。
+                curPar.slideCur=curPar.slideTarget=Cood{int(std::lround(rightZoomSlide.x*ratio)),int(std::lround(rightZoomSlide.y*ratio))};
                 curPar.zoomCur=curPar.zoomTarget=*zoom;curPar.zoomUserAdjusted=curPar.viewingTemporaryZoom=true;
                 applyReaderZoom(previous,ActionENUM::zoomPercent);constrainLongImage();constrainPanAfterTransform();showZoomIndicator();
                 operateQueue.push({ActionENUM::refresh});
@@ -5992,6 +5999,7 @@ public:
         put("zoomRaw", curPar.zoomTarget); put("zoomIndex", curPar.zoomIndex);
         put("zoomPrevious", curPar.zoomIndex > 0 ? curPar.zoomList[curPar.zoomIndex - 1] : 0);
         put("wheelCount", probeWheelCount); put("wheelIntent", probeWheelIntent);
+        put("rightZoomReleases", probeRightZoomReleases); put("rightZoomHeld", rightZoom.held()?1:0);
         put("readerEnlargement", readerEnlargement);
         put("zoomExact", double(curPar.zoomTarget) / curPar.ZOOM_BASE /
             (curPar.previewToSource > 0 ? curPar.previewToSource : 1));
@@ -6406,9 +6414,9 @@ public:
                 jarkUtils::activateWindow(Setting::hwnd);
             }
             else {
-                std::thread settingThread([](int tabIdx) {
-                    Setting setting(tabIdx);
-                    }, operateAction.value1);
+                std::thread settingThread([](int tabIdx, HWND placementWindow) {
+                    Setting setting(tabIdx, placementWindow);
+                    }, operateAction.value1, m_hWnd);
                 settingThread.detach();
             }
             return;

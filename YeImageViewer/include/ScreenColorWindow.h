@@ -398,8 +398,21 @@ class ScreenColorWindow {
             if(useDark){SendMessageW(window,WM_COMMAND,412,0);const HWND list=GetDlgItem(window,424);InvalidateRect(list,nullptr,TRUE);UpdateWindow(list);const HDC dc=GetDC(list);RECT bounds{};GetClientRect(list,&bounds);const auto pixel=GetPixel(dc,8,bounds.bottom-8);ReleaseDC(list,dc);check("dark-library-no-white-blank",pixel!=CLR_INVALID&&pixel!=RGB(255,255,255));SendMessageW(window,WM_COMMAND,410,0);}
             GlobalVar::isCurrentUIDarkMode=old;}
         SetWindowPos(window,nullptr,60,60,s(1000),s(720),SWP_NOZORDER);position();theme();change({18,171,239});
-        ShowWindow(window,SW_SHOWNOACTIVATE);SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);UpdateWindow(window);GdiFlush();Sleep(80);
-        POINT point{s(geometry.current.x+8),s(geometry.current.y+8)};ClientToScreen(window,&point);const HDC screen=GetDC(nullptr);const auto pixel=GetPixel(screen,point.x,point.y);ReleaseDC(nullptr,screen);check("known-swatch",pixel==RGB(18,171,239));
+        const DWORD foregroundThread=GetWindowThreadProcessId(GetForegroundWindow(),nullptr),currentThread=GetCurrentThreadId();
+        const bool attached=foregroundThread&&foregroundThread!=currentThread&&AttachThreadInput(currentThread,foregroundThread,TRUE);
+        ShowWindow(window,SW_SHOW);SetForegroundWindow(window);SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE);SetFocus(window);
+        if(attached)AttachThreadInput(currentThread,foregroundThread,FALSE);
+        check("swatch-window-foreground",GetForegroundWindow()==window);
+        // 自检在窗口线程内连续改色；只更新父窗口不会消费子按钮的待绘消息。
+        RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);GdiFlush();DwmFlush();
+        POINT point{s(8),s(8)};ClientToScreen(GetDlgItem(window,Current),&point);const HDC screen=GetDC(nullptr);const auto pixel=GetPixel(screen,point.x,point.y);ReleaseDC(nullptr,screen);
+        testDiagnostics+="swatch-pixel="+std::to_string(pixel)+",swatch-x="+std::to_string(point.x)+",swatch-y="+std::to_string(point.y)+",";
+        const HWND swatch=GetDlgItem(window,Current);const HDC swatchDc=GetDC(swatch);const auto childPixel=GetPixel(swatchDc,s(8),s(8));ReleaseDC(swatch,swatchDc);
+        RECT outer{},childRect{};GetWindowRect(window,&outer);GetWindowRect(swatch,&childRect);
+        testDiagnostics+="swatch-child-pixel="+std::to_string(childPixel)+",visible="+std::to_string(IsWindowVisible(swatch))+",hit="+std::to_string(WindowFromPoint(point)==swatch)+",outer-bottom="+std::to_string(outer.bottom)+",child-bottom="+std::to_string(childRect.bottom)+",";
+        const auto hit=WindowFromPoint(point);char hitClass[128]{};GetClassNameA(hit,hitClass,128);DWORD hitPid{};GetWindowThreadProcessId(hit,&hitPid);
+        testDiagnostics+="hit-class="+std::string(hitClass)+",hit-pid="+std::to_string(hitPid)+",self-pid="+std::to_string(GetCurrentProcessId())+",";
+        check("known-swatch",pixel==RGB(18,171,239));
         return okay;
     }
     bool testOffscreen(){

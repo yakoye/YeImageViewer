@@ -200,7 +200,10 @@ inline int runPickerWindowProbe(const std::filesystem::path& viewer,const std::f
         for(int i=0;i<200 && !overlay;++i){overlay=find(L"YeImageViewer.QuickScreenPicker");Sleep(10);}
         check("direct screen command opens HUD repeatedly",overlay!=nullptr);
         if(!overlay) break;
-        const auto active=readWindowProbe(probe);const DWORD worker=active.contains("screenPickerWorker")?DWORD(active.at("screenPickerWorker")):0;if(!cycle)persistentWorker=worker;
+        // 覆盖层已真实创建，直接核对其窗口线程；不要读取主窗口异步刷新的探针文件，
+        // 后者可能尚未写完当前帧，从而把存在的工作线程误报为 0。
+        const DWORD worker=GetWindowThreadProcessId(overlay,nullptr);if(!cycle)persistentWorker=worker;
+        std::cout<<"picker worker diagnostic: cycle="<<cycle<<" expected="<<persistentWorker<<" actual="<<worker<<"\n";
         check("sessions reuse one worker without retaining overlay windows",worker&&worker==persistentWorker);
         check("picker never adds or removes system keyboard layouts",keyboardLayouts()==initialLayouts);
         check("priority keyboard hook is active only during picker",SendMessageW(overlay,WM_APP+70,4,0)==1);
