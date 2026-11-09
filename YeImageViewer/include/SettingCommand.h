@@ -83,7 +83,7 @@ inline Command resolve(int tab, int x, int windowY, int scrollOffset,
         return { Kind::Tab,
             std::clamp(x / SettingLayout::TAB_WIDTH, 0, 3), -1 };
     }
-    if (x >= SettingLayout::CANVAS_WIDTH - 16)
+    if (contains(SettingLayout::SCROLLBAR_HIT, x, windowY))
         return { Kind::Scrollbar, tab, -1 };
 
     const int y = windowY - SettingLayout::TAB_HEIGHT + scrollOffset;

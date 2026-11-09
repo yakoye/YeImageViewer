@@ -73,7 +73,7 @@
 */
 
 std::wstring_view appName = L"YeImageViewer";
-std::wstring_view appVersion = L"v1.39.1-rc2";
+std::wstring_view appVersion = L"v1.39.1-rc3";
 constinit int appVersionCode = 13803; // 主版本*10000 + 次版本*100 + 修订版本
 
 std::wstring_view RepositoryLink = L"https://github.com/yakoye/YeImageViewer";
@@ -7616,6 +7616,9 @@ int WINAPI wWinMain(
             else if(state==ScreenPickerSession::CaptureFailed||state==ScreenPickerSession::StartFailed){MessageBoxW(nullptr,trW(L"无法读取当前桌面",L"Cannot capture this desktop",L"無法讀取目前桌面"),L"YeImageViewer",MB_OK|MB_ICONWARNING);result=2;}
         }
         StartupTrace::mark("standalone.beforeCoUninitialize");CoUninitialize();StartupTrace::mark("standalone.finished");return result;
+    }
+    if(arguments && argumentCount==3 && std::wstring_view(arguments[1])==L"--settings-layout-selftest") {
+        const bool okay=Setting::layoutSelfTest(arguments[2]);LocalFree(arguments);CoUninitialize();return okay?0:2;
     }
     if(arguments && argumentCount==3 && std::wstring_view(arguments[1])==L"--picker-layout-selftest") {
         const bool okay=ScreenPickerSession::layoutSelfTest(arguments[2]);LocalFree(arguments);CoUninitialize();return okay?0:2;

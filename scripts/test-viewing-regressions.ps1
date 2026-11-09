@@ -5,6 +5,7 @@
     [switch]$FeedbackWindowOnly,
     [switch]$FeedbackInputOnly,
     [switch]$SettingsDpiOnly,
+    [switch]$SettingsScrollOnly,
     [switch]$PanOnly,
     [switch]$KeyboardPanOnly,
     [switch]$KeyboardSmoothOnly,
@@ -1452,6 +1453,110 @@ function Test-ShortcutAudit {
     Write-Host ("快捷键／滚轮设置审计通过：$script:passed 项断言；动作行为由单独用例验证。")
 }
 
+
+function Move-SettingPointer([IntPtr]$Target,[double]$Scale,[int]$X,[int]$Y) {
+    $p=New-Object ViewingRegressionNative+POINT
+    $p.X=[int]($X*$Scale);$p.Y=[int]($Y*$Scale)
+    [void][ViewingRegressionNative]::ClientToScreen($Target,[ref]$p)
+    [void][ViewingRegressionNative]::SetCursorPos($p.X,$p.Y)
+    Start-Sleep -Milliseconds 100
+}
+function Read-ScrollPixels([IntPtr]$Target) {
+    $r=New-Object ViewingRegressionNative+RECT;$o=New-Object ViewingRegressionNative+POINT
+    [void][ViewingRegressionNative]::GetClientRect($Target,[ref]$r)
+    [void][ViewingRegressionNative]::ClientToScreen($Target,[ref]$o)
+    $scale=$r.Right/620.0
+    $b=[Drawing.Bitmap]::new($r.Right,$r.Bottom);$g=[Drawing.Graphics]::FromImage($b)
+    try {
+        $g.CopyFromScreen($o.X,$o.Y,0,0,$b.Size)
+        $ys=@();$color=0
+        # 仅沿实际滑块中心扫描，覆盖修复前后的浅/深色三态；不靠探针自报成功。
+        for($y=[int](58*$scale);$y -lt [int](614*$scale);$y++) {
+            $c=$b.GetPixel([int](612*$scale),$y);$rgb=$c.ToArgb() -band 0xffffff
+            if($rgb -in @(0x777777,0x555555,0x333333,0x999999,0xbbbbbb,0xdddddd,0x006aa4,0x4cc2ff)){$ys+=,$y;$color=$rgb}
+        }
+        return @{Top=if($ys.Count){$ys[0]/$scale}else{-1};Bottom=if($ys.Count){($ys[-1]+1)/$scale}else{-1};Color=$color;Scale=$scale;
+            Background=($b.GetPixel([int](10*$scale),[int](100*$scale)).ToArgb() -band 0xffffff);
+            Card=($b.GetPixel([int](24*$scale),[int](100*$scale)).ToArgb() -band 0xffffff)}
+    } finally {$g.Dispose();$b.Dispose()}
+}
+function Test-SettingsScroll {
+    Message $window 0x0100 0x70
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd');Start-Sleep -Milliseconds 50}
+    while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
+    Assert-True ($settings -ne [IntPtr]::Zero) '设置滚动专项打开真实窗口'
+    [ViewingRegressionNative]::Activate($settings)
+    try {
+        foreach($mode in @(1,2)) {foreach($language in @(0,1,2)) {
+            $p=Read-ScrollPixels $settings;$scale=$p.Scale
+            Click $settings ([int](77*$scale)) ([int](26*$scale))
+            for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
+            Click $settings ([int]((176+135*($mode+0.5))*$scale)) ([int](335*$scale))
+            Click $settings ([int]((176+135*($language+0.5))*$scale)) ([int](383*$scale))
+            foreach($tab in @(0,2)) {
+                Click $settings ([int]((77+155*$tab)*$scale)) ([int](26*$scale))
+                for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
+                Move-SettingPointer $settings $scale 580 100
+                $start=Read-ScrollPixels $settings
+                Assert-True ($start.Top -ge 58 -and $start.Top -le 60) "主题$mode/语言$language/页$tab 滑块在轨道顶部"
+                $grip=[int](($start.Top+$start.Bottom)/2)
+                Move-SettingPointer $settings $scale 612 $grip
+                $hover=Read-ScrollPixels $settings
+                [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                try {
+                    Start-Sleep -Milliseconds 100
+                    $down=Read-ScrollPixels $settings
+                    Assert-True ([Math]::Abs($down.Top-$start.Top) -le 1) '按住滑块不跳动'
+                    Move-SettingPointer $settings $scale 612 ($grip+90)
+                    $moved=Read-ScrollPixels $settings
+                    Assert-True ($moved.Top -gt $start.Top+75) '按住移动立即滚动，无需等松键'
+                    Assert-True ($start.Color -ne $hover.Color -and $hover.Color -ne $down.Color) '滚动条普通/悬停/按下三态真实像素不同'
+                    Move-SettingPointer $settings $scale 580 ($grip+90)
+                    $side=Read-ScrollPixels $settings
+                    Assert-True ([Math]::Abs($side.Top-$moved.Top) -le 1) '横向拖离滚动条仍保持捕获且不跳动'
+                } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+                Move-SettingPointer $settings $scale 580 100
+                $released=Read-ScrollPixels $settings
+                Assert-True ([Math]::Abs($released.Top-$moved.Top) -le 1) '松键后移动不再滚动'
+                $expectedBg=if($mode -eq 1){0xededed}else{0x1c1c1c}
+                Assert-True ($released.Background -eq $expectedBg) '设置页实际绘制中性浅/深色背景'
+                # 回到顶部后，点远端轨道只翻一页，不跳到点击位置。
+                for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
+                Click $settings ([int](612*$scale)) ([int](610*$scale));Start-Sleep -Milliseconds 100
+                $page=Read-ScrollPixels $settings
+                Assert-True ($page.Top -gt 58 -and $page.Bottom -lt 612) '点击轨道按页前进'
+                Save-ClientEvidence $settings ("设置滚动-主题$mode-语言$language-页$tab.png")
+                $grip=[int](($page.Top+$page.Bottom)/2)
+                Move-SettingPointer $settings $scale 612 $grip
+                [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                try {
+                    Message $settings 0x001F # WM_CANCELMODE，检验捕获取消及随后的松键隔离。
+                    Move-SettingPointer $settings $scale 612 ($grip+70)
+                    $cancel=Read-ScrollPixels $settings
+                    Assert-True ([Math]::Abs($cancel.Top-$page.Top) -le 1) '取消捕获后继续移动不改滚动位置'
+                } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+                if($mode -eq 1 -and $language -eq 0) {
+                    Move-SettingPointer $settings $scale 612 $grip
+                    [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                    try {
+                        Move-SettingPointer $settings $scale 660 640
+                        $end=Read-ScrollPixels $settings
+                        Assert-True ($end.Bottom -ge 612 -and $end.Bottom -le 614) '捕获拖出窗口右下仍能到达底部'
+                        Move-SettingPointer $settings $scale -10 0
+                        $top=Read-ScrollPixels $settings
+                        Assert-True ($top.Top -ge 58 -and $top.Top -le 60) '捕获拖出窗口左上仍能回到顶部'
+                    } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+                }
+            }
+        }}
+        Click $settings ([int](542*$scale)) ([int](26*$scale));Move-SettingPointer $settings $scale 612 100
+        $about=Read-ScrollPixels $settings
+        Assert-True ($about.Top -eq -1) '无溢出的关于页不绘制滚动条'
+        Write-Host "设置滚动与主题专项通过：$script:passed 项"
+    } finally {Message $settings 0x0010}
+}
+
 function Test-SettingsAudit {
     Command 1505
     $s=Wait-State {param($v) $v.slideshowSeconds -eq '15'} '幻灯片15秒选项未生效'
@@ -1656,6 +1761,7 @@ try {
     if ($FeedbackInputOnly) {Test-FeedbackInput;return}
     if ($PsdDockOnly -or $PsdDockDataOnly) {Test-PsdDock;return}
     if ($SettingsDpiOnly) {Test-AssociationDpi; return}
+    if ($SettingsScrollOnly) {Test-SettingsScroll; return}
     if ($PanOnly) {Stop-Viewer; $s=Start-Viewer $tall; Test-Pan; return}
     if ($KeyboardPanOnly -or $KeyboardSmoothOnly -or $DefaultWheelOnly) {
         Stop-Viewer

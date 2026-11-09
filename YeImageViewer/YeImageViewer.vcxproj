@@ -192,6 +192,8 @@
     <ClInclude Include="include\RotationStore.h" />
     <ClInclude Include="include\SettingCommand.h" />
     <ClInclude Include="include\SettingLayout.h" />
+    <ClInclude Include="include\SettingPalette.h" />
+    <ClInclude Include="include\SettingScrollbar.h" />
     <ClInclude Include="include\ShortcutConfig.h" />
     <ClInclude Include="include\Setting.h" />
     <ClInclude Include="include\stringRes.h" />

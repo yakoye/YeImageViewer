@@ -260,6 +260,7 @@ protected:
     virtual void onLButtonUp() {}
     virtual void onRButtonUp() {}
     virtual void onMouseMove(WPARAM keyState) {}
+    virtual void onMouseLeave() {}
     virtual void onCaptureLost() {}
     virtual void onFocusLost() {}
     virtual void onMouseWheel(int delta) {}
@@ -297,6 +298,8 @@ protected:
 
     LRESULT wndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         switch (msg) {
+        case WM_MOUSELEAVE: onMouseLeave(); return 0;
+        case WM_CANCELMODE: onFocusLost(); return 0;
         case WM_CAPTURECHANGED: onCaptureLost(); return 0;
         case WM_KILLFOCUS: onFocusLost(); return 0;
         case WM_PAINT: {
@@ -323,11 +326,14 @@ protected:
             onRButtonUp();
             return 0;
 
-        case WM_MOUSEMOVE:
+        case WM_MOUSEMOVE: {
+            TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, m_hwnd, 0};
+            TrackMouseEvent(&tracking);
             m_x = toLogical(GET_X_LPARAM(lParam));
             m_y = toLogical(GET_Y_LPARAM(lParam));
             onMouseMove(wParam);
             return 0;
+        }
 
         case WM_DPICHANGED: {
             // 拖到不同缩放的显示器上时按建议矩形重设，画布尺寸不变、拉伸比例随之改变。

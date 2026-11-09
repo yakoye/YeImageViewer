@@ -101,7 +101,7 @@ if ($actualFileVersion -ne $expectedFileVersion) {
 Write-Host "PASS viewer file version is $expectedFileVersion."
 
 # 预发布版的后缀（-rc1 这类）写在 ProductVersion 字符串里，打包脚本据此给安装包命名
-$expectedProductVersion = "1.39.1-rc2"
+$expectedProductVersion = "1.39.1-rc3"
 $actualProductVersion = (Get-Item -LiteralPath $viewer).VersionInfo.ProductVersion
 if ($actualProductVersion -ne $expectedProductVersion) {
     throw "Viewer product version mismatch: expected $expectedProductVersion, got $actualProductVersion."
@@ -431,6 +431,7 @@ if ($LASTEXITCODE -ne 0) {
 
 & (Join-Path $repoRoot 'scripts/test-thumbnail-scaling.ps1') -Tests $unitTests -Provider $thumbnailProviderDll
 & (Join-Path $repoRoot 'scripts/test-transform-offscreen.ps1') -Viewer $viewer
+& (Join-Path $repoRoot 'scripts/test-settings-layout.ps1') -Viewer $viewer
 if($CoreOnly){Write-Host '核心/源码护栏/缩略图检查完成；未执行格式主程序及真实窗口矩阵，不代表完整回归通过。';return}
 
 Write-Host "Running real format decode corpus..."
@@ -4524,6 +4525,7 @@ foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
 & (Join-Path $repoRoot 'scripts/test-menu-monitor-regressions.ps1') -Viewer $viewer -Fixture $commonPngFixture
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -FeedbackWindowOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -FeedbackInputOnly
+& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -SettingsScrollOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -PanOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -KeyboardPanOnly

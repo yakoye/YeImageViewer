@@ -44,6 +44,7 @@
 #include "RenamePolicy.h"
 #include "SettingCommand.h"
 #include "SettingLayout.h"
+#include "SettingScrollbar.h"
 #include "KeyboardPanMotion.h"
 #include "UiLanguage.h"
 #include "ShortcutConfig.h"
@@ -2015,6 +2016,40 @@ void expectEscapeBehavior() {
 }
 
 void expectSettingLayout() {
+
+    for (const auto& colors : {SettingPalette::Light, SettingPalette::Dark}) {
+        auto neutral=[](uint32_t c){return ((c>>16)&255)==((c>>8)&255)&&((c>>8)&255)==(c&255);};
+        passOrFail("设置底色和滚动条采用中性色", neutral(colors.BG)&&neutral(colors.BG_DEEP)&&neutral(colors.scrollThumb));
+        passOrFail("设置文字与选中按钮文字达到4.5对比度",
+            ContrastRatio::between(colors.FG_DEEP,colors.BG)>=4.5 &&
+            ContrastRatio::between(colors.FG,colors.BG_DEEP)>=4.5 &&
+            ContrastRatio::between(colors.accentText,colors.BG_TAG)>=4.5 &&
+            ContrastRatio::between(0xFFFFFFFF,colors.CHECK)>=4.5);
+        passOrFail("滚动条三态可辨识且与轨道对比至少3",
+            colors.scrollThumb!=colors.scrollHover&&colors.scrollHover!=colors.scrollPressed&&
+            ContrastRatio::between(colors.scrollThumb,colors.scrollTrack)>=3);
+    }
+    for (int height : {569, 600, 1800, 4000, 20000}) {
+        const int maximum=SettingLayout::maxScrollOffset(height);
+        SettingScrollbar::Gesture drag;
+        const int offset=maximum/3, top=SettingLayout::scrollbarThumbY(height,offset);
+        passOrFail("拖动滚动条按下和零位移保持原偏移",drag.begin(0,height,offset,top+4)==offset&&drag.dragging&&drag.move(top+4)==offset);
+        passOrFail("滚动拖出窗口仍限制到顶部和底部",drag.move(-100000)==0&&drag.move(100000)==maximum);
+        int previous=-1;bool monotonic=true;
+        for(int y=top-20;y<top+200;++y){const int value=drag.move(y);monotonic&=value>=previous;previous=value;}
+        passOrFail("滚动拖动逐像素单调无反跳",monotonic);
+        drag.cancel();passOrFail("取消拖动保留吞松键状态",!drag.dragging&&drag.held);
+        drag.release();passOrFail("松键结束滚动手势",!drag.held&&!drag.dragging);
+        const int bottom=SettingLayout::scrollbarThumbY(height,0)+SettingLayout::scrollbarThumbHeight(height);
+        passOrFail("点击轨道按一页移动而非比例跳动",drag.begin(2,height,0,bottom)==std::min(maximum,SettingLayout::CONTENT_VIEW_HEIGHT-24)&&!drag.dragging);
+    }
+    SettingScrollbar::Gesture empty;
+    passOrFail("无溢出页面不启动滚动手势",empty.begin(3,300,0,100)==0&&!empty.held);
+    passOrFail("设置滚动条可见宽度至少8DIP", SettingLayout::SCROLLBAR_WIDTH >= 8);
+    passOrFail("刚超出视口的滚动滑块不溢出轨道",
+        SettingLayout::scrollbarThumbHeight(SettingLayout::CONTENT_VIEW_HEIGHT + 1) <=
+            SettingLayout::CONTENT_VIEW_HEIGHT - 12);
+
     const auto hasCenter = [](const SettingLayout::Rect& rect, int contentHeight) {
         const int centerX = rect.x + rect.width / 2;
         const int centerY = rect.y + rect.height / 2;
