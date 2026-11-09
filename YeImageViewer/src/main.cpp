@@ -73,7 +73,7 @@
 */
 
 std::wstring_view appName = L"YeImageViewer";
-std::wstring_view appVersion = L"v1.39.1-rc3";
+std::wstring_view appVersion = L"v1.39.1-rc4";
 constinit int appVersionCode = 13803; // 主版本*10000 + 次版本*100 + 修订版本
 
 std::wstring_view RepositoryLink = L"https://github.com/yakoye/YeImageViewer";
@@ -463,6 +463,7 @@ public:
     RotationStore rotationStore;
     std::unordered_set<std::wstring> favoritePaths;
     bool presentationMode = false;
+    bool wasMaximized = false;
     bool framedWindowAnchored = false;
     bool restoringFrameWithoutZoom = false;
     bool presentationClickCandidate = false;
@@ -891,9 +892,9 @@ public:
 
             const auto sourceText = source.wstring();
             const auto targetText = renameResult.target.wstring();
-            const int savedRotation = rotationStore.get(sourceText);
+            const auto savedRotation = rotationStore.getTransform(sourceText);
             rotationStore.erase(sourceText);
-            rotationStore.set(targetText, savedRotation);
+            rotationStore.setTransform(targetText, savedRotation);
             rotationStore.save();
 
             if (favoritePaths.erase(sourceText) > 0)
@@ -1196,7 +1197,8 @@ public:
                 resolved[page.index] = asset;
                 const cv::Mat& frame = page.index == curFileIdx && asset->format == ImageFormat::Animated && !asset->frames.empty() ?
                     asset->frames.front() : (asset->primaryFrame.empty() ? asset->frames.front() : asset->primaryFrame);
-                const int rotation = rotationStore.get(imgFileList[page.index]);
+                const auto transform = page.index == curFileIdx ? RotationStore::Transform{curPar.rotation, curPar.flipHorizontal, curPar.flipVertical} : rememberedTransform(imgFileList[page.index]);
+                const int rotation = transform.rotation;
                 const int w = asset->sourceWidth > 0 ? asset->sourceWidth : frame.cols;
                 const int h = asset->sourceHeight > 0 ? asset->sourceHeight : frame.rows;
                 const ReadingLayout::Size size = (rotation & 1) ? ReadingLayout::Size{double(h), double(w)} :
@@ -1224,9 +1226,10 @@ public:
             if (target.empty()) continue;
             auto& tile = readerTiles[page.index];
             auto asset = resolved.contains(page.index) ? resolved[page.index] : sourceFor(page.index);
-            const int rotation = rotationStore.get(imgFileList[page.index]);
-            const bool flipH = page.index == curFileIdx && curPar.flipHorizontal;
-            const bool flipV = page.index == curFileIdx && curPar.flipVertical;
+            const auto transform = page.index == curFileIdx ? RotationStore::Transform{curPar.rotation, curPar.flipHorizontal, curPar.flipVertical} : rememberedTransform(imgFileList[page.index]);
+            const int rotation = transform.rotation;
+            const bool flipH = transform.horizontal;
+            const bool flipV = transform.vertical;
             const bool cached = !tile.image.empty() && tile.cropX == target.x - x && tile.cropY == target.y - y &&
                 tile.width == w && tile.height == h && tile.rotation == rotation && tile.quality == quality &&
                 tile.flipHorizontal == flipH && tile.flipVertical == flipV &&
@@ -1412,12 +1415,22 @@ public:
         constrainLongImage();
     }
 
-    void initCurrentImageParameters() {
+    RotationStore::Transform rememberedTransform(std::wstring_view path) const {
+        const auto mode = GlobalVar::settingParameter.reserve[ViewingOptions::TRANSFORM_MEMORY];
+        if (!mode) return {};
+        auto value = rotationStore.getTransform(path);
+        if (mode == 1) value.horizontal = value.vertical = false;
+        return value;
+    }
+
+    void initCurrentImageParameters(bool preserveTransform = false) {
         const bool isRealImage = hasCurrentImagePath();
-        const int savedRotation = isRealImage ? rotationStore.get(imgFileList[curFileIdx]) : 0;
+        const auto saved = preserveTransform ? RotationStore::Transform{curPar.rotation, curPar.flipHorizontal, curPar.flipVertical} :
+            (isRealImage ? rememberedTransform(imgFileList[curFileIdx]) : RotationStore::Transform{});
         // The functional home page is native-DPI text. Never enlarge its
         // already rasterized glyphs when the user resizes the window.
-        curPar.Init(winWidth, winHeight, savedRotation, true, showingPreview());
+        curPar.Init(winWidth, winHeight, saved.rotation, true, showingPreview());
+        curPar.flipHorizontal = saved.horizontal; curPar.flipVertical = saved.vertical;
         if (presentationMode)
             applyPresentationImageLayout();
         else if (framedWindowAnchored)
@@ -1428,7 +1441,12 @@ public:
     void persistCurrentRotation() {
         if (!hasCurrentImagePath())
             return;
-        rotationStore.set(imgFileList[curFileIdx], curPar.rotation);
+        const auto mode = GlobalVar::settingParameter.reserve[ViewingOptions::TRANSFORM_MEMORY];
+        if (!mode) return;
+        auto value = rotationStore.getTransform(imgFileList[curFileIdx]);
+        value.rotation = curPar.rotation;
+        if (mode == 2) { value.horizontal = curPar.flipHorizontal; value.vertical = curPar.flipVertical; }
+        rotationStore.setTransform(imgFileList[curFileIdx], value);
         rotationStore.save();
     }
 
@@ -1471,12 +1489,12 @@ public:
         }
         if (shape == ViewingOptions::Shape::Fullscreen) {
             if (presentationMode) exitPresentationMode();
-            if (!jarkUtils::IsFullScreen(m_hWnd)) jarkUtils::ToggleFullScreen(m_hWnd);
+            if (!jarkUtils::IsFullScreen(m_hWnd)) toggleSystemFullscreen();
             applyViewingScale(true);
             return;
         }
         if (presentationMode) exitPresentationMode();
-        if (jarkUtils::IsFullScreen(m_hWnd)) jarkUtils::ToggleFullScreen(m_hWnd);
+        if (jarkUtils::IsFullScreen(m_hWnd)) toggleSystemFullscreen();
         framedWindowAnchored = false;
         if (options[ViewingOptions::WINDOW] == static_cast<uint32_t>(ViewingOptions::Window::MatchImage)
             && !curPar.imageAssetPtr->isLoading && !readingEnabled() &&
@@ -1650,6 +1668,27 @@ public:
             { rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top }, x, y);
     }
 
+    void fitExpandedView() {
+        if (!hasCurrentImagePath() || applyingViewingSettings || readingEnabled() ||
+            !GlobalVar::settingParameter.reserve[ViewingOptions::FIT_ON_EXPAND]) return;
+        const auto [width, height] = sourceDisplaySize();
+        const auto zoom = ZoomPolicy::fitWindowZoom(width, height, imageViewportWidth(), winHeight, curPar.ZOOM_BASE);
+        curPar.setZoom(curPar.sourceWidth > 0 ? ZoomPolicy::previewZoom(zoom, curPar.sourceWidth, curPar.width) : zoom);
+        curPar.slideCur = curPar.slideTarget = Cood{};
+        curPar.viewingTemporaryZoom = true;
+        operateQueue.push({ActionENUM::refresh});
+    }
+
+    void toggleSystemFullscreen() {
+        const bool entering = !jarkUtils::IsFullScreen(m_hWnd);
+        PresentationLayout::PreserveDisplayedScale transition(curPar, restoringFrameWithoutZoom);
+        jarkUtils::ToggleFullScreen(m_hWnd);
+        transition.finish();
+        curPar.viewingTemporaryZoom = true;
+        if (entering && jarkUtils::IsFullScreen(m_hWnd)) fitExpandedView();
+        operateQueue.push({ActionENUM::refresh});
+    }
+
     void enterPresentationMode() {
         if (presentationMode || !hasCurrentImagePath())
             return;
@@ -1681,6 +1720,7 @@ public:
             SWP_NOACTIVATE | SWP_FRAMECHANGED);
         scaleTransition.finish();
         curPar.viewingTemporaryZoom=true;
+        fitExpandedView();
         operateQueue.push({ ActionENUM::refresh });
     }
 
@@ -1979,7 +2019,7 @@ public:
         // 要重新初始化视图。
         if (asset.format != ImageFormat::Animated) {
             asset.format = ImageFormat::Animated;
-            initCurrentImageParameters();
+            initCurrentImageParameters(true);
         }
         curPar.curFrameIdx = 0;
         curPar.isAnimationPause = false;
@@ -1995,7 +2035,7 @@ public:
     void finishLivePlayback() {
         stopLivePlayback();
         curPar.imageAssetPtr->format = ImageFormat::Still;
-        initCurrentImageParameters();
+        initCurrentImageParameters(true);
         operateQueue.push({ ActionENUM::refresh });
     }
 
@@ -2027,7 +2067,7 @@ public:
         }
         if (curPar.imageAssetPtr->format == ImageFormat::Still && !curPar.imageAssetPtr->frames.empty()) {
             curPar.imageAssetPtr->format = ImageFormat::Animated;
-            initCurrentImageParameters();
+            initCurrentImageParameters(true);
             operateQueue.push({ ActionENUM::refresh });
             return true;
         }
@@ -2055,6 +2095,7 @@ public:
     // 每次打开都从头播放一遍，自动播放是否出声按设置（默认静音）。
     void adoptImage(std::shared_ptr<ImageAsset> asset) {
         const auto path = hasCurrentImagePath() ? imgFileList[curFileIdx] : std::wstring{};
+        const bool preserveTransform = path == displayedImagePath && curPar.imageAssetPtr && curPar.imageAssetPtr->isLoading;
         const bool preserveAdjustment = path == displayedImagePath && curPar.imageAssetPtr &&
             curPar.imageAssetPtr->isLoading && curPar.zoomUserAdjusted;
         const int64_t oldZoom = static_cast<int64_t>(std::llround(curPar.zoomTarget /
@@ -2070,7 +2111,7 @@ public:
         // 播完的实况停在 Still，缓存里存的也是这个状态；重新打开时恢复成动态
         if (currentIsLivePhoto())
             curPar.imageAssetPtr->format = ImageFormat::Animated;
-        initCurrentImageParameters();
+        initCurrentImageParameters(preserveTransform);
         displayedImagePath = path;
         frameControlsUntil = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         if (preserveAdjustment) {
@@ -3060,7 +3101,7 @@ public:
             exitPresentationMode();
             break;
         case EscapeBehavior::Action::ExitFullScreen:
-            jarkUtils::ToggleFullScreen(m_hWnd);
+            toggleSystemFullscreen();
             break;
         case EscapeBehavior::Action::RestoreWindow:
             ShowWindow(m_hWnd, SW_RESTORE);
@@ -3254,7 +3295,7 @@ public:
             if (presentationMode)
                 exitPresentationMode();
             else
-                jarkUtils::ToggleFullScreen(m_hWnd);
+                toggleSystemFullscreen();
             break;
         case ShortcutConfig::Action::RotateLeft:
             operateQueue.push({ ActionENUM::rotateLeft });
@@ -3576,7 +3617,7 @@ public:
                 if (presentationMode)
                     exitPresentationMode();
                 else
-                    jarkUtils::ToggleFullScreen(m_hWnd);
+                    toggleSystemFullscreen();
             }break;
 
             case 'Q': {
@@ -3806,6 +3847,20 @@ public:
             cv::Mat expected(1,1,CV_8UC4,cv::Scalar(80,100,120,255)),overlay(1,1,CV_8UC4,jarkUtils::to_cv_scalar(background));jarkUtils::overlayImg(expected,overlay,0,0);
             const bool okay=cv::norm(canvas(cv::Rect(60,50,1,1)),expected,cv::NORM_INF)<=1;
             if(!okay)++failed;log<<(okay?"PASS ":"FAIL ")<<"info opacity dark="<<dark<<" level="<<level<<"\n";
+        }
+        // 同一图片预览转真图、实况帧切换不得受“下次打开的记忆规则”影响。
+        app.imgFileList={file};app.curFileIdx=0;app.winWidth=800;app.winHeight=600;
+        GlobalVar::settingParameter.reserve[ViewingOptions::READING]=0;
+        app.rotationStore.setTransform(file,{1,true,true});
+        for(uint32_t mode=0;mode<3;++mode){
+            GlobalVar::settingParameter.reserve[ViewingOptions::TRANSFORM_MEMORY]=mode;
+            app.curPar.rotation=3;app.curPar.flipHorizontal=true;app.curPar.flipVertical=false;
+            app.initCurrentImageParameters(true);
+            const bool retained=app.curPar.rotation==3&&app.curPar.flipHorizontal&&!app.curPar.flipVertical;
+            app.initCurrentImageParameters();
+            const bool restored=app.curPar.rotation==(mode?1:0)&&app.curPar.flipHorizontal==(mode==2)&&app.curPar.flipVertical==(mode==2);
+            if(!retained||!restored)++failed;
+            log<<(retained&&restored?"PASS ":"FAIL ")<<"same-image transform and reopen policy mode="<<mode<<"\n";
         }
         log<<"passed="<<passed<<" failed="<<failed<<"\n";return failed==0&&passed==48;
     }
@@ -4039,7 +4094,7 @@ public:
             if (presentationMode)
                 exitPresentationMode();
             else
-                jarkUtils::ToggleFullScreen(m_hWnd);
+                toggleSystemFullscreen();
         }break;
 
         case ContextMenu::openSetting: {
@@ -4159,7 +4214,7 @@ public:
             // 图片外背景，回到带边框的普通窗口；再双击必须原样回到沉浸预览，而不是把
             // 普通窗口切成系统全屏——那样背景会变成普通窗口的背景设置。
             if (jarkUtils::IsFullScreen(m_hWnd))
-                jarkUtils::ToggleFullScreen(m_hWnd);
+                toggleSystemFullscreen();
             else if (presentationMode)
                 exitPresentationMode();
             else
@@ -4172,7 +4227,7 @@ public:
             // 全屏和沉浸预览都没有“最大化”可言，这两种状态下双击一律理解为还原。
             // 注意不能走 OnMaximizeRequested()，那是进入沉浸预览而不是最大化窗口。
             if (jarkUtils::IsFullScreen(m_hWnd))
-                jarkUtils::ToggleFullScreen(m_hWnd);
+                toggleSystemFullscreen();
             else if (presentationMode)
                 exitPresentationMode();
             else
@@ -4237,6 +4292,9 @@ public:
         stopKeyboardPan();
         stopKinetic();
 
+        const bool maximized = IsZoomed(m_hWnd) != FALSE;
+        const bool maximizeTransition = wasMaximized != maximized;
+        wasMaximized = maximized;
         const int oldHeight = winHeight;
         const bool originalLong = currentIsLongImage() &&
             GlobalVar::settingParameter.reserve[ViewingOptions::LONG_IMAGE] == 0;
@@ -4251,7 +4309,7 @@ public:
         }
 
         if (hasInitWinSize) {
-            if (restoringFrameWithoutZoom)
+            if (restoringFrameWithoutZoom || (maximizeTransition && !applyingViewingSettings))
                 curPar.updateZoomList(winWidth,winHeight);
             else if (readingEnabled())
                 curPar.updateZoomList(winWidth, winHeight);
@@ -4272,6 +4330,8 @@ public:
                 applyAnchoredWindowImageLayout();
             else
                 curPar.updateZoomList(winWidth, winHeight);
+
+            if (maximizeTransition && maximized && !restoringFrameWithoutZoom) fitExpandedView();
 
             cv::Mat srcImg;
             if (curPar.imageAssetPtr->format == ImageFormat::None || curPar.imageAssetPtr->format == ImageFormat::Still)
@@ -5994,6 +6054,11 @@ public:
         put("count", imgFileList.size());
         put("width", winWidth); put("height", winHeight); put("dpi", overlayDpi());
         put("shape", presentationMode ? 1 : (jarkUtils::IsFullScreen(m_hWnd) ? 2 : 0));
+        put("maximized", IsZoomed(m_hWnd) ? 1 : 0);
+        {const auto h=OverlayLayout::flipHorizontalRect(imageViewportWidth(),winHeight,overlayDpi());
+            const auto v=OverlayLayout::flipVerticalRect(imageViewportWidth(),winHeight,overlayDpi());
+            put("flipHX",h.x+h.width/2);put("flipHY",h.y+h.height/2);
+            put("flipVX",v.x+v.width/2);put("flipVY",v.y+v.height/2);}
         put("zoom", curPar.displayZoomPercent());
         put("dockOpen",psdDock.opened()?1:0);put("dockBusy",psdDock.busy()?1:0);
         put("layerEntry",CanBrowseLayers()?1:0);
@@ -6119,7 +6184,7 @@ public:
             state << "pref" << slot << '=' << GlobalVar::settingParameter.reserve[slot] << '\n';
         const auto rect = currentImageRect();
         put("left", rect.left); put("top", rect.top); put("right", rect.right); put("bottom", rect.bottom);
-        put("loading", curPar.imageAssetPtr->isLoading || !pendingImagePath.empty() ? 1 : 0); put("rotation", curPar.rotation);
+        put("loading", curPar.imageAssetPtr->isLoading || !pendingImagePath.empty() ? 1 : 0); put("rotation", curPar.rotation); put("flipH", curPar.flipHorizontal); put("flipV", curPar.flipVertical);
         put("viewSettled", curPar.zoomCur == curPar.zoomTarget && curPar.slideCur == curPar.slideTarget ? 1 : 0);
         for (size_t slot = ViewingOptions::BASE; slot < ViewingOptions::BASE + ViewingOptions::SLOTS; ++slot)
             put(("pref" + std::to_string(slot)).c_str(), GlobalVar::settingParameter.reserve[slot]);
@@ -6796,12 +6861,14 @@ public:
         case ActionENUM::flipHorizontal: {
             if(exportReplacing)break;
             curPar.flipHorizontal = !curPar.flipHorizontal;
+            persistCurrentRotation();
             transformHintPending=curPar.rotation||curPar.flipHorizontal||curPar.flipVertical;
         } break;
 
         case ActionENUM::flipVertical: {
             if(exportReplacing)break;
             curPar.flipVertical = !curPar.flipVertical;
+            persistCurrentRotation();
             transformHintPending=curPar.rotation||curPar.flipHorizontal||curPar.flipVertical;
         } break;
 
@@ -7009,7 +7076,7 @@ public:
                         // 动态帧播放完，若有主图，则是当前实况图像
                         if (!curPar.imageAssetPtr->primaryFrame.empty()) {
                             curPar.imageAssetPtr->format = ImageFormat::Still;
-                            initCurrentImageParameters();
+                            initCurrentImageParameters(true);
                             operateQueue.push({ ActionENUM::refresh });
                         }
                     }

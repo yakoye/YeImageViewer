@@ -229,6 +229,10 @@ private:
                     &GlobalVar::settingParameter.reserve[ViewerOptions::TRANSFORM_SAVE_HINT] },
                 { toCvRect(SettingLayout::GENERAL_RADIOS[30]), {137,138,139},
                     &GlobalVar::settingParameter.reserve[ViewerOptions::INFO_TEXT_ONLY] },
+                { toCvRect(SettingLayout::GENERAL_RADIOS[31]), {140,141,83},
+                    &GlobalVar::settingParameter.reserve[ViewingOptions::FIT_ON_EXPAND] },
+                { toCvRect(SettingLayout::GENERAL_RADIOS[32]), {142,143,144,145},
+                    &GlobalVar::settingParameter.reserve[ViewingOptions::TRANSFORM_MEMORY] },
             };
         }
 

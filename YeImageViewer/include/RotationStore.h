@@ -9,6 +9,11 @@
 
 class RotationStore {
 public:
+    struct Transform {
+        int rotation = 0;
+        bool horizontal = false, vertical = false;
+        bool operator==(const Transform&) const = default;
+    };
     RotationStore() = default;
     explicit RotationStore(std::filesystem::path storagePath);
 
@@ -21,6 +26,8 @@ public:
     bool loadLegacyBinary(const std::filesystem::path& legacyPath);
 
     int get(std::wstring_view imagePath) const;
+    Transform getTransform(std::wstring_view imagePath) const;
+    void setTransform(std::wstring_view imagePath, Transform value);
     void set(std::wstring_view imagePath, int quarterTurnsCounterClockwise);
     void erase(std::wstring_view imagePath);
     size_t size() const { return rotations_.size(); }

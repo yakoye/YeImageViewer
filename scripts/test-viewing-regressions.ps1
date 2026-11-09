@@ -6,6 +6,7 @@
     [switch]$FeedbackInputOnly,
     [switch]$SettingsDpiOnly,
     [switch]$SettingsScrollOnly,
+    [switch]$ViewPolicyOnly,
     [switch]$PanOnly,
     [switch]$KeyboardPanOnly,
     [switch]$KeyboardSmoothOnly,
@@ -203,7 +204,7 @@ function Set-Option([int]$Row,[int]$Option,[int]$Slot,[string]$Field='') {
         Start-Sleep -Milliseconds 50
     } while ([DateTime]::UtcNow -lt $deadline)
     if ($settings -eq [IntPtr]::Zero) { throw '设置窗口未打开' }
-    $counts = @(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,20,2,20,3,20,2,2)
+    $counts = @(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,20,2,20,3,20,2,2,2,3)
     $naturalY = 52 + 216 + $Row*48 + 19
     $steps = [Math]::Max(0,[int][Math]::Ceiling(($naturalY-500)/72.0))
     for ($step=0; $step -lt $steps; $step++) { Message $settings 0x020A 4287102976 }
@@ -226,6 +227,94 @@ function Set-Option([int]$Row,[int]$Option,[int]$Slot,[string]$Field='') {
     return $state
 }
 function Command([uint32]$Id) { Message $window 0x0111 $Id }
+function Test-ViewPolicy {
+    function Key([int]$Code) { Message $window 0x0100 $Code; Message $window 0x0101 $Code; Start-Sleep -Milliseconds 250 }
+    function Double-Image {
+        $v=Read-State
+        $point=[int]([int]$v.width/2) -bor ([int]([int]$v.height/2) -shl 16)
+        Message $window 0x0200 0 $point
+        Click $window ([int]([int]$v.width/2)) ([int]([int]$v.height/2))
+        Start-Sleep -Milliseconds 70
+        Click $window ([int]([int]$v.width/2)) ([int]([int]$v.height/2))
+        Start-Sleep -Milliseconds 250
+    }
+    function Change-Shape([string]$Kind,[bool]$Enter) {
+        if($Kind -eq '沉浸') {Double-Image}
+        elseif($Kind -eq '全屏') {Key 0x46}
+        else {[void][ViewingRegressionNative]::ShowWindow($window,$(if($Enter){3}else{9}));Start-Sleep -Milliseconds 250}
+        $target=if($Enter -and $Kind -eq '沉浸'){'1'}elseif($Enter -and $Kind -eq '全屏'){'2'}else{'0'}
+        return Wait-State {param($v) $v.shape -eq $target -and $v.viewSettled -eq '1' -and ($Kind -ne '最大化' -or $v.maximized -eq $(if($Enter){'1'}else{'0'}))} "$Kind 切换未完成"
+    }
+    function Flip([string]$Axis) {
+        $v=Read-State;$x=[int]$v["flip${Axis}X"];$y=[int]$v["flip${Axis}Y"]
+        $point=New-Object ViewingRegressionNative+POINT;$point.X=$x;$point.Y=$y
+        [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$point)
+        [ViewingRegressionNative]::Activate($window)
+        [void][ViewingRegressionNative]::SetCursorPos($point.X,$point.Y)
+        Start-Sleep -Milliseconds 300
+        Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) '镜像工具栏点击前确认前台'
+        [ViewingRegressionNative]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero)
+        [ViewingRegressionNative]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero)
+        return Wait-State {param($n) $n["flip$Axis"] -ne $v["flip$Axis"] -and $n.viewSettled -eq '1'} "镜像 $Axis 未响应工具栏"
+    }
+    $s=Read-State
+    Assert-True ($s.pref336 -eq '0' -and $s.pref337 -eq '1') '新设置默认保持倍率并仅记忆旋转'
+    $s=Set-Option 12 0 323
+    $s=Set-Option 14 0 322
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    foreach($fit in @(0,1)) {
+        $s=Set-Option 31 $fit 336
+        foreach($kind in @('沉浸','全屏','最大化')) {
+            Key 0x31;Key 0x28;Key 0x28;Key 0x28
+            $s=Wait-State {param($v) $v.viewSettled -eq '1'} '手动倍率未稳定'
+            $before=[int64]$s.zoomRaw
+            for($round=0;$round -lt 3;$round++) {
+                $s=Change-Shape $kind $true
+                $expected=if($fit){[int64]([Math]::Floor([Math]::Min(1.0,[Math]::Min([double]$s.width/1200,[double]$s.height/900))*65536))}else{$before}
+                Assert-True ([Math]::Abs([int64]$s.zoomRaw-$expected) -le 1) "$kind 第 $round 次进入：选项 $fit，倍率 $($s.zoomRaw)，预期 $expected"
+                $before=[int64]$s.zoomRaw
+                $s=Change-Shape $kind $false
+                Assert-True ([int64]$s.zoomRaw -eq $before) "$kind 退出保持进入后倍率"
+            }
+        }
+    }
+    Stop-Viewer;$s=Start-Viewer $small
+    Assert-True ($s.pref336 -eq '1') '进入适屏选项跨重启保存'
+    foreach($kind in @('沉浸','全屏','最大化')) {
+        $s=Change-Shape $kind $true
+        Assert-True ($s.zoomRaw -eq '65536') "$kind 适屏不放大小图"
+        $s=Change-Shape $kind $false
+    }
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    $hash=(Get-FileHash -LiteralPath $paths[0]).Hash
+    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,20,20,1000,750,0x0014)
+    $s=Set-Option 32 2 337
+    Key 0x45;$s=Flip H;$s=Flip V
+    $rotation=$s.rotation
+    Assert-True ($rotation -ne '0' -and $s.flipH -eq '1' -and $s.flipV -eq '1') '旋转与双向镜像都应用到当前图'
+    Key 0x27;Key 0x25
+    $s=Wait-State {param($v) $v.image -eq '1' -and $v.loading -eq '0'} '切图返回失败'
+    Assert-True ($s.rotation -eq $rotation -and $s.flipH -eq '1' -and $s.flipV -eq '1') '全部记忆模式切图恢复旋转和镜像'
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.pref337 -eq '2' -and $s.rotation -eq $rotation -and $s.flipH -eq '1' -and $s.flipV -eq '1') '全部记忆模式跨重启恢复旋转和镜像'
+    $s=Set-Option 32 0 337
+    Assert-True ($s.rotation -eq $rotation -and $s.flipH -eq '1') '关闭记忆不改变当前图片'
+    Key 0x27;Key 0x25
+    $s=Wait-State {param($v) $v.image -eq '1' -and $v.loading -eq '0'} '不记忆模式切回失败'
+    Assert-True ($s.rotation -eq '0' -and $s.flipH -eq '0' -and $s.flipV -eq '0') '关闭记忆后切回不应用旧变换'
+    Key 0x51;$s=Flip H
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.pref337 -eq '0' -and $s.rotation -eq '0' -and $s.flipH -eq '0' -and $s.flipV -eq '0') '关闭记忆后临时操作不跨重启恢复'
+    $s=Set-Option 32 1 337
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.rotation -eq $rotation -and $s.flipH -eq '0' -and $s.flipV -eq '0') '仅旋转模式保留原记录但不应用镜像'
+    $s=Set-Option 32 2 337
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.rotation -eq $rotation -and $s.flipH -eq '1' -and $s.flipV -eq '1') '重新启用全部记忆后旧镜像记录仍在'
+    Assert-True ((Get-FileHash -LiteralPath $paths[0]).Hash -eq $hash) '所有浏览变换均未修改原图字节'
+    Save-ClientEvidence $window '第四批-旋转镜像恢复.png'
+    Write-Host "第四批看图策略窗口专项通过：$script:passed 项"
+}
 function Number($State,[string]$Name) {
     return [double]::Parse($State[$Name],[Globalization.CultureInfo]::InvariantCulture)
 }
@@ -1562,11 +1651,11 @@ function Test-SettingsAudit {
     $s=Wait-State {param($v) $v.slideshowSeconds -eq '15'} '幻灯片15秒选项未生效'
     Stop-Viewer;$s=Start-Viewer $paths[0]
     Assert-True ($s.slideshowSeconds -eq '15') '幻灯片间隔退出重启后保留'
-    $counts=@(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,20,2,20,3,20,2,2)
+    $counts=@(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,20,2,20,3,20,2,2,2,3)
     $fields=@('settingSwitchAnimation','settingTheme','settingLanguage','settingRightClick',
         'pref325','pref259','pref258','pref261','pref263','pref262','pref264','pref265',
         'pref323','pref324','pref322','pref326','pref327','pref328','pref329','pref330',
-        'pref331','pref332','pref333','pref334','pref356','pref362','pref363','pref266','pref267','pref268','pref269')
+        'pref331','pref332','pref333','pref334','pref356','pref362','pref363','pref266','pref267','pref268','pref269','pref336','pref337')
     $checks=@('settingRotateAnimation','settingZoomAnimation','settingDeleteConfirm','settingColor',
         'settingActualPreferred','settingRememberMonitor')
     $report=[Collections.Generic.List[object]]::new()
@@ -1759,6 +1848,7 @@ try {
     $s = Start-Viewer $paths[0]
     if ($FeedbackWindowOnly) {Test-FeedbackWindow;return}
     if ($FeedbackInputOnly) {Test-FeedbackInput;return}
+    if ($ViewPolicyOnly) {Test-ViewPolicy;return}
     if ($PsdDockOnly -or $PsdDockDataOnly) {Test-PsdDock;return}
     if ($SettingsDpiOnly) {Test-AssociationDpi; return}
     if ($SettingsScrollOnly) {Test-SettingsScroll; return}

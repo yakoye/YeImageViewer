@@ -1949,6 +1949,21 @@ void expectRotationPersistence() {
     passOrFail("unreadable rotation lines are skipped rather than trusted",
         garbled.load() && garbled.size() == 0 && garbled.get(originalPath) == 0);
 
+
+    ConfigFile::writeLines(databasePath.wstring(), {"ExternalTest=keep", "Rot0=1|"+ExternalEditorConfig::escape(originalPath), "Mirror0=2|"+ExternalEditorConfig::escape(originalPath), "Mirror1=12|ignored"});
+    RotationStore transforms(databasePath);
+    passOrFail("旧旋转与新镜像记录合并且拒绝畸形多位值",transforms.load() &&
+        transforms.getTransform(originalPath)==RotationStore::Transform{1,false,true} && transforms.size()==1);
+    for(int rotation=0;rotation<4;++rotation)for(bool h:{false,true})for(bool v:{false,true}) {
+        transforms.setTransform(originalPath,{rotation,h,v});
+        const bool saved=transforms.save();RotationStore again(databasePath);
+        passOrFail("旋转与双镜像16组合跨存储重载一致",saved&&again.load()&&
+            again.getTransform(samePathDifferentCase)==RotationStore::Transform{rotation,h,v});
+        const auto lines=ConfigFile::readLines(databasePath.wstring());
+        passOrFail("变换保存保留其他配置行",std::find(lines.begin(),lines.end(),"ExternalTest=keep")!=lines.end());
+    }
+    transforms.erase(originalPath);transforms.save();RotationStore erased(databasePath);
+    passOrFail("删除或保存原图后可同时清除旋转镜像",erased.load()&&erased.size()==0);
     std::error_code ignored;
     std::filesystem::remove(databasePath, ignored);
 }
@@ -2016,6 +2031,22 @@ void expectEscapeBehavior() {
 }
 
 void expectSettingLayout() {
+    std::array<uint32_t,777> oldView{};
+    oldView[320]=ViewingOptions::MAGIC;oldView[321]=1;
+    oldView[322]=1;oldView[324]=2;oldView[330]=1;oldView[338]=123;
+    ViewingOptions::initialize(oldView.data(),oldView.size());
+    passOrFail("观看规则v1迁移只补新字段，保留锁定、缩放、阅读和保留槽",
+        oldView[321]==2&&oldView[322]==1&&oldView[324]==2&&oldView[330]==1&&oldView[338]==123&&oldView[336]==0&&oldView[337]==1);
+    oldView[336]=1;oldView[337]=2;const auto viewOnce=oldView;
+    ViewingOptions::initialize(oldView.data(),oldView.size());
+    passOrFail("新观看设置重复初始化保持用户选择",oldView==viewOnce);
+
+    std::array<uint32_t,777> viewMigration{};
+    ViewingOptions::initialize(viewMigration.data(),viewMigration.size());
+    passOrFail("进入放大窗口的策略默认保留倍率，浏览变换默认仅记忆旋转",
+        viewMigration[336]==0 && viewMigration[337]==1);
+    passOrFail("新增适屏和变换记忆两行设置",SettingLayout::GENERAL_RADIO_COUNT==33);
+
 
     for (const auto& colors : {SettingPalette::Light, SettingPalette::Dark}) {
         auto neutral=[](uint32_t c){return ((c>>16)&255)==((c>>8)&255)&&((c>>8)&255)==(c&255);};

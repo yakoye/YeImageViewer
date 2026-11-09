@@ -382,7 +382,7 @@ if(-not $exitTransition.Success -or
     -not $exitTransition.Value.Contains('PresentationLayout::PreserveDisplayedScale scaleTransition(curPar,restoringFrameWithoutZoom);') -or
     -not $exitTransition.Value.Contains('scaleTransition.finish();') -or
     $exitTransition.Value -match 'framedWindowAnchored\s*=\s*true' -or
-    -not $transitionSource.Contains('if (restoringFrameWithoutZoom)')) {
+    -not $transitionSource.Contains('if (restoringFrameWithoutZoom || (maximizeTransition && !applyingViewingSettings))')) {
     throw '恢复边框必须保留当前显示倍率，并防止同步 WM_SIZE 重套默认缩放'
 }
 if($transitionSource -notmatch '(?s)void enterPresentationMode\(\).*?PreserveDisplayedScale scaleTransition\(curPar,restoringFrameWithoutZoom\);.*?scaleTransition.finish\(\);.*?void exitPresentationMode'){

@@ -24,6 +24,8 @@ inline constexpr std::size_t DOUBLE_PAGE = BASE + 12;
 inline constexpr std::size_t LONG_IMAGE = BASE + 13;
 inline constexpr std::size_t CENTER_LONG = BASE + 14;
 inline constexpr std::size_t DRAG_SPEED = BASE + 15;
+inline constexpr std::size_t FIT_ON_EXPAND = BASE + 16;
+inline constexpr std::size_t TRANSFORM_MEMORY = BASE + 17; // 0不记忆/1仅旋转/2旋转与镜像
 inline uint32_t changed = 0; // 1=观看几何，2=阅读布局，4=绘制/输入，8/16/32=锁定/形态/缩放选择。
 
 enum class Shape : uint32_t { Normal, Immersive, Fullscreen };
@@ -34,7 +36,7 @@ enum class LongImage : uint32_t { OriginalTop, Fit };
 
 inline void initialize(uint32_t* storage, std::size_t count, bool preserveLegacy = true, bool preferActual = false) {
     if (!storage || count < BASE + SLOTS) return;
-    if (storage[BASE] != MAGIC || storage[BASE + 1] != 1) {
+    if (storage[BASE] != MAGIC || storage[BASE + 1] < 1 || storage[BASE + 1] > 2) {
         const auto oldMode = ViewerOptions::openMode(storage);
         std::fill_n(storage + BASE, SLOTS, 0u);
         storage[BASE] = MAGIC;
@@ -50,12 +52,19 @@ inline void initialize(uint32_t* storage, std::size_t count, bool preserveLegacy
         storage[LONG_IMAGE] = static_cast<uint32_t>(preserveLegacy ? LongImage::Fit : LongImage::OriginalTop);
         storage[FRAMES] = 1;
     }
+    if (storage[BASE + 1] < 2) {
+        storage[FIT_ON_EXPAND] = 0;
+        storage[TRANSFORM_MEMORY] = 1; // 保留既有默认：旋转记忆，镜像仅当前浏览。
+        storage[BASE + 1] = 2;
+    }
     for (const auto slot : {LOCK, UPSCALE, LOOP, READING, AXIS, DOUBLE_PAGE, CENTER_LONG})
         storage[slot] = storage[slot] ? 1u : 0u;
     for (const auto slot : {SHAPE, SCALE, QUALITY, FRAMES, DRAG_SPEED})
         if (storage[slot] > 2) storage[slot] = 0;
     for (const auto slot : {WINDOW, LONG_IMAGE})
         if (storage[slot] > 1) storage[slot] = 0;
+    if (storage[FIT_ON_EXPAND] > 1) storage[FIT_ON_EXPAND] = 0;
+    if (storage[TRANSFORM_MEMORY] > 2) storage[TRANSFORM_MEMORY] = 1;
 }
 inline bool enabled(const uint32_t* storage, std::size_t slot) {
     return storage && storage[slot] != 0;
