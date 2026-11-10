@@ -2,11 +2,16 @@
 #include "PickerInputPolicy.h"
 #include "PickerCore.h"
 #include "PickerPreferences.h"
+#include "PickerCoordinates.h"
 #include "CurrentColor.h"
 #include "PsdCapability.h"
 #include "ColorCatalog.h"
 
 inline void expectPickerCore() {
+    passOrFail("窗口坐标使用客户区原点且保持物理像素",PickerCoordinates::relative(470,330,400,300)==PickerCoordinates::Point{70,30});
+    passOrFail("负坐标显示器与跨屏窗口原点正确",PickerCoordinates::relative(-1820,-950,-1900,-1000)==PickerCoordinates::Point{80,50});
+    passOrFail("窗口外采样保留负相对坐标",PickerCoordinates::relative(200,150,400,300)==PickerCoordinates::Point{-200,-150});
+    passOrFail("坐标相减先扩展为64位避免溢出",PickerCoordinates::relative(INT_MAX,INT_MIN,INT_MIN,INT_MAX)==PickerCoordinates::Point{4294967295LL,-4294967295LL});
     PickerInput::State input;
     for(uint32_t key:{0x10u,0xA0u,0xA1u,uint32_t('P'),uint32_t('C'),uint32_t('E'),0x0Du,0x1Bu,0x20u,0x71u,0x74u,0x25u,0x26u,0x27u,0x28u}) {
         const auto first=input.route(key,true,true,false,false),repeat=input.route(key,true,true,false,false),up=input.route(key,false,true,false,false);
@@ -212,6 +217,15 @@ inline void expectPickerCore() {
     {std::ofstream file(path,std::ios::trunc);file<<"YeImageViewer.ColorPicker 3\n6 21 16 1 0 0 0 extra\n";}
     passOrFail("v3拒绝额外数据",PickerPreferences::load(path)==Settings{});
     passOrFail("有效v3可恢复写入",PickerPreferences::save(path,settings)&&PickerPreferences::load(path)==settings);
+    settings.relativeSource=1;
+    passOrFail("显示器参考原点跨偏好重载保留",PickerPreferences::save(path,settings)&&PickerPreferences::load(path)==settings);
+    auto invalidOrigin=settings;invalidOrigin.relativeSource=2;
+    passOrFail("非法相对原点拒绝覆盖旧配置",!PickerPreferences::save(path,invalidOrigin)&&PickerPreferences::load(path)==settings);
+    {std::ofstream file(path,std::ios::trunc);file<<"YeImageViewer.ColorPicker 3\n6 21 16 1 0 0 0\n";}
+    passOrFail("v3迁移保留七字段并默认窗口客户区原点",PickerPreferences::load(path)==Settings{6,21,16,1,0,0,0,0});
+    {std::ofstream file(path,std::ios::trunc);file<<"YeImageViewer.ColorPicker 4\n6 21 16 1 0 0 0\n";}
+    passOrFail("v4缺少原点字段拒绝截断数据",PickerPreferences::load(path)==Settings{});
+    passOrFail("v4可恢复保存全部字段",PickerPreferences::save(path,settings)&&PickerPreferences::load(path)==settings);
     Settings invalid=settings;invalid.zoom=-1;
     passOrFail("非法保存保留原偏好",!PickerPreferences::save(path,invalid) && PickerPreferences::load(path)==settings);
     {

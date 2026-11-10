@@ -205,6 +205,7 @@
     <ClInclude Include="include\TextRenderingPolicy.h" />
     <ClInclude Include="include\ToolbarCommand.h" />
     <ClInclude Include="include\PickerCore.h" />
+    <ClInclude Include="include\PickerCoordinates.h" />
     <ClInclude Include="include\PickerPreferences.h" />
     <ClInclude Include="include\ScreenPickerSession.h" />
     <ClInclude Include="include\WindowTitlePresentation.h" />

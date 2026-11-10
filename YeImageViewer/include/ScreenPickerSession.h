@@ -1,5 +1,6 @@
 #pragma once
 #include "PickerPreferences.h"
+#include "PickerCoordinates.h"
 #include "CurrentColor.h"
 #include "ColorLibrary.h"
 #include "PsdDockStyle.h"
@@ -70,6 +71,7 @@ private:
     PickerCore::Settings settings;
     std::vector<std::unique_ptr<Monitor>> monitors;
     POINT point{}, lastMouse{};
+    PickerCoordinates::WindowReference coordinateWindow;
     int selected = -1, lastHudMonitor = -1;
     PickerCore::Rect lastHud{};
     bool lastHudTextFits = false;
@@ -247,6 +249,7 @@ private:
         DwmFlush();
         // DwmFlush 同步合成，不靠某个像素颜色猜窗口是否已消失。
         const bool okay = capture();
+        if(okay)coordinateWindow.update();
         if (!okay) status = trW(L"桌面读取失败 · F5 重试 / Esc 退出", L"Capture failed · F5 retry / Esc exit", L"桌面讀取失敗 · F5 重試 / Esc 結束");
         else status=trW(L"已更新屏幕快照；取色历史未改变",L"Snapshot refreshed; history unchanged",L"已更新螢幕快照；取色歷史未變更");
         for (auto& m : monitors) {ShowWindow(m->window, SW_SHOWNOACTIVATE);InvalidateRect(m->window,nullptr,FALSE);}
@@ -260,6 +263,7 @@ private:
         if (command == 300) settings.showGrid = !settings.showGrid;
         if (command == 301) settings.crosshair = !settings.crosshair;
         if (command == 302) settings.showHints = !settings.showHints;
+        if(command==303 || command==304)settings.relativeSource=int(command-303);
         if(command)persist();
         redraw();
     }
@@ -281,6 +285,11 @@ private:
         AppendMenuW(menu, MF_STRING | (settings.showGrid ? MF_CHECKED : 0), 300, trW(L"显示网格", L"Show grid", L"顯示網格"));
         AppendMenuW(menu, MF_STRING | (settings.crosshair ? MF_CHECKED : 0), 301, trW(L"显示准星", L"Show crosshair", L"顯示準星"));
         AppendMenuW(menu, MF_STRING | (settings.showHints ? MF_CHECKED : 0), 302, trW(L"显示取色快捷键说明",L"Show color picker shortcuts",L"顯示取色快捷鍵說明"));
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(menu,MF_STRING | (settings.relativeSource==0?MF_CHECKED:0),303,
+            trW(L"相对原点：启动时鼠标所在窗口客户区",L"Relative origin: window client at start",L"相對原點：啟動時滑鼠所在視窗用戶區"));
+        AppendMenuW(menu,MF_STRING | (settings.relativeSource==1?MF_CHECKED:0),304,
+            trW(L"相对原点：当前显示器",L"Relative origin: current monitor",L"相對原點：目前顯示器"));
         return menu;
     }
     void preferences(HWND hwnd) {
@@ -312,8 +321,19 @@ private:
         }
         redraw();
     }
+    bool windowCoordinates() const {return settings.relativeSource==0 && coordinateWindow.valid;}
+    PickerCoordinates::Point displayPoint(const Monitor& monitor) const {
+        if(!settings.relative)return {point.x,point.y};
+        const auto origin=windowCoordinates()?coordinateWindow.origin:POINT{monitor.bounds.x,monitor.bounds.y};
+        return PickerCoordinates::relative(point.x,point.y,origin.x,origin.y);
+    }
+    std::wstring coordinateKind() const {
+        if(!settings.relative)return trW(L"全局坐标",L"Global coordinates",L"全域座標");
+        if(windowCoordinates())return trW(L"窗口坐标",L"Window coordinates",L"視窗座標");
+        return trW(L"显示器坐标",L"Monitor coordinates",L"顯示器座標");
+    }
     std::vector<std::wstring> hudLines(const Monitor& monitor) const {
-        const int px=settings.relative?point.x-monitor.bounds.x:point.x,py=settings.relative?point.y-monitor.bounds.y:point.y;
+        const auto [px,py]=displayPoint(monitor);
         const auto sample=pixel(point.x,point.y);
         std::vector<std::wstring> rows{
             sample?PickerCore::display(*sample,static_cast<PickerCore::Format>(settings.format)):trW(L"无效像素",L"Invalid pixel",L"無效像素"),
@@ -345,8 +365,7 @@ private:
             const int width = std::min(monitor.bounds.width, std::max(s(PickerCore::HUD_WIDTH), idealGrid + pad * 2));
             monitor.prepareFonts();
             const auto rows=hudLines(monitor);
-            const std::wstring kind=settings.relative?trW(L"相对坐标",L"Relative coordinates",L"相對座標"):
-                trW(L"全局坐标",L"Global coordinates",L"全域座標");
+            const std::wstring kind=coordinateKind();
             const auto primary=[&](size_t i){return i<2||(!status.empty()&&i+1==rows.size());};
             const auto fontFor=[&](size_t i){const auto font=primary(i)?monitor.primaryFont:monitor.helpFont;return font?font:static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));};
             const auto oldFont=SelectObject(dc,fontFor(0));SetBkMode(dc,TRANSPARENT);
@@ -457,7 +476,9 @@ private:
         if (!self) return DefWindowProcW(hwnd,message,w,l);
         switch(message) {
         // 只读、无指针的状态探针：用于真实输入验收，不改变采样或输入路由。
-        case QUERY_MESSAGE:switch(w){case 0:return self->settings.format;case 1:return self->settings.relative;case 2:return self->point.x;case 3:return self->point.y;case 4:return self->keyboardHook!=nullptr;}return -1;
+        case QUERY_MESSAGE:switch(w){case 0:return self->settings.format;case 1:return self->settings.relative;case 2:return self->point.x;case 3:return self->point.y;case 4:return self->keyboardHook!=nullptr;
+            case 5:return self->settings.relativeSource;case 6:case 7:if(self->selected>=0){const auto p=self->displayPoint(*self->monitors[self->selected]);return w==6?p.x:p.y;}return 0;
+            case 8:return self->windowCoordinates();}return -1;
         case INPUT_MESSAGE:self->key(hwnd,w,(l&1)!=0,(l&2)?10:1);return 0;
         case WM_ERASEBKGND: return 1;
         case WM_MOUSEMOVE:
@@ -492,6 +513,7 @@ private:
     }
     void run(const std::function<void()>& ready = {}) {
         previousForeground=GetForegroundWindow();
+        GetCursorPos(&point);coordinateWindow.capture(point);
         if(!EnumDisplayMonitors(nullptr,nullptr,enumerate,reinterpret_cast<LPARAM>(this)) || monitors.empty() || !capture()) {result=CaptureFailed; return;}
         if(stopRequested) return;
         WNDCLASSW cls{}; cls.lpfnWndProc=procedure; cls.hInstance=GetModuleHandleW(nullptr);
@@ -555,7 +577,9 @@ public:
         std::fill_n(reinterpret_cast<uint32_t*>(monitor->pixels),1920*1080,0xFF12ABEFu);
         session.monitors.push_back(std::move(monitor));session.selected=0;session.point={120,120};session.valid=true;
         auto& display=*session.monitors.front();
-        try{for(int language=0;language<3;++language)for(bool dark:{false,true})for(int dpi:{96,192,288})for(int hints:{0,1})for(int format=0;format<PickerCore::FORMAT_COUNT;++format){
+        try{for(int coordinate=0;coordinate<3;++coordinate)for(int language=0;language<3;++language)for(bool dark:{false,true})for(int dpi:{96,192,288})for(int hints:{0,1})for(int format=0;format<PickerCore::FORMAT_COUNT;++format){
+            session.settings.relative=coordinate!=0;session.settings.relativeSource=coordinate==2?1:0;
+            session.coordinateWindow.valid=coordinate==1;session.coordinateWindow.origin={40,40};
             GlobalVar::settingParameter.UI_LANG=language;session.dark=dark;display.dpi=dpi;session.settings.showHints=hints;session.settings.format=format;
             session.lastHudMonitor=-1;session.renderHud(display);GdiFlush();
             const auto lines=session.hudLines(display);
@@ -563,7 +587,7 @@ public:
                 lines.front()==PickerCore::display({18,171,239},static_cast<PickerCore::Format>(format)));
             check("no live window created",display.window==nullptr);
             if(dpi==96&&format==0){const auto r=session.lastHud;cv::Mat canvas(1080,1920,CV_8UC4,output);cv::Mat image=canvas(cv::Rect(r.x,r.y,r.width,r.height)).clone();for(int y=0;y<image.rows;++y)for(int x=0;x<image.cols;++x)image.at<cv::Vec4b>(y,x)[3]=255;
-                const auto name=std::string("hud-")+std::to_string(language)+(dark?"-dark":"-light")+(hints?"-hints.png":"-compact.png");check("preview written",cv::imwrite((evidence.parent_path()/name).string(),image));}
+                const auto name=std::string("hud-")+std::to_string(language)+(dark?"-dark":"-light")+"-origin"+std::to_string(coordinate)+(hints?"-hints.png":"-compact.png");check("preview written",cv::imwrite((evidence.parent_path()/name).string(),image));}
         }}catch(...){check("offscreen rendering completed",false);}
         log<<"passed="<<passed<<" failed="<<failed<<'\n';return failed==0;
     }
@@ -671,7 +695,8 @@ public:
                 check("hide hints preference persists",!PickerPreferences::load(session.settingsPath).showHints);
                 check("compact HUD screenshot saved",saveHud(session,L"picker-hud-compact-"+std::to_wstring(scenario)+L".png"));
                 HMENU options=session.preferenceMenu();wchar_t label[128]{};GetMenuStringW(options,302,label,128,MF_BYCOMMAND);
-                check("F2 uses requested picker-specific label and unchecked state",std::wstring_view(label)==trW(L"显示取色快捷键说明",L"Show color picker shortcuts",L"顯示取色快捷鍵說明")&&!(GetMenuState(options,302,MF_BYCOMMAND)&MF_CHECKED));DestroyMenu(options);
+                check("F2 uses requested picker-specific label and unchecked state",std::wstring_view(label)==trW(L"显示取色快捷键说明",L"Show color picker shortcuts",L"顯示取色快捷鍵說明")&&!(GetMenuState(options,302,MF_BYCOMMAND)&MF_CHECKED));
+                check("F2 exposes mutually exclusive window and monitor reference choices",GetMenuState(options,303,MF_BYCOMMAND)!=UINT(-1)&&GetMenuState(options,304,MF_BYCOMMAND)!=UINT(-1)&&(GetMenuState(options,303,MF_BYCOMMAND)&MF_CHECKED)&&!(GetMenuState(options,304,MF_BYCOMMAND)&MF_CHECKED));DestroyMenu(options);
                 SendMessageW(overlay,WM_KEYDOWN,VK_RIGHT,0);SendMessageW(overlay,WM_KEYDOWN,VK_LEFT,0);
                 check("hidden help keeps keyboard pixel movement",session.point.x==start.x&&session.point.y==start.y);
                 SendMessageW(overlay,WM_KEYDOWN,VK_SHIFT,0);check("hidden help keeps format switching",session.settings.format==1);for(int i=1;i<PickerCore::FORMAT_COUNT;++i)SendMessageW(overlay,WM_KEYDOWN,VK_SHIFT,0);
@@ -693,6 +718,14 @@ public:
                 }
                 SendMessageW(overlay,WM_KEYDOWN,'P',0);
                 check("P changes coordinate display not sample",session.settings.relative==1 && session.pixel(start.x,start.y)==original);
+                check("relative coordinates use captured window client origin",session.hudLines(*session.monitors[session.selected])[1]==L"(80, 70)");
+                UpdateWindow(session.monitors[session.selected]->window);
+                check("relative HUD screenshot saved",saveHud(session,L"picker-window-origin-"+std::to_wstring(scenario)+L".png"));
+                session.applyPreference(304);
+                const auto& bounds=session.monitors[session.selected]->bounds;
+                check("monitor origin remains explicitly available",session.displayPoint(*session.monitors[session.selected])==PickerCoordinates::relative(start.x,start.y,bounds.x,bounds.y)&&PickerPreferences::load(session.settingsPath).relativeSource==1);
+                session.applyPreference(303);
+                check("window origin restored without moving sample",session.hudLines(*session.monitors[session.selected])[1]==L"(80, 70)"&&session.pixel(start.x,start.y)==original);
                 check("preferences persisted independently",PickerPreferences::load(session.settingsPath)==session.settings);
                 SendMessageW(overlay,WM_KEYDOWN,'C',0);
                 check("C copies without ending session",!session.closing && session.status==trW(L"已复制 · 保持取色",L"Copied · continue sampling",L"已複製 · 保持取色"));
@@ -724,6 +757,28 @@ public:
             check("no overlay after session finish",FindWindowW(L"YeImageViewer.QuickScreenPicker",nullptr)==nullptr);
             MSG quit{};while(PeekMessageW(&quit,nullptr,WM_QUIT,WM_QUIT,PM_REMOVE)){}
         }
+        // 标题栏和边框不计入客户区坐标；移动窗口后快照不变，F5 才更新原点。
+        SetWindowLongPtrW(surface,GWL_STYLE,WS_OVERLAPPEDWINDOW|WS_VISIBLE);
+        SetWindowPos(surface,HWND_TOPMOST,left,top,300,240,SWP_FRAMECHANGED|SWP_NOACTIVATE);
+        POINT clientOrigin{};ClientToScreen(surface,&clientOrigin);
+        SetCursorPos(clientOrigin.x+80,clientOrigin.y+70);
+        {
+            ScreenPickerSession relative;relative.settings.relative=1;
+            relative.run([&]{
+                const auto& display=*relative.monitors[relative.selected];
+                check("framed window relative origin excludes title and border",relative.displayPoint(display)==PickerCoordinates::Point{80,70});
+                SetWindowPos(surface,nullptr,left+30,top+20,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+                check("frozen snapshot keeps captured reference before recapture",relative.displayPoint(display)==PickerCoordinates::Point{80,70});
+                relative.refresh();
+                check("recapture updates same window origin without changing sample point",relative.displayPoint(display)==PickerCoordinates::Point{50,50});
+                ShowWindow(surface,SW_HIDE);relative.refresh();
+                check("unavailable window falls back to labeled monitor coordinates",!relative.windowCoordinates()&&relative.coordinateKind()==trW(L"显示器坐标",L"Monitor coordinates",L"顯示器座標"));
+                relative.close(Cancelled);
+            });relative.finish();
+            MSG quit{};while(PeekMessageW(&quit,nullptr,WM_QUIT,WM_QUIT,PM_REMOVE)){}
+        }
+        SetWindowLongPtrW(surface,GWL_STYLE,WS_POPUP|WS_VISIBLE);
+        SetWindowPos(surface,HWND_TOPMOST,left,top,240,180,SWP_FRAMECHANGED|SWP_NOACTIVATE|SWP_SHOWWINDOW);
         SetWindowLongPtrW(surface,GWLP_USERDATA,RGB(18,171,239));InvalidateRect(surface,nullptr,FALSE);UpdateWindow(surface);DwmFlush();
         {
             ScreenPickerSession fine;fine.settingsPath=evidence.parent_path()/L"picker-test.ini";
