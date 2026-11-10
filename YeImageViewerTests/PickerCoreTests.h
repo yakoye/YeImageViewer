@@ -45,6 +45,16 @@ inline void expectPickerCore() {
         passOrFail("仅折叠嵌套组，后续兄弟与根层保留",collapsed.size()==5&&collapsed[3].index==6&&collapsed[4].index==8);
         if(!visibility.empty())visibility[0]=0;const auto hidden=PsdTree::rows(doc,{},visibility);
         passOrFail("父组隐藏不改子层自身标记，但有效显隐继承",hidden.size()==7&&!hidden[3].effective&&visibility[3]==1&&hidden.back().effective);
+        const auto keys=PsdTree::identities(doc);auto renamed=doc;
+        for(auto& layer:renamed.layers)if(layer.sectionType==3)layer.name=L"backend closing marker";else if(layer.group)layer.sectionType=layer.sectionType==1?2:1;
+        passOrFail("图层身份不受虚拟结束记录名称及分组展开状态影响",keys==PsdTree::identities(renamed));
+        auto duplicate=doc;for(auto& layer:duplicate.layers)if(layer.sectionType!=3)layer.name=L"相同名称/:0";
+        const auto duplicateKeys=PsdTree::identities(duplicate);std::set<std::wstring> unique;
+        for(const auto& k:duplicateKeys)if(!k.empty())unique.insert(k);
+        passOrFail("同名兄弟及不同父组的同名层身份不冲突",unique.size()==all.size());
+        auto inserted=doc;PsdLayers::Layer extra;extra.name=L"unrelated";inserted.layers.insert(inserted.layers.begin(),extra);
+        const auto shifted=PsdTree::identities(inserted);
+        passOrFail("导入增加无关根层不把显隐意图套到错误行号",std::equal(keys.begin(),keys.end(),shifted.begin()+1));
         for(int width:{200,300,520})for(int depth:{0,1,2,6,20}){
             const auto group=PsdTree::geometry(width,116,depth,true),leaf=PsdTree::geometry(width,116,depth,false);
             passOrFail("文件夹三角、缩略图、名字互不覆盖且眼睛固定列",group.disclosure.x+group.disclosure.width<=group.thumbnail.x&&group.thumbnail.x+group.thumbnail.width<group.name.x&&group.eye.x==3&&leaf.eye.x==3&&group.name.x+group.name.width<=group.type.x&&group.eye.height==34&&group.thumbnail.width==24);

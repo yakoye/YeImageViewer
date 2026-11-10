@@ -101,7 +101,7 @@ if ($actualFileVersion -ne $expectedFileVersion) {
 Write-Host "PASS viewer file version is $expectedFileVersion."
 
 # 预发布版的后缀（-rc1 这类）写在 ProductVersion 字符串里，打包脚本据此给安装包命名
-$expectedProductVersion = "1.39.1-rc5"
+$expectedProductVersion = "1.39.1-rc6"
 $actualProductVersion = (Get-Item -LiteralPath $viewer).VersionInfo.ProductVersion
 if ($actualProductVersion -ne $expectedProductVersion) {
     throw "Viewer product version mismatch: expected $expectedProductVersion, got $actualProductVersion."
@@ -1040,6 +1040,7 @@ try {
     if($dockProbe.ExitCode -ne 0){throw 'PSD停靠组件离屏自检失败'}
 } finally {$dockProbe.Dispose()}
 Write-Host 'PASS PSD停靠组件异步可见性、显示通道、96/192/288 DPI浅深色离屏布局；不代替真实窗口截图。'
+& (Join-Path $repoRoot 'scripts/test-psd-visibility.ps1') -Viewer $viewer
 
 & (Join-Path $repoRoot 'scripts/test-picker-layout.ps1') -Viewer $viewer -OutputDirectory (Join-Path $suiteRuntime.Directory 'picker-layout')
 

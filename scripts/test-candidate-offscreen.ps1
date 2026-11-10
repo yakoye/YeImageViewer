@@ -24,6 +24,7 @@ $fixture=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../test/image-tool
 $hash=(Get-FileHash -LiteralPath $fixture).Hash
 Invoke-Offscreen @('--psd-dock-selftest',$fixture,(Join-Path $root 'dock-evidence'))
 if((Get-FileHash -LiteralPath $fixture).Hash -ne $hash){throw '解压包改写了只读图层夹具'}
+& (Join-Path $PSScriptRoot 'test-psd-visibility.ps1') -Viewer $viewer
 & (Join-Path $PSScriptRoot 'test-transform-offscreen.ps1') -Viewer $viewer
 if($LASTEXITCODE -ne 0){throw '解压后变换/保存/颜色专项失败'}
 Write-Host "PASS 完整ZIP解压后：生产保存、颜色交互/悬停、HUD布局、图层组件、192组绘制离屏专项；各项数量见结果文件，未执行桌面输入。直接解压证据：$root"

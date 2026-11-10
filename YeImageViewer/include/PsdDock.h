@@ -42,6 +42,7 @@ class PsdDock {
     std::future<Delivery> job;
     std::shared_ptr<std::atomic<uint64_t>> generation=std::make_shared<std::atomic<uint64_t>>(0);
     std::vector<uint8_t> desired, accepted;
+    std::map<std::wstring,uint8_t> pendingVisibility;
     std::vector<PhotocraftBackend::State> properties,acceptedProperties;
     bool queued=false, open_=false, solo=false;
     bool acceptedSolo=false;
@@ -147,7 +148,10 @@ class PsdDock {
         Delivery out;out.revision=revision;
         try {
             if (!source) source=load(path,[&]{return generation->load()!=revision;},false);
-            else if(!source->backendAttempted)source=attachBackend(source,[&]{return generation->load()!=revision;});
+            else if(!source->backendAttempted){
+                source=attachBackend(source,[&]{return generation->load()!=revision;});
+                visible.clear(); // 加载期选择在UI按稳定身份重放，不能沿用旧树的行号。
+            }
             if (!source) {out.issue=PsdRecompose::Issue::Decode;return out;}
             out.source=source;
             if (visible.size()!=source->document.layers.size()) {
@@ -341,18 +345,30 @@ public:
     void resize(int x) {preferredWidth=std::clamp(MulDiv(width_-x,96,dpi),200,520);layout(width_,height_,dpi);}
     void open(std::wstring value) {
         path=std::move(value);open_=true;source.reset();desired.clear();accepted.clear();
+        pendingVisibility.clear();
         properties.clear();acceptedProperties.clear();
         selectedMask=false;
         display_.release();export_.release();selected=-1;channel=acceptedChannel=0;solo=acceptedSolo=false;scroll=0;collapsed.clear();
         thumbnailAttempted.clear();thumbnails.clear();enqueue();
     }
-    void close() {scrollDragging=false;hoverX=hoverY=-1;open_=false;queued=false;++*generation;display_.release();export_.release();source.reset();desired.clear();accepted.clear();properties.clear();acceptedProperties.clear();thumbnails.clear();thumbnailAttempted.clear();}
+    void close() {scrollDragging=false;hoverX=hoverY=-1;open_=false;queued=false;++*generation;display_.release();export_.release();source.reset();desired.clear();pendingVisibility.clear();accepted.clear();properties.clear();acceptedProperties.clear();thumbnails.clear();thumbnailAttempted.clear();}
     void reset() {
+        pendingVisibility.clear();
         desired.clear();if(source)for(const auto& layer:source->document.layers)desired.push_back(layer.visible);
         properties.clear();
         solo=false;channel=0;enqueue();
     }
-    void toggle(int index) {if(readOnlyReason()!=PsdRecompose::Issue::None)return;if(index>=0&&index<static_cast<int>(desired.size())){desired[index]^=1;solo=false;enqueue();}}
+    void toggle(int index) {
+        if(!source||index<0||index>=int(desired.size())||source->document.layers[index].sectionType==3)return;
+        if(!source->backendAttempted){
+            desired[index]^=1;
+            pendingVisibility[PsdTree::identities(source->document)[index]]=desired[index];
+            // 连点不取消昂贵的导入；后端就绪后应用最终选择。
+            return;
+        }
+        if(readOnlyReason()!=PsdRecompose::Issue::None)return;
+        desired[index]^=1;solo=false;enqueue();
+    }
     void setChannel(int value) {const auto planes=channels();channel=planes[std::clamp(value,0,int(planes.size())-1)].first;enqueue();}
     // 返回true要求主窗口重绘；旧路径/旧请求的结果绝不覆盖当前图片。
     bool poll(const std::wstring& current,HWND owner) {
@@ -384,6 +400,17 @@ public:
                     acceptedChannel=channel;acceptedSolo=solo;
                     issue_=PsdRecompose::Issue::None;
                     if(source&&!source->backendAttempted)queued=true; // 下一阶段后台加载引擎；此帧已有图层树。
+                    if(source&&source->backendAttempted&&!pendingVisibility.empty()){
+                        if(readOnlyReason()==PsdRecompose::Issue::None){
+                            const auto keys=PsdTree::identities(source->document);auto restored=desired;size_t matched=0;
+                            for(size_t i=0;i<keys.size();++i)if(const auto found=pendingVisibility.find(keys[i]);found!=pendingVisibility.end()){
+                                restored[i]=found->second;++matched;
+                            }
+                            if(matched!=pendingVisibility.size())issue_=PsdRecompose::Issue::Decode;
+                            else if(restored!=desired){desired=std::move(restored);solo=false;enqueue();}
+                        }
+                        pendingVisibility.clear();
+                    }
                 } else {
                     issue_=result.issue;issueLayer=result.layer;
                     if(!accepted.empty())desired=accepted;
@@ -560,7 +587,7 @@ public:
         const auto items=this->rows();
         const auto planes=channels();
         scroll=std::clamp(scroll,0,(std::max)(0,(tab==0?static_cast<int>(items.size()):int(planes.size()))-rows));
-        const bool readOnly=readOnlyReason()!=PsdRecompose::Issue::None;
+        const bool readOnly=source&&source->backendAttempted&&readOnlyReason()!=PsdRecompose::Issue::None;
         for(int row=0;row<rows;++row) {
             const int index=row+scroll;const int y=s(PsdTree::LIST_TOP)+row*s(PsdTree::ROW_HEIGHT),rh=s(PsdTree::ROW_HEIGHT);
             if(tab==1) {if(index>=int(planes.size()))break;
@@ -609,6 +636,7 @@ public:
         }
         std::string status=busy()?tr("正在读取/合成…","Loading/compositing…","正在讀取/合成…"):
             tr("浏览不改原图；通道为显示RGB/Alpha。","Read-only; display RGB/Alpha channels.","瀏覽不改原圖；色版為顯示RGB/Alpha。");
+        if(!pendingVisibility.empty())status=tr("正在加载图层，已记住显隐选择…","Loading layers; visibility choices queued…","正在載入圖層，已記住顯隱選擇…");
         if(nativeBackend()&&!busy())status=tr("PhotoCraft 合成后端 · 临时浏览，不改原文件。通道按文档颜色模式显示。","PhotoCraft compositor · temporary view, source unchanged. Channels follow document color mode.","PhotoCraft 合成後端 · 暫時瀏覽，不改原檔。色版按文件色彩模式顯示。");
         if(issue_!=PsdRecompose::Issue::None) {
             status=tr("本次操作未应用，保留上一画面。","Change not applied; previous view kept.","本次操作未套用，保留上個畫面。");
@@ -644,6 +672,113 @@ public:
         text.setSize(oldSize);
     }
     // 离屏组件验证，不截取桌面、不创建弹窗、不代替真实窗口像素验收。
+    static bool visibilityAudit(const std::wstring& file,const std::filesystem::path& directory){
+        std::filesystem::create_directories(directory);std::ofstream report(directory/"visibility.txt",std::ios::binary);
+        const auto begin=std::chrono::steady_clock::now();PsdDock dock;dock.open(file);dock.layout(900,620,96);
+        const auto deadline=begin+std::chrono::seconds(90);
+        while(!dock.source&&std::chrono::steady_clock::now()<deadline){dock.poll(file,nullptr);Sleep(1);}
+        if(!dock.source||dock.source->backendAttempted){report<<"FAIL metadata stage\n";return false;}
+        const auto keys=PsdTree::identities(dock.source->document);std::map<std::wstring,uint8_t> expected;
+        int clicked=0;
+        for(int i=dock.layerCount()-1;i>=0&&clicked<4;--i)if(!keys[i].empty()){
+            const auto desired=uint8_t(!dock.desired[i]);expected[keys[i]]=desired;
+            dock.toggle(i);dock.toggle(i);dock.toggle(i);++clicked;
+        }
+        if(!clicked)return false;
+        do{dock.poll(file,nullptr);if(!dock.busy())break;Sleep(1);}while(std::chrono::steady_clock::now()<deadline);
+        if(dock.busy()||dock.issue()||!dock.nativeBackend()){report<<"FAIL load/composite\n";return false;}
+        const auto imported=PsdTree::identities(dock.source->document);int matched=0;
+        for(size_t i=0;i<imported.size();++i)if(const auto found=expected.find(imported[i]);found!=expected.end()){
+            if(dock.desired[i]!=found->second){report<<"FAIL intent row="<<i<<"\n";return false;}++matched;
+        }
+        if(matched!=clicked)return false;
+        // 同一最终快照与直接后端渲染逐字节核对；它验证请求交付，不声称Photoshop像素一致。
+        while(dock.job.valid()){dock.poll(file,nullptr);if(std::chrono::steady_clock::now()>deadline)return false;Sleep(1);}
+        const auto direct=dock.source->backend->render(dock.properties);
+        if(direct.bgra.empty()||dock.export_.empty()||direct.bgra.size()!=dock.export_.total()*4||
+            !std::equal(direct.bgra.begin(),direct.bgra.end(),dock.export_.data)){report<<"FAIL final snapshot\n";return false;}
+        report<<"PASS loading clicks="<<clicked*3<<" matched="<<matched<<" layers="<<dock.layerCount()
+            <<" elapsedMs="<<std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-begin).count()<<"\n";
+        dock.reset();while(dock.busy()&&std::chrono::steady_clock::now()<deadline){dock.poll(file,nullptr);Sleep(1);}
+        if(dock.busy()||dock.issue()||!dock.image().empty())return false;
+        report<<"PASS reset returns saved composite\n";
+        return true;
+    }
+    static bool groupedSelfTest(const std::filesystem::path& file,const std::filesystem::path& directory) {
+        std::ofstream report(directory/"group-visibility.txt",std::ios::binary);
+        PsdDock dock;dock.open(file.wstring());dock.layout(900,620,96);
+        const auto wait=[&]{
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+            do{dock.poll(file.wstring(),nullptr);if(!dock.busy())return dock.issue()==0;Sleep(1);}while(std::chrono::steady_clock::now()<deadline);
+            return false;
+        };
+        // 树已显示而后端仍在导入时，眼睛点击不能悄悄丢失。
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+        while(!dock.source&&std::chrono::steady_clock::now()<deadline){dock.poll(file.wstring(),nullptr);Sleep(1);}
+        if(!dock.source||dock.source->backendAttempted||dock.layerCount()!=8){report<<"metadata phase missing\n";return false;}
+        dock.click(dock.contentWidth()+16,PsdTree::LIST_TOP+10);
+        dock.toggle(5);dock.toggle(5);dock.toggle(4);
+        if(dock.desired[0]||dock.desired[4]){report<<"FAIL metadata-phase visibility clicks discarded\n";return false;}
+        if(!wait()||!dock.nativeBackend()||dock.layerCount()!=8){report<<"tree failed\n";return false;}
+        if(dock.desired[0]||dock.desired[4]||dock.exportImage().empty()||dock.exportImage().at<cv::Vec4b>(0,0)!=cv::Vec4b(255,0,0,255)){
+            report<<"FAIL import result overwrote queued clicks\n";return false;}
+        for(int action=0;action<3;++action){
+            dock.open(file.wstring());const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(15);
+            while(!dock.source&&std::chrono::steady_clock::now()<until){dock.poll(file.wstring(),nullptr);Sleep(1);}
+            if(!dock.source||dock.source->backendAttempted)return false;
+            dock.toggle(0);
+            if(action==0)dock.reset();
+            else if(action==1){dock.close();dock.open(file.wstring());}
+            else dock.toggle(0);
+            if(!wait()||!dock.pendingVisibility.empty()||!dock.image().empty()||!dock.desired[0]){
+                report<<"FAIL queued reset/close/double-toggle action="<<action<<"\n";return false;}
+        }
+        const std::array<std::wstring,8> names{L"Outer",L"Nested",L"White overlay",L"",L"Clipped multiply red",L"Masked green",L"",L"Blue"};
+        for(int i=0;i<8;++i)if(dock.source->document.layers[i].name!=names[i]){report<<"row mismatch "<<i<<"\n";return false;}
+        // 独立标量参考：先按蒙版/剪贴得到绿或黑，再叠白，最后以外组128/255不透明度盖在蓝底。
+        // 不调用任何生产合成器计算期望值；透明RGB仅按预乘值比较。
+        const std::array<int,6> indices{0,1,2,4,5,7};
+        const auto check=[&](unsigned bits,bool maskEnabled){
+            const bool outer=bits&1,nested=bits&2,white=bits&4,clip=bits&8,green=bits&16,blue=bits&32;
+            const auto saved=PsdCompositeDecoder::decode(*dock.source->bytes);
+            const auto actual=dock.exportImage().empty()?cv::Mat(2,2,CV_8UC4,const_cast<uint8_t*>(saved.bgra.data())).clone():dock.exportImage();
+            if(actual.rows!=2||actual.cols!=2)return false;
+            const std::array<int,4> masks{0,255,128,255};
+            for(int p=0;p<4;++p){
+                const double ga=green?(maskEnabled?masks[p]/255.:1.):0.;
+                const double wa=nested&&white?128./255.:0.;
+                const double groupAlpha=wa+ga*(1-wa),opacity=outer?128./255.:0.;
+                const double alpha=groupAlpha*opacity+(blue?1.:0.)*(1-groupAlpha*opacity);
+                const std::array<double,4> expected{(wa*opacity+(blue?1.:0.)*(1-groupAlpha*opacity))*255,
+                    (wa+(clip?0.:ga)*(1-wa))*opacity*255,wa*opacity*255,alpha*255};
+                const auto pixel=actual.at<cv::Vec4b>(p/2,p%2);
+                for(int c=0;c<4;++c){const double value=c==3?pixel[3]:double(pixel[c])*pixel[3]/255.;
+                    if(std::abs(value-expected[c])>2.01){report<<"pixel bits="<<bits<<" mask="<<maskEnabled<<" p="<<p<<" c="<<c<<" actual="<<value<<" expected="<<expected[c]<<"\n";return false;}}
+            }
+            return true;
+        };
+        int checks=0;
+        for(bool maskEnabled:{true,false})for(bool reverse:{false,true})for(unsigned bits=0;bits<64;++bits){
+            dock.reset();if(!wait())return false;
+            if(!maskEnabled){dock.selected=5;dock.toggleMask();}
+            for(int n=0;n<6;++n){const int bit=reverse?5-n:n;if(!(bits&(1u<<bit))){dock.toggle(indices[bit]);dock.poll(file.wstring(),nullptr);}}
+            if(!wait()||!check(bits,maskEnabled)){report<<"sequence failed reverse="<<reverse<<" issue="<<dock.issue()<<"\n";return false;}
+            const auto rows=dock.rows();
+            for(const auto& row:rows)if(row.index==2&&row.effective!=bool((bits&7)==7)){report<<"effective visibility failed\n";return false;}
+            ++checks;
+        }
+        dock.reset();if(!wait()||!dock.image().empty())return false;
+        // 通道页面点击真实行：蒙版行不等于后端通道编号。
+        dock.selected=5;dock.tab=1;const auto planes=dock.channels();
+        for(int row=0;row<int(planes.size());++row){
+            dock.click(dock.contentWidth()+50,PsdTree::LIST_TOP+row*PsdTree::ROW_HEIGHT+10);
+            if(!wait()||dock.channel!=planes[row].first){report<<"channel row="<<row<<"\n";return false;}
+            if(planes[row].first==20005){const auto image=dock.exportImage();const std::array<int,4> expected{0,255,128,255};
+                for(int p=0;p<4;++p)if(image.at<cv::Vec4b>(p/2,p%2)!=cv::Vec4b(expected[p],expected[p],expected[p],255))return false;}
+        }
+        report<<"PASS "<<checks<<" visibility combinations: nested groups, clipping, multiply, opacity, mask; forward/reverse asynchronous clicks; native channels and mask pixels\n";
+        return true;
+    }
     static bool selfTest(const std::wstring& file,const std::filesystem::path& directory) {
         std::filesystem::create_directories(directory);
         PsdDock dock;dock.open(file);dock.layout(900,620,96);
@@ -711,7 +846,11 @@ public:
         dock.setChannel(1);if(!wait())return false;
         const auto plane=dock.exportImage().at<cv::Vec4b>(0,0);
         if(plane[0]!=plane[1]||plane[1]!=plane[2]||plane[3]!=255)return false;
+        dock.tab=1;dock.scroll=0;
+        dock.click(dock.contentWidth()+50,PsdTree::LIST_TOP+PsdTree::ROW_HEIGHT+10);
+        if(!wait()||dock.channel!=10)return false;
         dock.close();dock.poll(L"unrelated.png",nullptr);
-        return !dock.opened()&&dock.image().empty()&&dock.contentWidth()==dock.width_&&dock.sidebarWidth()==0;
+        return !dock.opened()&&dock.image().empty()&&dock.contentWidth()==dock.width_&&dock.sidebarWidth()==0
+            &&groupedSelfTest(std::filesystem::path(file).parent_path()/L"group-visibility.psd",directory);
     }
 };

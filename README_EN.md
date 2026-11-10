@@ -13,9 +13,9 @@
 
 **YeImageViewer** is a minimal, fast native Windows image viewer. It supports common still images, animations, RAW files, iOS Live Photos, and Android Motion Photos, together with EXIF display, printing, simple editing, and file associations.
 
-Current version: **v1.39.1-rc5** · [Changelog](CHANGELOG.md)
+Current version: **v1.39.1-rc6** · [Changelog](CHANGELOG.md)
 
-当前为基于 **v1.39.0** 的反馈修复候选版，尚未公开发布；保留现有功能及数据，变更与验证边界见[候选说明](docs/v1.39.1-rc5-说明.md)。
+当前为基于 **v1.39.0** 的反馈修复候选版，尚未公开发布；保留现有功能及数据，变更与验证边界见[候选说明](docs/v1.39.1-rc6-说明.md)。
 
 This project is based on [JarkViewer](https://github.com/jark006/JarkViewer) and is licensed under GNU GPL v3. Thanks to upstream author JARK006 and all contributors.
 

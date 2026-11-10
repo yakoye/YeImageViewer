@@ -73,7 +73,7 @@
 */
 
 std::wstring_view appName = L"YeImageViewer";
-std::wstring_view appVersion = L"v1.39.1-rc5";
+std::wstring_view appVersion = L"v1.39.1-rc6";
 constinit int appVersionCode = 13803; // 主版本*10000 + 次版本*100 + 修订版本
 
 std::wstring_view RepositoryLink = L"https://github.com/yakoye/YeImageViewer";
@@ -7697,6 +7697,10 @@ int WINAPI wWinMain(
     if(arguments&&argumentCount==4&&std::wstring_view(arguments[1])==L"--psd-layer-audit") {
         bool okay=false;
         try{okay=PsdDock::audit(arguments[2],std::filesystem::path(arguments[3]));}catch(...){}
+        LocalFree(arguments);CoUninitialize();return okay?0:2;
+    }
+    if(arguments&&argumentCount==4&&std::wstring_view(arguments[1])==L"--psd-visibility-audit") {
+        bool okay=false;try{okay=PsdDock::visibilityAudit(arguments[2],std::filesystem::path(arguments[3]));}catch(...){}
         LocalFree(arguments);CoUninitialize();return okay?0:2;
     }
     if(arguments&&argumentCount==3&&std::wstring_view(arguments[1])==L"--original-save-selftest"){
