@@ -265,7 +265,17 @@ inline int runPickerWindowProbe(const std::filesystem::path& viewer,const std::f
         }
         else if(cycle==2)physicalKey(VK_ESCAPE);else SendMessageW(overlay,WM_KEYDOWN,VK_ESCAPE,0);
         for(int i=0;i<200 && IsWindow(overlay);++i) Sleep(10);
-        check("cancel removes overlay without clipboard write",!IsWindow(overlay) && sequence==GetClipboardSequenceNumber());
+        const bool overlayClosed=!IsWindow(overlay);
+        const auto afterCancelSequence=GetClipboardSequenceNumber();
+        if(!overlayClosed || sequence!=afterCancelSequence) {
+            const HWND clipboardOwner=GetClipboardOwner();DWORD clipboardOwnerPid{};
+            if(clipboardOwner)GetWindowThreadProcessId(clipboardOwner,&clipboardOwnerPid);
+            std::cout<<"DIAG cancel cycle="<<cycle<<" overlayClosed="<<overlayClosed
+                <<" clipboardSequence="<<sequence<<"->"<<afterCancelSequence
+                <<" clipboardOwner="<<clipboardOwner<<" ownerPid="<<clipboardOwnerPid
+                <<" viewerPid="<<process.dwProcessId<<" foreground="<<GetForegroundWindow()<<"\n";
+        }
+        check("cancel removes overlay without clipboard write",overlayClosed && sequence==afterCancelSequence);
         check("cancel does not open viewer context menu",!find(L"#32768"));
         // 窗口销毁先于创建线程释放全部GDI；必须等待真实会话结束，不能抢在析构中测量。
         bool workerIdle=false;
