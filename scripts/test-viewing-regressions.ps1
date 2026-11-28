@@ -264,7 +264,10 @@ function Test-ViewPolicy {
             $before=[int64]$s.zoomRaw
             for($round=0;$round -lt 3;$round++) {
                 $s=Change-Shape $kind $true
-                $expected=if($fit){[int64]([Math]::Floor([Math]::Min(1.0,[Math]::Min([double]$s.width/1200,[double]$s.height/900))*65536))}else{$before}
+                # 沉浸按 Picasa 留白适应（ZoomPolicy::immersiveFitBox：左右各 4.5%、上下各 6%），全屏/最大化铺满。
+                $boxW=[double]$s.width; $boxH=[double]$s.height
+                if($kind -eq '沉浸'){ $boxW-=2*[Math]::Round($boxW*0.045,[MidpointRounding]::AwayFromZero); $boxH-=2*[Math]::Round($boxH*0.06,[MidpointRounding]::AwayFromZero) }
+                $expected=if($fit){[int64]([Math]::Floor([Math]::Min(1.0,[Math]::Min($boxW/1200,$boxH/900))*65536))}else{$before}
                 Assert-True ([Math]::Abs([int64]$s.zoomRaw-$expected) -le 1) "$kind 第 $round 次进入：选项 $fit，倍率 $($s.zoomRaw)，预期 $expected"
                 $before=[int64]$s.zoomRaw
                 $s=Change-Shape $kind $false
