@@ -315,7 +315,9 @@ function Test-ViewPolicy {
 function Number($State,[string]$Name) {
     return [double]::Parse($State[$Name],[Globalization.CultureInfo]::InvariantCulture)
 }
-function Expected-FitPercent([double]$Width,[double]$Height,[double]$ImageWidth,[double]$ImageHeight) {
+function Expected-FitPercent([double]$Width,[double]$Height,[double]$ImageWidth,[double]$ImageHeight,[switch]$Immersive) {
+    # 沉浸按 Picasa 留白适应（ZoomPolicy::immersiveFitBox：左右各 4.5%、上下各 6%）。
+    if($Immersive){ $Width-=2*[Math]::Round($Width*0.045,[MidpointRounding]::AwayFromZero); $Height-=2*[Math]::Round($Height*0.06,[MidpointRounding]::AwayFromZero) }
     # 1 必须为浮点数，否则 PowerShell 可能选择整数 Min 重载并把比例舍入为 0 或 1。
     return [Math]::Round([Math]::Min(1.0,[Math]::Min($Width/$ImageWidth,$Height/$ImageHeight))*100)
 }
@@ -1752,7 +1754,7 @@ try {
     $s = Set-Option 14 1 322
     Message $window 0x0100 0x27
     $s = Wait-State {param($v) $v.image -eq '2' -and $v.loading -eq '0' -and $v.viewSettled -eq '1'} '锁定后的下一张未加载或观看动画未完成'
-    $expected = Expected-FitPercent (Number $s 'width') (Number $s 'height') 800 1200
+    $expected = Expected-FitPercent (Number $s 'width') (Number $s 'height') 800 1200 -Immersive
     Assert-True ($s.shape -eq '1' -and [Math]::Abs((Number $s 'zoom')-$expected) -le 1) '切图保持沉浸和适应窗口，按新分辨率计算比例'
     Message $window 0x0100 0x26
     Message $window 0x0101 0x26
@@ -1761,7 +1763,7 @@ try {
     Assert-True ((Number $larger 'zoom') -gt $expected) '手动放大当前图片可用'
     Message $window 0x0100 0x27
     $s = Wait-State {param($v) $v.image -eq '3' -and $v.loading -eq '0' -and $v.viewSettled -eq '1'} '切图未恢复锁定规则或观看动画未完成'
-    $expected = Expected-FitPercent (Number $s 'width') (Number $s 'height') 1200 900
+    $expected = Expected-FitPercent (Number $s 'width') (Number $s 'height') 1200 900 -Immersive
     Assert-True ([Math]::Abs((Number $s 'zoom')-$expected) -le 1) '临时缩放不会污染下一张的锁定规则'
     $s = Set-Option 12 2 323
     # 设置线程先写配置；主渲染线程随后才消费形态变更，不能把配置值当成窗口完成。
