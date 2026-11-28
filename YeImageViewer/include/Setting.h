@@ -821,10 +821,14 @@ private:
         }
         textDrawer.putAlignCenter(page, { hero.x + 40, hero.y + 112, hero.width - 80, 42 },
             "YeImageViewer", primaryText());
-        const cv::Rect versionRect{ hero.x + hero.width / 2 - 72, hero.y + 160, 144, 34 };
+        // 版本号旁边就是提交号前 7 位和编译时间：反馈问题时一眼就能对上是哪一次构建。
+        const auto versionText = std::format("{}  ·  {}  ·  {}",
+            jarkUtils::wstringToUtf8(appVersion), BuildInfo::commitId(), BuildInfo::buildTime());
+        const int versionWidth = std::min(hero.width - 40,
+            std::max(144, textDrawer.measureWidth(versionText.c_str()) + 40));
+        const cv::Rect versionRect{ hero.x + hero.width / 2 - versionWidth / 2, hero.y + 160, versionWidth, 34 };
         fillRoundedRect(page, versionRect, theme().BG_TAG, 17);
-        textDrawer.putAlignCenter(page, versionRect,
-            jarkUtils::wstringToUtf8(appVersion).c_str(), theme().accentText);
+        textDrawer.putAlignCenter(page, versionRect, versionText.c_str(), theme().accentText);
         textDrawer.putAlignCenter(page, { hero.x + 30, hero.y + 208, hero.width - 60, 36 },
             tr("基于 JarkViewer 开发  ·  GNU GPL v3", "Based on JarkViewer  ·  GNU GPL v3", "基於 JarkViewer 開發  ·  GNU GPL v3"),
             secondaryText());
@@ -834,9 +838,8 @@ private:
         cv::line(page, { hero.x + 30, hero.y + 300 },
             { hero.x + hero.width - 30, hero.y + 300 },
             jarkUtils::to_cv_scalar(theme().BG_TAG), 1);
-        const auto buildTimeText = std::format("{}: {}", getUIString(19),
-            jarkUtils::COMPILE_DATE_TIME);
-        const auto commitText = std::format("Commit ID: {}", BuildInfo::GIT_COMMIT_ID);
+        const auto buildTimeText = std::format("{}: {}", getUIString(19), BuildInfo::buildTime());
+        const auto commitText = std::format("Commit ID: {}", BuildInfo::commitId());
         textDrawer.putAlignCenter(page,
             { hero.x + 30, hero.y + 310, hero.width - 60, 36 },
             buildTimeText.c_str(), secondaryText());

@@ -37,9 +37,10 @@ if (-not (Test-Path -LiteralPath $solution)) {
 }
 
 # 版本号里要带提交号，但没有 git（或这份源码不是 git 检出）也得能编过。
+# 提交号只取前 7 位。归档前由 packageRelease.ps1 确认工作区干净、提交号就是当前 HEAD。
 $gitCommitId = "unknown"
 try {
-    $described = & git -C $PSScriptRoot rev-parse --short=12 HEAD 2>$null
+    $described = & git -C $PSScriptRoot rev-parse --short=7 HEAD 2>$null
     if ($LASTEXITCODE -eq 0 -and $described) {
         $gitCommitId = ([string]$described).Trim()
     }
@@ -48,8 +49,16 @@ catch {
     # git 没装或不在 PATH 里：留着 unknown，不影响编译
 }
 
+# 编译时间和提交号写进一个只给 src/BuildInfo.cpp 用的生成头文件（不进仓库）。
+# 关于页版本号旁显示它们，packageRelease/archive-release 用同一份 BUILDINFO.txt 命名归档目录。
+# 关于页的标签写的是「编译时间 UTC+8」，这里就按 UTC+8 算，不随本机时区变。
+$buildTime = [DateTime]::UtcNow.AddHours(8).ToString("yyyy-MM-dd HH:mm")
+$stampHeader = Join-Path $PSScriptRoot "YeImageViewer\include\BuildStamp.generated.h"
+$stampText = "#pragma once`r`n#define YEIMAGEVIEWER_BUILD_COMMIT `"$gitCommitId`"`r`n#define YEIMAGEVIEWER_BUILD_TIME `"$buildTime`"`r`n"
+[IO.File]::WriteAllText($stampHeader, $stampText, [Text.UTF8Encoding]::new($false))
+
 $psi = [System.Diagnostics.ProcessStartInfo]::new($msbuild)
-@($solution, "/m", "/p:Configuration=$Configuration", "/p:Platform=x64", "/p:GitCommitId=$gitCommitId", "/v:m") | ForEach-Object {
+@($solution, "/m", "/p:Configuration=$Configuration", "/p:Platform=x64", "/v:m") | ForEach-Object {
     [void]$psi.ArgumentList.Add($_)
 }
 
@@ -77,5 +86,12 @@ if (-not $process) {
 $process.WaitForExit()
 if ($process.ExitCode -ne 0) {
     Write-Host "MSBuild failed with exit code $($process.ExitCode)." -ForegroundColor Red
+}
+if ($process.ExitCode -eq 0) {
+    # 打包和归档按这份命名目录：版本_提交号_编译时间
+    $productVersion = (Get-Item -LiteralPath (Join-Path $PSScriptRoot "x64\$Configuration\YeImageViewer.exe")).VersionInfo.ProductVersion
+    $buildInfo = "version=$productVersion`r`ncommit=$gitCommitId`r`nbuildTime=$buildTime`r`n"
+    [IO.File]::WriteAllText((Join-Path $PSScriptRoot "x64\$Configuration\BUILDINFO.txt"), $buildInfo, [Text.UTF8Encoding]::new($false))
+    Write-Host "Build stamp: v$productVersion  $gitCommitId  $buildTime"
 }
 exit $process.ExitCode

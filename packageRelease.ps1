@@ -45,6 +45,34 @@ if ($productVersion -match '^\d+\.\d+\.\d+-[0-9A-Za-z.]+$') {
 }
 $packageName = "YeImageViewer-$version-win-x64-portable"
 
+# buildRelease.ps1 写的构建标识（版本、提交号前 7 位、编译时间）。归档目录按它命名，
+# 也随包提供，用户反馈时能对上是哪一次构建。先核对它确实描述的是这个 exe。
+$buildInfoPath = Join-Path $releaseDirectory "BUILDINFO.txt"
+if (-not (Test-Path -LiteralPath $buildInfoPath)) {
+    throw "BUILDINFO.txt is missing; build with buildRelease.ps1 before packaging."
+}
+$buildInfo = @{}
+foreach ($line in [IO.File]::ReadAllLines($buildInfoPath)) {
+    if ($line -match '^(\w+)=(.*)$') { $buildInfo[$Matches[1]] = $Matches[2].Trim() }
+}
+if ($buildInfo['version'] -ne $productVersion) {
+    throw "BUILDINFO.txt describes $($buildInfo['version']) but the viewer is $productVersion; rebuild."
+}
+# 归档必须能对回一次提交：工作区要干净，构建的提交号要是当前 HEAD。
+if (-not $NoArchive) {
+    $head = (& git -C $repoRoot rev-parse --short=7 HEAD).Trim()
+    $pending = & git -C $repoRoot status --porcelain --untracked-files=no
+    if ($pending) { throw "Working tree has uncommitted changes; commit, rebuild, then package." }
+    if ($buildInfo['commit'] -ne $head) {
+        throw "The viewer was built from $($buildInfo['commit']) but HEAD is $head; rebuild before packaging."
+    }
+}
+$viewerAscii = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($viewer))
+if (-not $buildInfo['commit'] -or -not $viewerAscii.Contains($buildInfo['commit']) -or
+    -not $buildInfo['buildTime'] -or -not $viewerAscii.Contains($buildInfo['buildTime'])) {
+    throw "BUILDINFO.txt does not match the commit/build time embedded in the viewer; rebuild."
+}
+
 $sevenZipCandidates = @(
     (Join-Path $env:ProgramFiles "7-Zip\7z.exe"),
     (Join-Path ${env:ProgramFiles(x86)} "7-Zip\7z.exe")
@@ -71,6 +99,7 @@ try {
     New-Item -ItemType Directory -Path $stagingRoot -Force | Out-Null
     Copy-Item -LiteralPath $viewer -Destination (Join-Path $stagingRoot "YeImageViewer.exe")
     Copy-Item -LiteralPath $thumbnailProvider -Destination (Join-Path $stagingRoot "YeThumbnailProvider.dll")
+    Copy-Item -LiteralPath $buildInfoPath -Destination (Join-Path $stagingRoot "BUILDINFO.txt")
     foreach($file in @('YeLayerBackend.dll','LAYER_BACKEND_NOTICES.txt')){Copy-Item -LiteralPath (Join-Path $releaseDirectory $file) -Destination (Join-Path $stagingRoot $file)}
     foreach ($document in @(
         "CHANGELOG.md",
@@ -186,6 +215,7 @@ installLocal.ps1 创建的快捷方式及缩略图注册需按 README 的移除�
         "$($hash.Hash)  $([IO.Path]::GetFileName($output))"
     }
     $checksumPath = Join-Path $OutputDirectory "SHA256SUMS.txt"
+    Copy-Item -LiteralPath $buildInfoPath -Destination (Join-Path $OutputDirectory "BUILDINFO.txt") -Force
     [IO.File]::WriteAllLines($checksumPath, $checksums, [Text.UTF8Encoding]::new($false))
     if (-not $NoArchive) {
         & (Join-Path $repoRoot 'scripts/archive-release.ps1') -ReleaseDirectory $OutputDirectory

@@ -101,7 +101,7 @@ if ($actualFileVersion -ne $expectedFileVersion) {
 Write-Host "PASS viewer file version is $expectedFileVersion."
 
 # 预发布版的后缀（-rc1 这类）写在 ProductVersion 字符串里，打包脚本据此给安装包命名
-$expectedProductVersion = "1.39.1-rc6"
+$expectedProductVersion = "1.39.1"
 $actualProductVersion = (Get-Item -LiteralPath $viewer).VersionInfo.ProductVersion
 if ($actualProductVersion -ne $expectedProductVersion) {
     throw "Viewer product version mismatch: expected $expectedProductVersion, got $actualProductVersion."
@@ -313,7 +313,7 @@ finally {
 }
 Write-Host "PASS viewer embeds the new transparent flower-frame application icon."
 
-$expectedCommitId = (& git -C $repoRoot rev-parse --short=12 HEAD).Trim()
+$expectedCommitId = (& git -C $repoRoot rev-parse --short=7 HEAD).Trim()
 $viewerAscii = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($viewer))
 if (-not $viewerAscii.Contains($expectedCommitId)) {
     throw "Viewer build metadata does not contain current commit ID $expectedCommitId."
