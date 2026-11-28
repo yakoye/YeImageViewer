@@ -94,6 +94,19 @@ inline int64_t fitWindowZoom(int sourceWidth, int sourceHeight,
     return std::clamp<int64_t>(fitted, 1, allowUpscale ? zoomBase * MAX_PERCENT / 100 : zoomBase);
 }
 
+// 沉浸显示下「适应窗口」不贴边，比例照 Picasa 看图器实测（1680×950 屏：左右各 74、上下各 58）：
+// 左右各留屏宽的 4.5%，上下各留屏高的 6%。图片像摆在桌上一样有呼吸感，而不是一下顶满整屏。
+// 小图照旧不放大（fitWindowZoom 默认只缩不放），Picasa 也是原尺寸居中。
+inline constexpr double IMMERSIVE_SIDE_MARGIN = 0.045;
+inline constexpr double IMMERSIVE_TOP_MARGIN = 0.06;
+struct FitBox { int width = 0, height = 0; };
+inline FitBox immersiveFitBox(int width, int height) {
+    if (width <= 0 || height <= 0) return {width, height};
+    const int side = static_cast<int>(std::lround(width * IMMERSIVE_SIDE_MARGIN));
+    const int top = static_cast<int>(std::lround(height * IMMERSIVE_TOP_MARGIN));
+    return {std::max(1, width - 2 * side), std::max(1, height - 2 * top)};
+}
+
 // 旋转 90/270 度时宽高互换，缩放要按旋转后的样子算。
 inline int64_t fitWindowZoomRotated(int imageWidth, int imageHeight, int rotation,
     int windowWidth, int windowHeight, int64_t zoomBase, bool allowUpscale = false) {

@@ -450,7 +450,7 @@ enum class CursorPos :int {
     toolbarRotateLeft, toolbarRotateRight, toolbarFlipHorizontal, toolbarFlipVertical,
     toolbarZoomFit, toolbarFitImage, toolbarZoomActual, toolbarFullscreen, toolbarFavorite,
     toolbarCopy, toolbarDelete, toolbarSetting, toolbarZoomOut, toolbarZoomText, toolbarZoomIn, toolbarScreenPicker,
-    toolbar, centerTop, presentationClose, toolbarPan,
+    toolbar, centerTop, presentationClose,
 };
 
 enum class ShowExtraUI :int {

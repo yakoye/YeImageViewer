@@ -251,12 +251,11 @@ inline void expectPickerCore() {
     for(int width:{300,800,3840}) for(int dpi:{96,192,288}) {
         const auto rect=OverlayLayout::screenPickerRect(width,2160,dpi);
         const auto flip=OverlayLayout::flipVerticalRect(width,2160,dpi);
-        const auto hand=OverlayLayout::panMultiplierRect(width,2160,dpi);
-        passOrFail("吸管严格位于上下镜像与手掌之间，不在工具栏尾部",flip.x+flip.width<=rect.x && rect.x+rect.width<=hand.x);
+        passOrFail("吸管紧跟上下镜像，不在工具栏尾部",flip.x+flip.width<=rect.x);
         const auto toolbar=OverlayLayout::toolbarRect(width,2160,dpi);
         const auto previous=OverlayLayout::toolbarPreviousRect(width,2160,dpi);
         const int separator=toolbar.x+OverlayLayout::scaled(OverlayLayout::BASE_TOOLBAR_PADDING+OverlayLayout::TOOLBAR_SEPARATORS[1],OverlayLayout::toolbarScale(width,dpi));
-        passOrFail("手掌与导航之间的分隔线不穿过倍率按钮",separator>=hand.x+hand.width && separator<previous.x);
+        passOrFail("吸管与导航之间的分隔线不穿过按钮",separator>=rect.x+rect.width && separator<previous.x);
         passOrFail("吸管按钮绘制与命中使用同一几何",OverlayLayout::hitTest(width,2160,rect.x+rect.width/2,rect.y+rect.height/2,dpi)==OverlayLayout::Hit::ScreenPicker &&
             ToolbarCommand::resolve(OverlayLayout::Hit::ScreenPicker)==ToolbarCommand::Command::ScreenPicker);
     }

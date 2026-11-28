@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 
+// 旧版惯性开关/灵敏度存储。v1.39.1 起惯性总是开启、时长固定，不再读取，只保留初始化占位。
 namespace KineticOptions {
 inline constexpr std::size_t BASE = 360, SLOTS = 8;
 inline constexpr std::size_t ENABLED = BASE + 2, SENSITIVITY = BASE + 3;
@@ -27,6 +28,9 @@ inline void initialize(uint32_t* s, std::size_t count) {
 
 namespace KineticPan {
 struct Vector { double x = 0, y = 0; };
+// 惯性时长固定在约 0.78 秒（原二十档里的第九档）。是否滑由松手前的手势决定：
+// 只有真正「甩一下」才滑，慢拖、拖完停住再松手都不会滑。
+inline constexpr uint32_t AUTO_SENSITIVITY = 8;
 
 // 固定容量的最近输入，热路径不分配；图片位移必须传入实际限位后的值。
 class Samples {

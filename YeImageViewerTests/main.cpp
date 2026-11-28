@@ -54,7 +54,6 @@
 #include "PanPolicy.h"
 #include "KineticPan.h"
 #include <limits>
-#include "PanPopoverLayout.h"
 #include "LongImagePolicy.h"
 #include "ReadingPolicy.h"
 #include "ReadingConfig.h"
@@ -752,6 +751,19 @@ void expectZoomCommands() {
 }
 
 void expectZoomPolicy() {
+    {
+        // 沉浸留白按 Picasa 实测：1680×950 屏左右各 74（4.4%）、上下各 58（6.1%）
+        const auto box = ZoomPolicy::immersiveFitBox(1680, 950);
+        passOrFail("immersive fit leaves Picasa-like margins on every side",
+            box.width == 1680 - 2 * 76 && box.height == 950 - 2 * 57);
+        const auto zoom = ZoomPolicy::fitWindowZoom(3000, 2000, box.width, box.height, 1000);
+        passOrFail("a large landscape photo no longer touches the screen edge in immersive view",
+            3000 * zoom / 1000 <= box.width && 2000 * zoom / 1000 <= box.height && 2000 * zoom / 1000 >= box.height - 2);
+        passOrFail("small images keep their real size inside the immersive margins",
+            ZoomPolicy::fitWindowZoom(300, 200, box.width, box.height, 1000) == 1000);
+        const auto tiny = ZoomPolicy::immersiveFitBox(10, 10);
+        passOrFail("immersive margins never collapse a tiny viewport", tiny.width >= 1 && tiny.height >= 1);
+    }
     constexpr int64_t zoomBase = 1 << 16;
     const auto levels = ZoomPolicy::buildLevels(zoomBase);
     const auto actual = std::find(levels.begin(), levels.end(), zoomBase);
@@ -2046,7 +2058,7 @@ void expectSettingLayout() {
     ViewingOptions::initialize(viewMigration.data(),viewMigration.size());
     passOrFail("进入放大窗口的策略默认保留倍率，浏览变换默认仅记忆旋转",
         viewMigration[336]==0 && viewMigration[337]==1);
-    passOrFail("新增适屏和变换记忆两行设置",SettingLayout::GENERAL_RADIO_COUNT==33);
+    passOrFail("拖动三行去掉后常规页共 30 行单选",SettingLayout::GENERAL_RADIO_COUNT==30);
 
 
     for (const auto& colors : {SettingPalette::Light, SettingPalette::Dark}) {
@@ -4839,76 +4851,62 @@ void expectPanPolicies() {
         "YeImageViewer/file/icons/hand.svg").string());
     const auto handRenderer = SvgRenderer::create(handSource);
     passOrFail("hand icon uses the existing SVG rendering pipeline", handRenderer && !handRenderer->renderToBitmap(80,80).empty());
-    std::array<uint32_t, 777> options{};
-    PanOptions::initialize(options.data(), options.size(), false);
-    passOrFail("new drag defaults are automatic with independent sensitivity five",
-        options[PanOptions::MODE] == 0 && options[PanOptions::SENSITIVITY] == 4 && options[PanOptions::FIXED] == 4);
-    for (uint32_t old = 0; old < 3; ++old) {
-        std::array<uint32_t, 777> legacy{};
-        legacy[ViewingOptions::DRAG_SPEED] = old;
-        legacy[0] = 99; legacy[700] = 123;
-        PanOptions::initialize(legacy.data(), legacy.size());
-        passOrFail("legacy drag multiplier migrates without changing other settings",
-            legacy[PanOptions::MODE] == 1 && PanOptions::FACTORS[legacy[PanOptions::FIXED]] == old + 1 &&
-            legacy[0] == 99 && legacy[700] == 123);
-    }
-    options[PanOptions::MODE] = 1;
-    for (uint32_t level = 0; level < 12; ++level) {
-        options[PanOptions::FIXED] = level;
-        PanPolicy::Gesture gesture;
-        const auto delta = gesture.move(100, -100, .02, 96, options.data(), false);
-        passOrFail("all twelve fixed drag levels use their exact multiplier",
-            delta.x == static_cast<int>(100 * PanOptions::FACTORS[level]) && delta.y == -delta.x);
-        gesture.reset();
-        const auto fine = gesture.move(100, -100, .001, 96, options.data(), true);
-        passOrFail("Shift overrides every fixed level with independent quarter speed", fine.x == 25 && fine.y == -25);
-    }
+    // 拖动全自动（v1.39.1）：加速上限只看图片超出视口的倍数，不再读任何设置。
+    passOrFail("automatic drag never accelerates an image that barely overflows",
+        PanPolicy::maximumGain(0.5) == 1 && PanPolicy::maximumGain(1) == 1 && PanPolicy::maximumGain(1.5) == 1);
+    passOrFail("automatic drag ceiling grows with overflow and is capped",
+        PanPolicy::maximumGain(3) == 2.5 && PanPolicy::maximumGain(6) == 5.5 &&
+        PanPolicy::maximumGain(100) == 8 && PanPolicy::maximumGain(std::nan("")) == 1);
     PanPolicy::Gesture gesture;
+    const auto fine = gesture.move(100, -100, .001, 96, 10, true);
+    passOrFail("Shift drag is a quarter-speed precision move", fine.x == 25 && fine.y == -25);
+    gesture.reset();
     int accumulated = 0;
-    for (int i=0; i<100; ++i) accumulated += gesture.move(1, 0, .01, 96, options.data(), true).x;
+    for (int i=0; i<100; ++i) accumulated += gesture.move(1, 0, .01, 96, 10, true).x;
     passOrFail("precision preserves subpixel residual instead of losing one-pixel moves", accumulated == 25);
-    gesture.reset(); options[PanOptions::FIXED] = 4;
-    const auto first = gesture.move(100,0,.1,96,options.data(),false);
-    const auto held = gesture.move(100,0,.1,96,options.data(),true);
-    const auto last = gesture.move(100,0,.1,96,options.data(),false);
+    gesture.reset();
+    const auto first = gesture.move(100,0,.1,96,1,false);
+    const auto held = gesture.move(100,0,.1,96,1,true);
+    const auto last = gesture.move(100,0,.1,96,1,false);
     passOrFail("Shift changes only subsequent gesture increments without jumps", first.x == 100 && held.x == 25 && last.x == 100);
-    options[PanOptions::MODE] = 0;
-    for (uint32_t sensitivity=0; sensitivity<20; ++sensitivity) {
-        gesture.reset(); options[PanOptions::SENSITIVITY] = sensitivity;
-        int slow=0;
-        for (int i=0; i<1000; ++i) slow += gesture.move(1,0,.025,96,options.data(),false).x;
-        passOrFail("slow long-distance auto drag stays strictly one-to-one at every sensitivity", slow == 1000);
+    for (const double overflow : {1.0, 1.4, 2.0, 4.0, 10.0, 50.0}) {
         gesture.reset();
-        const auto coalesced = gesture.move(50, 0, 2, 96, options.data(), false);
+        int slow=0;
+        for (int i=0; i<1000; ++i) slow += gesture.move(1,0,.025,96,overflow,false).x;
+        passOrFail("slow long-distance drag stays strictly one-to-one for every image size", slow == 1000);
+        gesture.reset();
+        const auto coalesced = gesture.move(50, 0, 2, 96, overflow, false);
         passOrFail("coalesced slow pointer input must not be interpreted as fast movement", coalesced.x == 50);
-        gesture.reset(); int fast=0;
-        for (int i=0; i<20; ++i) fast += gesture.move(20,0,.02,96,options.data(),false).x;
-        passOrFail("fast auto drag accelerates at every sensitivity", fast > 400);
-        const auto reverse = gesture.move(-20,0,.02,96,options.data(),false);
-        const auto decelerate = gesture.move(1,0,.1,96,options.data(),false);
-        passOrFail("reversal and slow-down immediately reduce acceleration", reverse.x >= -21 && decelerate.x <= 2);
-        const auto stationary = gesture.move(0,0,.05,96,options.data(),false);
+        const auto stationary = gesture.move(0,0,.05,96,overflow,false);
         passOrFail("stationary pointer never creates motion", stationary.x == 0 && stationary.y == 0);
     }
-    gesture.reset(); options[PanOptions::MODE] = 1; options[PanOptions::FIXED] = 11;
-    const auto locked = gesture.move(100,100,.01,96,options.data(),false,false,true);
-    passOrFail("non-overflow axis remains locked even at nine-times drag", locked.x == 0 && locked.y == 900);
+    auto fastDrag = [&](double overflow) {
+        gesture.reset(); int total = 0;
+        for (int i=0; i<20; ++i) total += gesture.move(20,0,.02,96,overflow,false).x;
+        return total;
+    };
+    const int barely = fastDrag(1.3), medium = fastDrag(3), huge = fastDrag(20);
+    passOrFail("fast drag on an image barely larger than the window stays one-to-one", barely == 400);
+    passOrFail("fast drag accelerates more the further the image overflows", 400 < medium && medium < huge);
+    const auto reverse = gesture.move(-20,0,.02,96,20,false);
+    const auto decelerate = gesture.move(1,0,.1,96,20,false);
+    passOrFail("reversal and slow-down immediately reduce acceleration", reverse.x >= -21 && decelerate.x <= 2);
+    gesture.reset();
+    const auto locked = gesture.move(100,100,.01,96,20,false,false,true);
+    passOrFail("non-overflow axis remains locked during accelerated drag", locked.x == 0 && locked.y >= 100);
     passOrFail("drag boundaries use viewport overflow rather than image half-size",
         PanPolicy::limit(300,800) == 0 && PanPolicy::limit(1200,800) == 200);
-    for (int dpi : {96,120,144,192,288}) for (int width : {240,620,1280,3840}) {
-        const auto panel = PanPopoverLayout::panel(width,720,dpi);
-        const auto track = PanPopoverLayout::slider(panel);
-        passOrFail("drag popover fits narrow and high-DPI viewports with twelve reachable levels",
-            panel.x >= 0 && panel.y >= 0 && panel.x+panel.width <= width && panel.y+panel.height <= 720 &&
-            PanPopoverLayout::levelAt(panel,track.x)==0 && PanPopoverLayout::levelAt(panel,track.x+track.width)==11 &&
-            PanPopoverLayout::sliderHit(panel).contains(track.x+track.width,track.y+track.height/2));
+    for (int dpi : {96,144,192}) for (int width : {620,1280,3840}) {
+        const auto flip = OverlayLayout::flipVerticalRect(width,720,dpi);
+        const auto picker = OverlayLayout::screenPickerRect(width,720,dpi);
+        const auto previous = OverlayLayout::toolbarPreviousRect(width,720,dpi);
+        const auto toolbar = OverlayLayout::toolbarRect(width,720,dpi);
+        const int separator = toolbar.x + OverlayLayout::scaled(OverlayLayout::BASE_TOOLBAR_PADDING +
+            OverlayLayout::TOOLBAR_SEPARATORS[1], OverlayLayout::toolbarScale(width,dpi));
+        passOrFail("toolbar no longer reserves a hand button between the picker and navigation",
+            flip.x+flip.width <= picker.x && picker.x+picker.width <= separator && separator < previous.x &&
+            previous.x - (picker.x+picker.width) <= OverlayLayout::scaled(24, OverlayLayout::toolbarScale(width,dpi)));
     }
-    const auto flip = OverlayLayout::flipVerticalRect(1280,720);
-    const auto hand = OverlayLayout::panMultiplierRect(1280,720);
-    const auto previous = OverlayLayout::toolbarPreviousRect(1280,720);
-    passOrFail("hand control is inserted after vertical flip without overlapping navigation",
-        flip.x+flip.width <= hand.x && hand.x+hand.width < previous.x &&
-        OverlayLayout::hitTest(1280,720,hand.x+hand.width/2,hand.y+hand.height/2)==OverlayLayout::Hit::PanMultiplier);
 }
 
 void expectKineticPan() {

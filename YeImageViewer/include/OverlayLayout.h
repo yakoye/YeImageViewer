@@ -6,9 +6,9 @@
 
 namespace OverlayLayout {
 
-// 在垂直翻转与上一张之间局部插入手掌＋倍率，其后的分隔线与功能组统一右移。
-// 左側设置、旋转、翻转的相对位置不变，不重排功能组、不增加第二排。
-inline constexpr int PAN_INSERT_WIDTH = 68;
+// 原先在垂直翻转与上一张之间插着「手掌＋倍率」按钮（68 像素）。v1.39.1 起拖动全自动，
+// 按钮和弹层都去掉了，这里归零，后面的分隔线与功能组随之左移回原位。
+inline constexpr int PAN_INSERT_WIDTH = 0;
 inline constexpr int PICKER_INSERT_WIDTH = 35;
 // 收回导航组前的21像素留白，保持主操作组接近中间。
 inline constexpr int NAV_INSERT_WIDTH = PICKER_INSERT_WIDTH - 21;
@@ -80,7 +80,6 @@ enum class Hit {
     ZoomOut,
     ZoomText,
     ZoomIn,
-    PanMultiplier,
     ScreenPicker,
     Toolbar,
     PresentationClose,
@@ -167,11 +166,6 @@ constexpr Rect rotateLeftRect(int width, int height, int dpi = BASE_DPI) { retur
 constexpr Rect rotateRightRect(int width, int height, int dpi = BASE_DPI) { return baseToolbarButtonRect(width, height, 85, BASE_BUTTON_SIZE, dpi); }
 constexpr Rect flipHorizontalRect(int width, int height, int dpi = BASE_DPI) { return baseToolbarButtonRect(width, height, 120, BASE_BUTTON_SIZE, dpi); }
 constexpr Rect flipVerticalRect(int width, int height, int dpi = BASE_DPI) { return baseToolbarButtonRect(width, height, 155, BASE_BUTTON_SIZE, dpi); }
-constexpr Rect panMultiplierRect(int width, int height, int dpi = BASE_DPI) {
-    auto rect = baseToolbarButtonRect(width, height, 193 + PICKER_INSERT_WIDTH, BASE_BUTTON_SIZE, dpi);
-    rect.width = scaled(66, toolbarScale(width, dpi));
-    return rect;
-}
 constexpr Rect toolbarPreviousRect(int width, int height, int dpi = BASE_DPI) { return baseToolbarButtonRect(width, height, 230 + PAN_INSERT_WIDTH + NAV_INSERT_WIDTH, BASE_BUTTON_SIZE, dpi); }
 constexpr Rect layerButtonRect(int width,int height,int dpi=BASE_DPI){
     const auto bar=toolbarRect(width,height,dpi);const int scale=toolbarScale(width,dpi),w=scaled(78,scale),h=scaled(30,scale);
@@ -270,7 +264,6 @@ constexpr Hit hitTest(int canvasWidth, int canvasHeight, int x, int y, int dpi =
     if (rotateRightRect(canvasWidth, canvasHeight, dpi).contains(x, y)) return Hit::RotateRight;
     if (flipHorizontalRect(canvasWidth, canvasHeight, dpi).contains(x, y)) return Hit::FlipHorizontal;
     if (flipVerticalRect(canvasWidth, canvasHeight, dpi).contains(x, y)) return Hit::FlipVertical;
-    if (panMultiplierRect(canvasWidth, canvasHeight, dpi).contains(x, y)) return Hit::PanMultiplier;
     if (zoomFitRect(canvasWidth, canvasHeight, dpi).contains(x, y)) return Hit::ZoomFit;
     if (zoomActualRect(canvasWidth, canvasHeight, dpi).contains(x, y)) return Hit::ZoomActual;
     if (fullscreenRect(canvasWidth, canvasHeight, dpi).contains(x, y)) return Hit::Fullscreen;
