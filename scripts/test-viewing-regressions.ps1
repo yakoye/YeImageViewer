@@ -840,6 +840,21 @@ function Screen-Pixel([int]$X,[int]$Y,[bool]$AlreadyTopmost=$false) {
         return $bitmap.GetPixel(0,0)
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
 }
+# 读客户区第 X 列整列像素，返回红色标记最下面一行的 y；找不到返回 -1。一次截一整列，和读一个点一样快。
+function Screen-RedBottom([int]$X,[bool]$AlreadyTopmost=$false) {
+    if(-not $AlreadyTopmost) {[void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr](-1),0,0,0,0,0x0013)}
+    Start-Sleep -Milliseconds 30
+    $origin = New-Object ViewingRegressionNative+POINT
+    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$origin)
+    $height = [int](Number (Read-State) 'height')
+    $bitmap = New-Object Drawing.Bitmap 1,$height
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($origin.X+$X,$origin.Y,0,0,$bitmap.Size)
+        for($y=$height-1;$y -ge 0;$y--) { $c=$bitmap.GetPixel(0,$y); if($c.R -gt 220 -and $c.G -lt 30 -and $c.B -lt 30){return $y} }
+        return -1
+    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+}
 function Verify-PagePixel($State,[string]$Side,[Drawing.Color]$Expected) {
     Start-Sleep -Milliseconds 140
     $x = Number $State ('page'+$Side+'X')
@@ -1114,7 +1129,7 @@ function Inertia-Flick([int]$Flags=1,[int]$Step=20,[int]$Delay=20,[int]$Pause=0,
         if($CaptureBeforeRelease -and $i -eq 6) {
             # GDI 读屏可能超过松手采样的 80ms 间隔，提前采样后再继续两步真实拖动。
             $pixelTimer=[Diagnostics.Stopwatch]::StartNew()
-            $script:beforeReleasePixel=Screen-Pixel $x 180 $true
+            $script:beforeReleaseRedBottom=Screen-RedBottom $x $true
             $pixelTimer.Stop(); Write-Host ("读屏耗时 $($pixelTimer.ElapsedMilliseconds) ms，随后继续两步拖动再释放")
         }
         if($MidShift -and $i -eq 5) {
@@ -1152,14 +1167,26 @@ function Test-Inertia {
     $starts=[int]$s.inertiaStarts; $s=Inertia-Flick 1 1 40 0 0 20
     Assert-True ([int]$s.inertiaStarts -eq $starts) '长图锁定 X 轴的快速横移不会让慢速 Y 轴误触惯性'
     $s=Set-Option 22 0 333
+    # 从顶端起甩。自动加速下快甩一次就能拖过好几百像素，所以惯性专项的长图红带做到 1500 行高，
+    # 保证松手前还读得到红带下沿，才能核验「惯性真画出来了」。
+    # slideY=0 是图片垂直居中，不是顶端；顶端对齐是 +(显示高-视口高)/2。
+    $s=Read-State
+    $topSlide=[int][Math]::Floor(((Number $s 'bottom')-(Number $s 'top')-(Number $s 'height'))/2)
+    $s=Move-SlideY $topSlide
     $starts=[int]$s.inertiaStarts
     $s=Inertia-Flick 1 20 20 0 0 0 $false $false $true
     Assert-True ([int]$s.inertiaStarts -gt $starts) '像素核验手势松手后确实启动惯性，读屏不替代拖动采样'
+    $releaseSlideY=Number $s 'inertiaReleaseY'
     $s=Wait-State {param($v) $v.inertiaActive -eq '0'} '像素核验前惯性未结束'
-    $afterPixel=Screen-Pixel ([int]((Number $s 'width')/2)) 180
-    Assert-True ($script:beforeReleasePixel.R -gt 220 -and $script:beforeReleasePixel.G -lt 30 -and
-        [Math]::Abs($afterPixel.R-$afterPixel.G) -lt 5 -and $afterPixel.G -gt 150) `
-        ("真实屏幕像素从红色标记变为灰色，验证松手惯性确实绘制而非只更新状态：$($script:beforeReleasePixel) → $afterPixel")
+    $afterRedBottom=Screen-RedBottom ([int]((Number $s 'width')/2))
+    # 惯性停下后按状态算红带下沿应在哪（图片顶 + 红带行数 × 缩放），和真实屏幕对比：
+    # 惯性若只改了状态没画出来，屏幕上的下沿会停在旧位置，对不上。
+    $inertiaPixels=$releaseSlideY-(Number $s 'slideY')
+    $expectedRedBottom=[int][Math]::Round((Number $s 'top')+1500*(Number $s 'zoomExact'))-1
+    Assert-True ($script:beforeReleaseRedBottom -ge 0 -and $inertiaPixels -gt 20 -and
+        $afterRedBottom -ge 0 -and $afterRedBottom -lt (Number $s 'height')-2 -and
+        [Math]::Abs($afterRedBottom-$expectedRedBottom) -le 3) `
+        ("真实屏幕上红带下沿落在惯性终点算出的位置，验证松手惯性确实绘制而非只更新状态：松手前 $($script:beforeReleaseRedBottom)，停下后 $afterRedBottom（应为 $expectedRedBottom），惯性滑行 $inertiaPixels px")
     Save-ClientEvidence $window '惯性停止后实际画面.png'
     foreach($kind in @('slow','pause','precision','midShift','finalSlow')) {
         $s=Set-Option 22 0 333
@@ -1644,7 +1671,7 @@ try {
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     try {
         $graphics.Clear([Drawing.Color]::Silver)
-        $graphics.FillRectangle([Drawing.Brushes]::Red,0,0,300,$(if($InertiaOnly){400}else{200}))
+        $graphics.FillRectangle([Drawing.Brushes]::Red,0,0,300,$(if($InertiaOnly){1500}else{200}))
         $graphics.FillRectangle([Drawing.Brushes]::Blue,0,5800,300,200)
         $bitmap.Save($tall,[Drawing.Imaging.ImageFormat]::Png)
     } finally { $graphics.Dispose(); $bitmap.Dispose() }

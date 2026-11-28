@@ -44,7 +44,9 @@ function Get-YeDesktopBusyReasons {
         & $Pause $SampleMilliseconds
         if ([uint32](& $TickProbe) -ne $before) { $reasons.Add('有人正在使用键盘或鼠标') }
     }
-    return ,$reasons.ToArray()
+    # 不能写 `return ,$reasons.ToArray()`：空的时候会变成「装着一个空数组的数组」，
+    # 调用方 @(...).Count 恒为 1，桌面永远「被占用」——曾因此空等了 7 个小时。
+    return $reasons.ToArray()
 }
 
 function Wait-YeViewerDesktopTestSlot {

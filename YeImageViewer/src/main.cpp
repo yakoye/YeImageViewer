@@ -30,6 +30,7 @@
 #include "FullscreenInfoBar.h"
 #include "MotionTiming.h"
 #include "ZoomPolicy.h"
+#include "CloseFadePolicy.h"
 #include "ZoomEditPolicy.h"
 #include "ToolbarCommand.h"
 #include "OpenWithRegistrar.h"
@@ -2612,7 +2613,7 @@ public:
                 mouseIsPressing = false;
                 ReleaseCapture();
                 if (shouldClose)
-                    operateQueue.push({ ActionENUM::requestExit });
+                    operateQueue.push({ ActionENUM::requestExit, 1 });
                 return;
             }
             if (presentationMode && presentationClickCandidate) {
@@ -2672,7 +2673,7 @@ public:
                     MAKELPARAM(point.x, point.y));
             }
             else {
-                operateQueue.push({ ActionENUM::requestExit });
+                operateQueue.push({ ActionENUM::requestExit, 1 });
             }
             return;
         }
@@ -4040,7 +4041,7 @@ public:
         }break;
 
         case ContextMenu::exitSoftware: {
-            operateQueue.push({ ActionENUM::requestExit });
+            operateQueue.push({ ActionENUM::requestExit, 1 });
         }break;
 
         case ContextMenu::backgroundTransparent: {
@@ -6205,7 +6206,46 @@ public:
     std::chrono::steady_clock::time_point lastTimestamp = std::chrono::steady_clock::now();
 
 
+    // 关闭淡出（CloseFadePolicy.h 讲了为什么）：冻结最后一帧，按不透明度整帧缩放预乘 alpha，
+    // 淡到全透明后窗口仍在原处挡住点击，等满时长才真正 WM_CLOSE。
+    bool closingFade = false;
+    int closingLingerMs = 0;
+    std::chrono::steady_clock::time_point closingStart{};
+    cv::Mat closingFrame, closingCanvas;
+
+    void beginCloseFade(bool triggeredByMouse) {
+        // 没有 DirectComposition 时画布 alpha 不起作用，淡不出去，也就没法隐身挡点击：照旧立刻关。
+        if (closingFade) return;
+        if (!IsCompositionAlphaActive() || mainCanvas.empty()) {
+            PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
+            return;
+        }
+        closingFade = true;
+        closingLingerMs = CloseFadePolicy::lingerMs(triggeredByMouse, static_cast<int>(GetDoubleClickTime()));
+        closingStart = std::chrono::steady_clock::now();
+        closingFrame = mainCanvas.clone();
+        SetInputSuspended(true);
+        stopKinetic();
+        if (GetCapture() == m_hWnd) ReleaseCapture();
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+        StartupTrace::mark("close.fadeBegin");
+    }
+
+    void drawCloseFade() {
+        const double elapsed = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - closingStart).count();
+        if (CloseFadePolicy::shouldDestroy(elapsed, closingLingerMs)) {
+            closingFade = false;
+            PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
+            return;
+        }
+        // 画布是预乘 alpha，四个通道一起乘同一个系数就是正确的整体淡出。
+        closingFrame.convertTo(closingCanvas, CV_8UC4, CloseFadePolicy::opacity(elapsed));
+        PresentCanvas(closingCanvas.ptr(), closingCanvas.cols, closingCanvas.rows, (int)closingCanvas.step);
+    }
+
     void DrawScene() {
+        if (closingFade) { drawCloseFade(); return; }
         // 后续逻辑大量直接解引用 imageAssetPtr，这里兜底避免任何路径下的空指针访问
         if (!curPar.imageAssetPtr)
             curPar.imageAssetPtr = imgDB.makeErrorAsset();
@@ -6767,7 +6807,9 @@ public:
         } break;
 
         case ActionENUM::requestExit: {
-            PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
+            // value1 == 1：由鼠标点击触发（关闭键、右键退出、右键菜单「退出」），要挡住随后那一下。
+            if (presentationMode) beginCloseFade(operateAction.value1 == 1);
+            else PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
         } break;
         }
 

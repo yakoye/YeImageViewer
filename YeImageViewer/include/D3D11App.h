@@ -50,6 +50,9 @@ protected:
     bool IsCompatibilityBlurActive() const {return m_compatibilityBlurActive;}
     bool IsBackgroundRemoteSession() const {return m_backgroundRemoteSession;}
 
+    // 关闭淡出期间吞掉所有鼠标、键盘和右键菜单消息：窗口已经看不见了，但还要替背后的窗口挡住点击。
+    void SetInputSuspended(bool suspended) { m_inputSuspended = suspended; }
+
     // CPU 画布数据呈现到屏幕
     void PresentCanvas(const uint8_t* data, int width, int height, int stride);
 
@@ -97,6 +100,7 @@ protected:
     bool m_compatibilityBlurActive=false,m_backgroundRemoteSession=false;
     bool m_presentationBackdropRequested = false;
     bool m_compositionAlphaActive = false;
+    bool m_inputSuspended = false;
     UINT m_swapChainBufferCount = 1;
     IDCompositionDevice* m_pCompositionDevice = nullptr;
     IDCompositionTarget* m_pCompositionTarget = nullptr;

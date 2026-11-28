@@ -4528,6 +4528,8 @@ foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
 }
 
 & (Join-Path $repoRoot 'scripts/test-menu-monitor-regressions.ps1') -Viewer $viewer -Fixture $commonPngFixture
+# 沉浸关闭键不能把双击/手抖的第二下漏给背后最大化窗口的关闭键（维护者实际遇到过把别的软件关掉）。
+& (Join-Path $repoRoot 'scripts/test-close-click-through.ps1') -Viewer $viewer -Image $commonPngFixture
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -FeedbackWindowOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -FeedbackInputOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -ViewPolicyOnly

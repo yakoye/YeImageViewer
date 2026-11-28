@@ -75,6 +75,7 @@
 #include "WheelInput.h"
 #include "SlideshowPolicy.h"
 #include "ZoomPolicy.h"
+#include "CloseFadePolicy.h"
 #include "ZoomEditPolicy.h"
 #include "StbImageDecoder.h"
 #include "SvgRenderer.h"
@@ -748,6 +749,27 @@ void expectZoomCommands() {
     // 这条没有专门的函数，用显示百分比把契约钉住：ZOOM_BASE 就是 100%
     passOrFail("actual size means exactly one hundred percent",
         ZoomPolicy::displayPercent(base, base) == 100);
+}
+
+void expectCloseFadePolicy() {
+    // 鼠标点关闭：淡出后还要等满系统双击时间，第二下才落在自己身上而不是背后窗口的关闭键上。
+    passOrFail("mouse close lingers for the system double-click time",
+        CloseFadePolicy::lingerMs(true, 500) == 500);
+    passOrFail("keyboard close exits as soon as the fade ends",
+        CloseFadePolicy::lingerMs(false, 500) == CloseFadePolicy::FADE_MS);
+    passOrFail("an absurd double-click time is capped so closing never looks hung",
+        CloseFadePolicy::lingerMs(true, 5000) == CloseFadePolicy::MAX_LINGER_MS);
+    passOrFail("a tiny double-click time still covers the whole fade",
+        CloseFadePolicy::lingerMs(true, 10) == CloseFadePolicy::FADE_MS);
+    passOrFail("fade starts opaque and ends fully transparent",
+        CloseFadePolicy::opacity(0) == 1.0 && CloseFadePolicy::opacity(CloseFadePolicy::FADE_MS) == 0.0 &&
+        CloseFadePolicy::opacity(10000) == 0.0);
+    bool monotonic = true;
+    for (int ms = 1; ms <= CloseFadePolicy::FADE_MS; ++ms)
+        monotonic = monotonic && CloseFadePolicy::opacity(ms) <= CloseFadePolicy::opacity(ms - 1);
+    passOrFail("fade opacity never brightens again", monotonic);
+    passOrFail("the window is not destroyed while it still has to absorb clicks",
+        !CloseFadePolicy::shouldDestroy(499, 500) && CloseFadePolicy::shouldDestroy(500, 500));
 }
 
 void expectZoomPolicy() {
@@ -5108,6 +5130,7 @@ int main(int argc, char* argv[]) {
     expectColorLibrary();
     expectZoomCommands();
     expectZoomPolicy();
+    expectCloseFadePolicy();
     expectZoomEditPolicy();
     expectSlideshowPolicy();
     expectJpegQuality();
