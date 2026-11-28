@@ -112,6 +112,7 @@ processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #include "UiLanguage.h"
 #include "BackgroundRenderer.h"
 #include "BackgroundOptions.h"
+#include "PrintOptions.h"
 #include "EscapeBehavior.h"
 #include "OverlayLayout.h"
 
@@ -219,6 +220,7 @@ struct SettingParameter {
         PanOptions::initialize(reserve, std::size(reserve), false);
         KineticOptions::initialize(reserve, std::size(reserve));
         BackgroundOptions::initialize(reserve, std::size(reserve));
+        PrintOptions::initialize(reserve, std::size(reserve));
     }
 
     SettingParameter(const SettingParameter& other) {
@@ -306,6 +308,7 @@ struct SettingParameter {
         PanOptions::initialize(reserve, std::size(reserve));
         KineticOptions::initialize(reserve, std::size(reserve));
         BackgroundOptions::initialize(reserve, std::size(reserve));
+        PrintOptions::initialize(reserve, std::size(reserve));
 
         // 确保扩展名列表字符串以空字符结尾
         extCheckedListStr[sizeof(extCheckedListStr) - 1] = 0;
@@ -684,6 +687,8 @@ public:
 
     static void ToggleFullScreen(HWND hwnd);
     static bool IsFullScreen(HWND hwnd);
+    // 全屏期间取回进入全屏前的窗口位置（退出全屏时恢复的就是它）。
+    static bool FullScreenRestorePlacement(HWND hwnd, WINDOWPLACEMENT& placement);
 
     // 假设 canvas 完全没有透明像素
     static void overlayImg(cv::Mat& canvas, const cv::Mat& img, int xOffset, int yOffset);

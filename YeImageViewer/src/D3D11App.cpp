@@ -281,6 +281,11 @@ void D3D11App::saveSettings() const {
     WINDOWPLACEMENT wp{ .length = sizeof(WINDOWPLACEMENT) };
 
     if (GetWindowPlacement(m_hWnd, &wp)) {
+        WINDOWPLACEMENT framed{ .length = sizeof(WINDOWPLACEMENT) };
+        if (framedPlacementForSave(framed)) {
+            wp.showCmd = framed.showCmd;
+            wp.rcNormalPosition = framed.rcNormalPosition;
+        }
         GlobalVar::settingParameter.showCmd = wp.showCmd == SW_MAXIMIZE ? SW_MAXIMIZE : SW_NORMAL;
         GlobalVar::settingParameter.rect = wp.rcNormalPosition;
 

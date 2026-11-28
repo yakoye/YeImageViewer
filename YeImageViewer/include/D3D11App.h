@@ -61,6 +61,10 @@ protected:
     // 窗口句柄已经有了、D3D 设备还没开始建的时刻。
     // 建设备要七十毫秒，这段时间业务层可以先把图片解码派出去，两件事并行跑。
     virtual void onWindowCreated() {}
+    // 沉浸显示和全屏会把窗口撑满显示器，这时 GetWindowPlacement 的
+    // rcNormalPosition 已经是显示器尺寸。业务层在这两种形态下交回进入前的
+    // 普通窗口位置，保存时用它，否则「在沉浸/全屏里关闭」会把满屏当成普通窗口记下来。
+    virtual bool framedPlacementForSave(WINDOWPLACEMENT&) const { return false; }
     void saveSettings() const;
 
 protected:

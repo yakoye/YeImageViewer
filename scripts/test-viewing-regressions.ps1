@@ -375,6 +375,39 @@ function Test-FeedbackWindow {
         ($after.Bottom-$after.Top) -eq ($before.Bottom-$before.Top)) `
         ("普通窗口记住上次大小：实际外框 $($before.Right-$before.Left)×$($before.Bottom-$before.Top) → $($after.Right-$after.Left)×$($after.Bottom-$after.Top)")
 
+    # 论坛 122 楼：在全屏或沉浸显示里直接关闭，不能把撑满显示器的矩形记成普通窗口。
+    # 读 exe 旁 YeImageViewer.db 前 4096 字节里的 rect（header[32] 之后的四个 int32）。
+    function Saved-NormalSize {
+        $bytes=[IO.File]::ReadAllBytes((Join-Path (Split-Path $testViewer) 'YeImageViewer.db'))
+        $l=[BitConverter]::ToInt32($bytes,32);$t=[BitConverter]::ToInt32($bytes,36)
+        $r=[BitConverter]::ToInt32($bytes,40);$b=[BitConverter]::ToInt32($bytes,44)
+        return @(($r-$l),($b-$t))
+    }
+    $normalWidth=$after.Right-$after.Left; $normalHeight=$after.Bottom-$after.Top
+    foreach($kind in @('全屏','沉浸')) {
+        if($kind -eq '全屏') {Message $window 0x0100 0x46; Message $window 0x0101 0x46}
+        else {
+            $v=Read-State; $cx=[int]([int]$v.width/2); $cy=[int]([int]$v.height/2)
+            Message $window 0x0200 0 ($cx -bor ($cy -shl 16))
+            Click $window $cx $cy; Start-Sleep -Milliseconds 70; Click $window $cx $cy
+        }
+        $target=if($kind -eq '全屏'){'2'}else{'1'}
+        $s=Wait-State {param($v) $v.shape -eq $target} "$kind 未进入"
+        Stop-Viewer
+        $saved=Saved-NormalSize
+        Check-Feedback ($saved[0] -eq $normalWidth -and $saved[1] -eq $normalHeight) `
+            ("在${kind}里关闭仍记住普通窗口：保存 $($saved[0])×$($saved[1])，期望 ${normalWidth}×${normalHeight}")
+        $s=Start-Viewer $paths[0]
+        if($s.shape -ne '0') {
+            Command 1009
+            $s=Wait-State {param($v) $v.shape -eq '0'} "$kind 重启后未能回到普通窗口"
+        }
+        [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,70,70,713,487,0x0014)
+        Start-Sleep -Milliseconds 200
+        [void][ViewingRegressionNative]::GetWindowRect($window,[ref]$after)
+        $normalWidth=$after.Right-$after.Left; $normalHeight=$after.Bottom-$after.Top
+    }
+
     # 放大主窗以让设置页有足够空间居中；窗口坐标采用实际物理像素。
     [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,150,100,1000,850,0x0014)
     Message $window 0x0100 0x70

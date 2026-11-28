@@ -13,6 +13,7 @@
 #include "BackgroundRenderer.h"
 #include "BackgroundPolicy.h"
 #include "BackgroundOptions.h"
+#include "PrintOptions.h"
 #include "EscapeBehavior.h"
 #include "ConfigFile.h"
 #include "ExternalEditorConfig.h"
@@ -3648,6 +3649,89 @@ void expectFileAssociationNaming() {
     passOrFail("the executable file name survives spaces in the path",
         ExecutableFileName(L"C:\\Program Files\\Ye Image\\YeImageViewer.exe") == L"YeImageViewer.exe");
 }
+// ===== 打印选项：旋转、纸张方向、尺寸模式（论坛 121 楼）=====
+// 预览和出纸共用 layoutOnPage，算错了只有纸出来才看得见，所以每种模式和边界都钉住。
+void expectPrintPageOptions() {
+    using namespace PrintLayout;
+    int w = 0, h = 0;
+    rotatedSize(400, 200, 1, w, h);
+    passOrFail("a quarter turn swaps the print size", w == 200 && h == 400);
+    rotatedSize(400, 200, 2, w, h);
+    passOrFail("a half turn keeps the print size", w == 400 && h == 200);
+    rotatedSize(400, 200, -1, w, h);
+    passOrFail("negative quarter turns wrap around", w == 200 && h == 400);
+
+    passOrFail("automatic paper orientation follows the image",
+        landscapePage(Orientation::Auto, 400, 200) && !landscapePage(Orientation::Auto, 200, 400) &&
+        !landscapePage(Orientation::Auto, 300, 300));
+    passOrFail("explicit paper orientation ignores the image",
+        !landscapePage(Orientation::Portrait, 400, 200) && landscapePage(Orientation::Landscape, 200, 400));
+
+    {
+        const auto fit = layoutOnPage(1000, 1000, 4960, 7016, FitMode::Fit, 100);
+        const int expected = static_cast<int>(std::lround(1000 * 0.9 * 4960.0 / 1000));
+        passOrFail("fit page keeps the old 5% margin and the whole image",
+            fit.valid && fit.destWidth == expected && fit.destHeight == expected &&
+            fit.srcX == 0 && fit.srcY == 0 && fit.srcWidth == 1000 && fit.srcHeight == 1000 &&
+            fit.destX == (4960 - expected + 1) / 2);
+    }
+    {
+        const auto fill = layoutOnPage(1000, 1000, 4960, 7016, FitMode::Fill, 100);
+        passOrFail("fill page covers the whole sheet",
+            fill.valid && fill.destX == 0 && fill.destY == 0 && fill.destWidth == 4960 && fill.destHeight == 7016);
+        passOrFail("fill page crops the overflowing side around the center",
+            fill.srcHeight == 1000 && fill.srcWidth < 1000 && fill.srcWidth > 600 &&
+            fill.srcX == (1000 - fill.srcWidth) / 2);
+    }
+    {
+        const auto fit = layoutOnPage(1000, 500, 4000, 4000, FitMode::Fit, 100);
+        const auto half = layoutOnPage(1000, 500, 4000, 4000, FitMode::Custom, 50);
+        passOrFail("custom size is a percentage of fit page",
+            half.valid && std::abs(half.destWidth * 2 - fit.destWidth) <= 1 && half.srcWidth == 1000);
+        const auto big = layoutOnPage(1000, 500, 4000, 4000, FitMode::Custom, 200);
+        passOrFail("custom size above the page crops instead of overflowing",
+            big.valid && big.destWidth == 4000 && big.srcWidth < 1000 && big.srcHeight == 500 &&
+            big.srcX + big.srcWidth <= 1000);
+        passOrFail("custom percent is clamped to 10..200",
+            clampPercent(1) == MIN_PERCENT && clampPercent(999) == MAX_PERCENT && clampPercent(75) == 75);
+    }
+    // 极端输入：每种模式下源矩形都在图内、目标矩形都在页内、边长至少 1
+    bool inside = true;
+    for (const auto mode : { FitMode::Fit, FitMode::Fill, FitMode::Custom })
+        for (const int percent : { 10, 100, 200 })
+            for (const auto& [iw, ih] : std::vector<std::pair<int, int>>{
+                    {10000, 1}, {1, 10000}, {19200, 200}, {1, 1}, {4095, 4097}, {16384, 16384} })
+                for (const auto& [pw, ph] : std::vector<std::pair<int, int>>{ {4960, 7016}, {200, 100}, {1, 1} }) {
+                    const auto l = layoutOnPage(iw, ih, pw, ph, mode, percent);
+                    inside &= l.valid && l.srcWidth >= 1 && l.srcHeight >= 1 && l.destWidth >= 1 && l.destHeight >= 1 &&
+                        l.srcX >= 0 && l.srcY >= 0 && l.srcX + l.srcWidth <= iw && l.srcY + l.srcHeight <= ih &&
+                        l.destX >= 0 && l.destY >= 0 && l.destX + l.destWidth <= pw && l.destY + l.destHeight <= ph;
+                }
+    passOrFail("every print layout stays inside both the image and the sheet", inside);
+    passOrFail("print layout rejects degenerate input",
+        !layoutOnPage(0, 10, 100, 100, FitMode::Fit, 100).valid &&
+        !layoutOnPage(10, 10, 0, 100, FitMode::Fill, 100).valid);
+
+    uint32_t storage[777]{};
+    storage[PrintOptions::BASE - 1] = 123; storage[PrintOptions::BASE + PrintOptions::SLOTS] = 456;
+    passOrFail("print options sit after background options inside reserved space",
+        PrintOptions::BASE >= BackgroundOptions::BASE + BackgroundOptions::SLOTS &&
+        PrintOptions::BASE + PrintOptions::SLOTS <= std::size(storage));
+    PrintOptions::initialize(storage, std::size(storage));
+    passOrFail("old settings get fit page, 100% and automatic paper without touching neighbors",
+        storage[PrintOptions::FIT_MODE] == 0 && storage[PrintOptions::PERCENT] == 100 &&
+        storage[PrintOptions::ORIENTATION] == 0 && storage[PrintOptions::BASE - 1] == 123 &&
+        storage[PrintOptions::BASE + PrintOptions::SLOTS] == 456);
+    storage[PrintOptions::FIT_MODE] = 2; storage[PrintOptions::PERCENT] = 60; storage[PrintOptions::ORIENTATION] = 2;
+    PrintOptions::initialize(storage, std::size(storage));
+    passOrFail("saved print options survive a reload",
+        storage[PrintOptions::FIT_MODE] == 2 && storage[PrintOptions::PERCENT] == 60 && storage[PrintOptions::ORIENTATION] == 2);
+    storage[PrintOptions::FIT_MODE] = 9; storage[PrintOptions::PERCENT] = 0xFFFFFFFFu; storage[PrintOptions::ORIENTATION] = 7;
+    PrintOptions::initialize(storage, std::size(storage));
+    passOrFail("corrupt print options fall back to safe values",
+        storage[PrintOptions::FIT_MODE] == 0 && storage[PrintOptions::PERCENT] == 200 && storage[PrintOptions::ORIENTATION] == 0);
+}
+
 // ===== 打印路径的尺寸计算（PrintLayout.h）=====
 // 打印是「做错了才知道」的功能：预览不出来没有提示，排版算歪了要等纸出来才发现。
 // 这里把每种退化输入都钉住，尤其是极端长宽比——那是真出过事的一类。
@@ -5064,6 +5148,7 @@ int main(int argc, char* argv[]) {
     expectRenamePolicy();
     expectFileAssociationNaming();
     expectPrintLayout();
+    expectPrintPageOptions();
     expectPrintAdjustments();
     expectRationalText();
     expectExifValueFormat();

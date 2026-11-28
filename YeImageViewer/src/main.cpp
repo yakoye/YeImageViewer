@@ -511,6 +511,8 @@ public:
     bool presentationCloseClickCandidate = false;
     DWORD presentationWindowedStyle = 0;
     DWORD presentationWindowedExtendedStyle = 0;
+    WINDOWPLACEMENT presentationWindowedPlacement{ .length = sizeof(WINDOWPLACEMENT) };
+    bool presentationPlacementValid = false;
     Cood presentationPressPos;
     PresentationLayout::Result presentationLayout;
 
@@ -1694,6 +1696,8 @@ public:
             return;
         presentationWindowedStyle = static_cast<DWORD>(GetWindowLongPtrW(m_hWnd, GWL_STYLE));
         presentationWindowedExtendedStyle = static_cast<DWORD>(GetWindowLongPtrW(m_hWnd, GWL_EXSTYLE));
+        presentationWindowedPlacement = { .length = sizeof(WINDOWPLACEMENT) };
+        presentationPlacementValid = GetWindowPlacement(m_hWnd, &presentationWindowedPlacement) != FALSE;
         framedWindowAnchored = false;
         presentationMode = true;
         rememberViewingRule(ViewingOptions::SHAPE, static_cast<uint32_t>(ViewingOptions::Shape::Immersive));
@@ -1743,6 +1747,7 @@ public:
         PresentationLayout::PreserveDisplayedScale scaleTransition(curPar,restoringFrameWithoutZoom);
 
         presentationMode = false;
+        presentationPlacementValid = false;
         rememberViewingRule(ViewingOptions::SHAPE, static_cast<uint32_t>(ViewingOptions::Shape::Normal));
         imageInfoScrollOffset = 0;
         framedWindowAnchored = false;
@@ -3791,6 +3796,16 @@ public:
         if (GetCapture() == m_hWnd) ReleaseCapture();
     }
 
+    // 在沉浸显示或全屏里关闭时，保存进入前的普通窗口，而不是撑满显示器的那个矩形。
+    bool framedPlacementForSave(WINDOWPLACEMENT& placement) const override {
+        if (jarkUtils::FullScreenRestorePlacement(m_hWnd, placement)) return true;
+        if (presentationMode && presentationPlacementValid) {
+            placement = presentationWindowedPlacement;
+            return true;
+        }
+        return false;
+    }
+
     void OnDestroy() override {
         stopKeyboardPan();
         stopKinetic();
@@ -3839,6 +3854,7 @@ public:
         const bool queueOkay=queue.get().action==ActionENUM::refresh&&queue.get().action==ActionENUM::nextImg&&queue.get().action==ActionENUM::refresh&&queue.get().action==ActionENUM::none;
         if(!queueOkay)++failed;log<<(queueOkay?"PASS ":"FAIL ")<<"refresh coalescing preserves action order\n";
         const bool printOkay=Printer::offscreenPreviewTest();if(!printOkay)++failed;log<<(printOkay?"PASS ":"FAIL ")<<"print percentages stay outside preview\n";
+        const bool printOptionsOkay=Printer::offscreenOptionsTest();if(!printOptionsOkay)++failed;log<<(printOptionsOkay?"PASS ":"FAIL ")<<"print rotation, paper orientation, fill and custom size reach the preview\n";
         for(bool dark:{false,true})for(uint32_t level=0;level<4;++level){
             cv::Mat canvas(100,120,CV_8UC4,cv::Scalar(80,100,120,255));
             const uint32_t background=ViewerOptions::withPanelAlpha(dark?ImageInfoPresentation::DARK_PANEL_BACKGROUND:ImageInfoPresentation::LIGHT_PANEL_BACKGROUND,static_cast<ViewerOptions::InfoPanelOpacity>(level));

@@ -551,6 +551,12 @@ void jarkUtils::ToggleFullScreen(HWND hwnd) {
     }
 }
 
+bool jarkUtils::FullScreenRestorePlacement(HWND hwnd, WINDOWPLACEMENT& placement) {
+    if (!IsFullScreen(hwnd)) return false;
+    placement = fullScreenState.placement;
+    return true;
+}
+
 bool jarkUtils::IsFullScreen(HWND hwnd) {
     return fullScreenState.active && fullScreenState.window == hwnd;
 }

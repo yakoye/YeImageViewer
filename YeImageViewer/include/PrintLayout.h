@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 // 打印路径上的尺寸计算。
 //
@@ -85,6 +86,84 @@ inline FittedSize cappedSize(int imageWidth, int imageHeight, int limit) {
     fitted.height = std::clamp(static_cast<int>(std::lround(imageHeight * scale)), 1, limit);
     fitted.valid = true;
     return fitted;
+}
+
+// ===== 打印选项：旋转、纸张方向、尺寸模式（论坛 121 楼）=====
+//
+// 打印窗口里的三组选项都在这里算，绘制预览和真正出纸走同一套函数，
+// 预览看到的就是纸上会出现的——这类错只有纸出来才看得见。
+
+enum class FitMode : uint32_t { Fit = 0, Fill = 1, Custom = 2, Count = 3 };
+enum class Orientation : uint32_t { Auto = 0, Portrait = 1, Landscape = 2, Count = 3 };
+
+inline constexpr int MIN_PERCENT = 10;
+inline constexpr int MAX_PERCENT = 200;
+inline constexpr int DEFAULT_PERCENT = 100;
+inline constexpr double FIT_RATIO = 0.9;   // 「适应页面」四周各留 5%
+
+inline int clampPercent(int percent) {
+    return std::clamp(percent, MIN_PERCENT, MAX_PERCENT);
+}
+
+// 顺时针转 quarterTurns 个 90° 之后的宽高。负数和超过 3 的值按模 4 处理。
+inline void rotatedSize(int width, int height, int quarterTurns, int& outWidth, int& outHeight) {
+    const int turns = ((quarterTurns % 4) + 4) % 4;
+    outWidth = (turns % 2) ? height : width;
+    outHeight = (turns % 2) ? width : height;
+}
+
+// 纸张该不该横放。自动：按（旋转后的）图片横竖来定，正方形按纵向。
+inline bool landscapePage(Orientation orientation, int imageWidth, int imageHeight) {
+    switch (orientation) {
+    case Orientation::Portrait: return false;
+    case Orientation::Landscape: return true;
+    default: return imageWidth > imageHeight;
+    }
+}
+
+// 一页上的摆放：源图里取哪一块（铺满或放大超页时要裁），放到页面哪里。
+struct PageLayout {
+    int srcX = 0, srcY = 0, srcWidth = 0, srcHeight = 0;
+    int destX = 0, destY = 0, destWidth = 0, destHeight = 0;
+    bool valid = false;
+};
+
+// 适应：完整放进页面、四周留 5%。
+// 铺满：盖满整页，超出的部分居中裁掉。
+// 自定义：以「适应」为 100%，10% ~ 200%；超出页面的部分同样居中裁掉。
+// 保证：源矩形完整落在图内、目标矩形完整落在页内、所有边长至少 1 像素。
+inline PageLayout layoutOnPage(int imageWidth, int imageHeight, int pageWidth, int pageHeight,
+    FitMode mode, int percent) {
+    if (imageWidth <= 0 || imageHeight <= 0 || pageWidth <= 0 || pageHeight <= 0)
+        return {};
+
+    const double widthRatio = static_cast<double>(pageWidth) / imageWidth;
+    const double heightRatio = static_cast<double>(pageHeight) / imageHeight;
+    double scale = FIT_RATIO * std::min(widthRatio, heightRatio);
+    if (mode == FitMode::Fill)
+        scale = std::max(widthRatio, heightRatio);
+    else if (mode == FitMode::Custom)
+        scale *= clampPercent(percent) / 100.0;
+    if (!(scale > 0.0))
+        return {};
+
+    PageLayout layout;
+    const double scaledWidth = imageWidth * scale;
+    const double scaledHeight = imageHeight * scale;
+    layout.destWidth = std::clamp(static_cast<int>(std::lround(std::min<double>(scaledWidth, pageWidth))), 1, pageWidth);
+    layout.destHeight = std::clamp(static_cast<int>(std::lround(std::min<double>(scaledHeight, pageHeight))), 1, pageHeight);
+    layout.destX = (pageWidth - layout.destWidth + 1) / 2;
+    layout.destY = (pageHeight - layout.destHeight + 1) / 2;
+
+    // 目标只装得下源图的一部分时，按同一比例换算回源图，居中取那一块。
+    layout.srcWidth = scaledWidth > pageWidth ?
+        std::clamp(static_cast<int>(std::lround(pageWidth / scale)), 1, imageWidth) : imageWidth;
+    layout.srcHeight = scaledHeight > pageHeight ?
+        std::clamp(static_cast<int>(std::lround(pageHeight / scale)), 1, imageHeight) : imageHeight;
+    layout.srcX = (imageWidth - layout.srcWidth) / 2;
+    layout.srcY = (imageHeight - layout.srcHeight) / 2;
+    layout.valid = true;
+    return layout;
 }
 
 } // namespace PrintLayout

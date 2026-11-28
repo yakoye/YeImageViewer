@@ -32,7 +32,7 @@ This project is based on [JarkViewer](https://github.com/jark006/JarkViewer) and
 5. Image information: click the mouse wheel, or press `Tab` / `I`
 6. Fullscreen: double-click, or press `F` / `F11`
 7. Copy image: `Ctrl + C`
-8. Print image: use the context menu, or press `Ctrl + P`
+8. Print image: use the context menu, or press `Ctrl + P`; adjust color mode, brightness/contrast, rotation, paper orientation and size (fit / fill / custom percentage)
 9. Settings: use the bottom-right toolbar, or press `F1`
 10. Browse frames: use the top controls, or press `J` / `K` / `L`
 11. Split an animation into frames: `Ctrl + S`
