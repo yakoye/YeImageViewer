@@ -48,6 +48,9 @@ YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查�
   4. 归档后维护者先手动测试那份包；同时继续跑 `./run-release-tests.ps1` 等自动测试。
   5. 每轮交付时告诉维护者：归档目录、本轮新功能该怎么手动试、测试素材放在哪里。
 - 推送到 GitHub、建 Release、回复论坛仍然要维护者明确同意后才做。
+- 真窗口测试开始前和发真实键鼠前都调 `Wait-YeViewerDesktopTestSlot`（`scripts/Wait-DesktopTestSlot.ps1`）：
+  发现别的项目的自动化测试进程，或检查那 2 秒里还有键鼠输入（有人在手测），就暂停，每 60 秒再查一次，
+  一直等到空闲再继续，不关闭也不干扰别的进程。新增会发真实输入的测试脚本也要先调它。
 
 ## 构建前提
 

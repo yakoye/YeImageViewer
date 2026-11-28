@@ -6,6 +6,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'Wait-DesktopTestSlot.ps1')
+Wait-YeViewerDesktopTestSlot
 
 # 真窗口回归：每轮用独立 exe、配置和最小图片夹具，不能污染开发目录的设置。
 if (-not ('MenuMonitorRegressionNative' -as [type])) {
@@ -197,6 +199,7 @@ try {
             Wait-Condition { -not [MenuMonitorRegressionNative]::MenuOpen($window) } 'Ctrl 菜单未取消'
             Send-WindowMessage $window 0x0100 0x51
             Wait-Condition { [MenuMonitorRegressionNative]::Title($window).Contains('90') } '取消菜单后 Ctrl 状态卡住，普通 Q 旋转快捷键失效'
+            Wait-YeViewerDesktopTestSlot
             [MenuMonitorRegressionNative]::Activate($window)
             Wait-Condition { [MenuMonitorRegressionNative]::GetForegroundWindow() -eq $window } '键盘菜单测试前，窗口未获得前台'
             [MenuMonitorRegressionNative]::keybd_event(0x10, 0, 0, [UIntPtr]::Zero)

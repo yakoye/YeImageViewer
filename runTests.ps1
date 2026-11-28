@@ -432,7 +432,10 @@ if ($LASTEXITCODE -ne 0) {
 & (Join-Path $repoRoot 'scripts/test-thumbnail-scaling.ps1') -Tests $unitTests -Provider $thumbnailProviderDll
 & (Join-Path $repoRoot 'scripts/test-transform-offscreen.ps1') -Viewer $viewer
 & (Join-Path $repoRoot 'scripts/test-settings-layout.ps1') -Viewer $viewer
+# 真窗口环节开始前：别的项目在跑桌面测试或有人在用键鼠时，每分钟查一次，空闲了再继续。
+. (Join-Path $repoRoot 'scripts/Wait-DesktopTestSlot.ps1')
 if($CoreOnly){Write-Host '核心/源码护栏/缩略图检查完成；未执行格式主程序及真实窗口矩阵，不代表完整回归通过。';return}
+Wait-YeViewerDesktopTestSlot
 
 Write-Host "Running real format decode corpus..."
 $formatCases = @(Import-Csv -LiteralPath $formatManifest -Delimiter "`t")
@@ -2637,6 +2640,7 @@ function Set-CloseImageShortcut {
         # GetKeyState 来自目标线程输入队列，SendMessage(KEYDOWN) 不等于真实按键。
         # 在前台发送配对输入，并明确同步已释放的修饰键，避免误录 Ctrl+Esc。
         Start-Sleep -Milliseconds 150
+        Wait-YeViewerDesktopTestSlot
         [YeImageViewerTestNativeV1365]::ActivateForKeyboard($settingWindow)
         if ([YeImageViewerTestNativeV1365]::GetForegroundWindow() -ne $settingWindow) {
             throw '快捷键录制测试未取得前台，不能安全发送真实输入'
