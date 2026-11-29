@@ -365,6 +365,9 @@ HRESULT D3D11App::Initialize(HINSTANCE hInstance) {
         BOOL themeMode = GlobalVar::isCurrentUIDarkMode;
         DwmSetWindowAttribute(m_hWnd, 20, &themeMode, sizeof(BOOL));
         DragAcceptFiles(m_hWnd, TRUE);
+        // 系统给新窗口的淡入会盖住沉浸显示开场动画的前 150 毫秒左右（实测），先关掉；
+        // 业务层在第一帧决定不放开场动画、或开场动画放完时调 RestoreWindowTransitions()。
+        SetWindowTransitionsDisabled(true);
     }
     return hr;
 }
@@ -467,6 +470,16 @@ HRESULT D3D11App::CreateDeviceResources() {
         hr = pDxgiDevice->GetAdapter(&pDxgiAdapter);
     if (SUCCEEDED(hr))
         hr = pDxgiAdapter->GetParent(__uuidof(IDXGIFactory), (void**)&pDxgiFactory);
+
+    // 最多排 1 帧（默认 3 帧）。画布每帧都由 CPU 现画，排队不会更快，只会让屏幕落后输入：
+    // 远程桌面这种 30Hz 合成下 3 帧就是 90 毫秒——关闭动画前 0.1 秒纹丝不动、拖动跟手慢半拍都是它。
+    if (SUCCEEDED(hr)) {
+        IDXGIDevice1* dxgiDevice1 = nullptr;
+        if (SUCCEEDED(pDxgiDevice->QueryInterface(IID_PPV_ARGS(&dxgiDevice1)))) {
+            dxgiDevice1->SetMaximumFrameLatency(1);
+            dxgiDevice1->Release();
+        }
+    }
 
     // Windows 10/11: use a windowless flip-model swap chain so the alpha
     // channel of the CPU canvas is composed into the HWND client area. The

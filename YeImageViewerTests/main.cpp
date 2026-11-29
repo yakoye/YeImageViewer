@@ -76,6 +76,7 @@
 #include "SlideshowPolicy.h"
 #include "ZoomPolicy.h"
 #include "CloseFadePolicy.h"
+#include "ImmersiveTransition.h"
 #include "ZoomEditPolicy.h"
 #include "StbImageDecoder.h"
 #include "SvgRenderer.h"
@@ -751,16 +752,53 @@ void expectZoomCommands() {
         ZoomPolicy::displayPercent(base, base) == 100);
 }
 
+void expectImmersiveTransition() {
+    using namespace ImmersiveTransition;
+    const auto first = open(0), mid = open(OPEN_MS / 2.0), last = open(OPEN_MS);
+    passOrFail("open animation starts as a tiny image like Picasa (about 1/25 of the final width)",
+        first.imageScale == OPEN_START_SCALE && first.backdropOpacity == 0 && !first.done);
+    passOrFail("open animation is ease-out: more than half grown at the halfway point",
+        mid.imageScale > 0.8 && mid.imageScale < 1 && mid.imageOpacity == 1);
+    passOrFail("open animation ends exactly at the real layout", last.imageScale == 1 &&
+        last.imageOpacity == 1 && last.backdropOpacity == 1 && last.done);
+    bool grows = true;
+    for (int ms = 1; ms <= OPEN_MS; ++ms) grows = grows && open(ms).imageScale >= open(ms - 1).imageScale;
+    passOrFail("open animation never shrinks back", grows);
+
+    const auto c0 = close(0), c1 = close(CLOSE_MS * 0.5), c2 = close(CLOSE_MS);
+    passOrFail("close animation starts from the current frame unchanged",
+        c0.imageScale == 1 && c0.imageOpacity == 1 && c0.backdropOpacity == 1 && !c0.done);
+    passOrFail("close animation shrinks toward the centre while the image is still visible",
+        c1.imageScale < 0.6 && c1.imageOpacity == 1 && c1.backdropOpacity < 0.6);
+    passOrFail("close animation ends fully transparent", c2.imageOpacity == 0 && c2.backdropOpacity == 0 && c2.done);
+    passOrFail("keyboard close waits for the whole close animation", CloseFadePolicy::FADE_MS >= CLOSE_MS &&
+        CloseFadePolicy::lingerMs(false, 500) >= CLOSE_MS && CloseFadePolicy::lingerMs(true, 10) >= CLOSE_MS);
+    passOrFail("a broken clock jumps straight to the end instead of producing NaN geometry",
+        open(std::numeric_limits<double>::quiet_NaN()).done && close(-5).imageScale == 1);
+
+    const Rect image{100, 50, 400, 300};
+    const auto small = scaledAboutCenter(image, 0.5);
+    passOrFail("scaling keeps the image centre in place",
+        small.width == 200 && small.height == 150 && small.x == 200 && small.y == 125);
+    const auto dot = scaledAboutCenter(image, 0.0);
+    passOrFail("scaled image never collapses below one pixel", dot.width == 1 && dot.height == 1);
+    passOrFail("an image fully inside with background around it can animate", canAnimate(image, 800, 600));
+    passOrFail("a zoomed-in image that overflows the canvas does not animate", !canAnimate({-10, 0, 900, 600}, 800, 600));
+    passOrFail("an image exactly covering the canvas has no background to sample and does not animate",
+        !canAnimate({0, 0, 800, 600}, 800, 600));
+    passOrFail("a panorama touching left and right but with space above still animates", canAnimate({0, 200, 800, 100}, 800, 600));
+}
+
 void expectCloseFadePolicy() {
     // 鼠标点关闭：淡出后还要等满系统双击时间，第二下才落在自己身上而不是背后窗口的关闭键上。
     passOrFail("mouse close lingers for the system double-click time",
         CloseFadePolicy::lingerMs(true, 500) == 500);
-    passOrFail("keyboard close exits as soon as the fade ends",
-        CloseFadePolicy::lingerMs(false, 500) == CloseFadePolicy::FADE_MS);
+    passOrFail("keyboard close exits once the fade has reached the screen",
+        CloseFadePolicy::lingerMs(false, 500) == CloseFadePolicy::FADE_MS + CloseFadePolicy::PRESENT_SLACK_MS);
     passOrFail("an absurd double-click time is capped so closing never looks hung",
         CloseFadePolicy::lingerMs(true, 5000) == CloseFadePolicy::MAX_LINGER_MS);
     passOrFail("a tiny double-click time still covers the whole fade",
-        CloseFadePolicy::lingerMs(true, 10) == CloseFadePolicy::FADE_MS);
+        CloseFadePolicy::lingerMs(true, 10) == CloseFadePolicy::FADE_MS + CloseFadePolicy::PRESENT_SLACK_MS);
     passOrFail("fade starts opaque and ends fully transparent",
         CloseFadePolicy::opacity(0) == 1.0 && CloseFadePolicy::opacity(CloseFadePolicy::FADE_MS) == 0.0 &&
         CloseFadePolicy::opacity(10000) == 0.0);
@@ -5131,6 +5169,7 @@ int main(int argc, char* argv[]) {
     expectZoomCommands();
     expectZoomPolicy();
     expectCloseFadePolicy();
+    expectImmersiveTransition();
     expectZoomEditPolicy();
     expectSlideshowPolicy();
     expectJpegQuality();

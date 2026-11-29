@@ -52,6 +52,11 @@ protected:
 
     // 关闭淡出期间吞掉所有鼠标、键盘和右键菜单消息：窗口已经看不见了，但还要替背后的窗口挡住点击。
     void SetInputSuspended(bool suspended) { m_inputSuspended = suspended; }
+    void SetWindowTransitionsDisabled(bool disabled) {
+        if (!m_hWnd) return;
+        const BOOL value = disabled ? TRUE : FALSE;
+        DwmSetWindowAttribute(m_hWnd, DWMWA_TRANSITIONS_FORCEDISABLED, &value, sizeof(value));
+    }
 
     // CPU 画布数据呈现到屏幕
     void PresentCanvas(const uint8_t* data, int width, int height, int stride);

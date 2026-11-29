@@ -31,6 +31,7 @@
 #include "MotionTiming.h"
 #include "ZoomPolicy.h"
 #include "CloseFadePolicy.h"
+#include "ImmersiveTransition.h"
 #include "ZoomEditPolicy.h"
 #include "ToolbarCommand.h"
 #include "OpenWithRegistrar.h"
@@ -3349,6 +3350,7 @@ public:
     }
 
     void OnKeyDown(WPARAM keyValue) override {
+        if (keyValue == VK_ESCAPE) StartupTrace::mark("key.escape");
         stopKinetic();
         if(keyValue==VK_ESCAPE && psdDock.opened()) {
             psdDock.close();psdDock.layout(winWidth,winHeight,overlayDpi());
@@ -5991,7 +5993,7 @@ public:
         put("readerAnchor",readerAnchor); put("readerDirty",readerDirty ? 1 : 0);
         put("toolbarVisible", extraUIFlag == ShowExtraUI::bottomToolbar ? 1 : 0);
         put("slideshowSeconds", GlobalVar::settingParameter.pptTimeout);
-        put("inertiaActive", kineticMotion.active() ? 1 : 0); put("inertiaStarts", kineticStarts);
+        put("openAnimating", openAnimating ? 1 : 0); put("inertiaActive", kineticMotion.active() ? 1 : 0); put("inertiaStarts", kineticStarts);
         put("inertiaStartX", kineticImageAnchor.x); put("inertiaStartY", kineticImageAnchor.y);
         put("inertiaVX", kineticLastVelocity.x); put("inertiaVY", kineticLastVelocity.y);
         put("inertiaDuration", kineticMotion.duration());
@@ -6022,7 +6024,9 @@ public:
         const auto rect = currentImageRect();
         put("left", rect.left); put("top", rect.top); put("right", rect.right); put("bottom", rect.bottom);
         put("loading", curPar.imageAssetPtr->isLoading || !pendingImagePath.empty() ? 1 : 0); put("rotation", curPar.rotation); put("flipH", curPar.flipHorizontal); put("flipV", curPar.flipVertical);
-        put("viewSettled", curPar.zoomCur == curPar.zoomTarget && curPar.slideCur == curPar.slideTarget ? 1 : 0);
+        // 开场动画期间画面还在长大，读屏的测试要等它放完才算稳定。
+        put("viewSettled", curPar.zoomCur == curPar.zoomTarget && curPar.slideCur == curPar.slideTarget &&
+            !openAnimating ? 1 : 0);
         for (size_t slot = ViewingOptions::BASE; slot < ViewingOptions::BASE + ViewingOptions::SLOTS; ++slot)
             put(("pref" + std::to_string(slot)).c_str(), GlobalVar::settingParameter.reserve[slot]);
         put("lock", viewingLocked() ? 1 : 0); put("long", currentIsLongImage() ? 1 : 0);
@@ -6206,12 +6210,103 @@ public:
     std::chrono::steady_clock::time_point lastTimestamp = std::chrono::steady_clock::now();
 
 
-    // 关闭淡出（CloseFadePolicy.h 讲了为什么）：冻结最后一帧，按不透明度整帧缩放预乘 alpha，
-    // 淡到全透明后窗口仍在原处挡住点击，等满时长才真正 WM_CLOSE。
+    struct TransitionCache {
+        cv::Mat background, image;
+        ImmersiveTransition::Rect rect{};
+        bool opaque = true;
+        const void* source = nullptr;
+    };
+
+    // 沉浸打开/关闭动画（ImmersiveTransition.h）。合成办法：把画面里的图片那一块抠出来，
+    // 原位置用旁边的背景补上，按进度缩放图片、调背景不透明度，再盖回去。画布是预乘 alpha，
+    // 四个通道乘同一个系数就是正确的整体淡出。
+    // 关闭还要挡点击（CloseFadePolicy.h 讲了为什么）：动画放完窗口仍在原处、全透明，等满时长才 WM_CLOSE。
     bool closingFade = false;
     int closingLingerMs = 0;
     std::chrono::steady_clock::time_point closingStart{};
     cv::Mat closingFrame, closingCanvas;
+    TransitionCache closingCache;
+    bool closingCanAnimate = false;
+
+    // 开场动画只在程序启动后第一次以沉浸显示出图时放一次。
+    bool openAnimationPending = true;
+    bool openAnimating = false;
+    bool openBackdropShown = false;
+    bool openVisibleMarked = false;
+    bool windowTransitionsRestored = false; // 开场动画期间关掉的系统窗口淡入，用完要还回去   // 等图期间已经画过压暗的背景：开场只动图片，背景不再从 0 淡入
+    std::chrono::steady_clock::time_point openStart{};
+    cv::Mat openCanvas;
+    TransitionCache openCache;
+
+    ImmersiveTransition::Rect imageRectForTransition() const {
+        const RECT r = currentImageRect();
+        return { r.left, r.top, r.right - r.left, r.bottom - r.top };
+    }
+
+    static bool transitionAllowed() {
+        return GlobalVar::settingParameter.isAllowZoomAnimation;
+    }
+
+    // 一次动画只准备一次：补好洞的背景、抠出来的图、图是否全不透明。每帧只做一次背景淡出、
+    // 一次缩放和一次拷贝。原先每帧整屏克隆+补洞+逐像素混合，一帧几十毫秒，再叠上交换链排队的
+    // 两三帧，屏幕落后动画时钟近 100 毫秒：关闭时前 0.1 秒纹丝不动，动画放到一半窗口就没了。
+    // 背景色从图片和画面边缘的正中间逐行（没有左右留白就逐列）取样：紧挨图片的是图片边框/阴影，
+    // 紧挨画面边缘的可能是信息条，都不是背景。补洞时把图片四周的边框也一起盖掉。
+    static void prepareTransition(const cv::Mat& frame, const ImmersiveTransition::Rect& image, TransitionCache& cache) {
+        const cv::Rect src(image.x, image.y, image.width, image.height);
+        constexpr int BORDER = 4;
+        const cv::Rect holeRect = cv::Rect(src.x - BORDER, src.y - BORDER, src.width + 2 * BORDER, src.height + 2 * BORDER) &
+            cv::Rect(0, 0, frame.cols, frame.rows);
+        cache.background = frame.clone();
+        cache.image = frame(src).clone();
+        cache.rect = image;
+        cv::Mat hole = cache.background(holeRect);
+        if (src.x > 0) {
+            for (int y = 0; y < holeRect.height; ++y)
+                hole.row(y).setTo(frame.at<cv::Vec4b>(holeRect.y + y, src.x / 2));
+        } else if (src.x + src.width < frame.cols) {
+            for (int y = 0; y < holeRect.height; ++y)
+                hole.row(y).setTo(frame.at<cv::Vec4b>(holeRect.y + y, (src.x + src.width + frame.cols) / 2));
+        } else if (src.y > 0) {
+            for (int x = 0; x < holeRect.width; ++x)
+                hole.col(x).setTo(frame.at<cv::Vec4b>(src.y / 2, holeRect.x + x));
+        } else {
+            for (int x = 0; x < holeRect.width; ++x)
+                hole.col(x).setTo(frame.at<cv::Vec4b>((src.y + src.height + frame.rows) / 2, holeRect.x + x));
+        }
+        std::vector<cv::Mat> channels;
+        cv::split(cache.image, channels);
+        double minAlpha = 0;
+        cv::minMaxLoc(channels[3], &minAlpha);
+        cache.opaque = minAlpha >= 255;
+    }
+
+    static void composeTransition(const TransitionCache& cache, const ImmersiveTransition::Frame& step, cv::Mat& out) {
+        if (step.backdropOpacity >= 1) cache.background.copyTo(out);
+        else cache.background.convertTo(out, CV_8UC4, step.backdropOpacity);
+
+        const auto dst = ImmersiveTransition::scaledAboutCenter(cache.rect, step.imageScale);
+        const cv::Rect target = cv::Rect(dst.x, dst.y, dst.width, dst.height) & cv::Rect(0, 0, out.cols, out.rows);
+        if (target.empty() || step.imageOpacity <= 0) return;
+        cv::Mat scaled;
+        // 不用 INTER_AREA：非整数倍缩小时它走通用慢路径，整屏一帧要几十上百毫秒。
+        cv::resize(cache.image, scaled, cv::Size(dst.width, dst.height), 0, 0, cv::INTER_LINEAR);
+        const cv::Mat piece = scaled(cv::Rect(target.x - dst.x, target.y - dst.y, target.width, target.height));
+        cv::Mat under = out(target);
+        if (cache.opaque && step.imageOpacity >= 1) { piece.copyTo(under); return; }
+        // 预乘 alpha 的 over：结果 = 图×不透明度 + 底 × (1 − 图的 alpha×不透明度)
+        const int opacity = static_cast<int>(std::lround(step.imageOpacity * 256));
+        for (int y = 0; y < target.height; ++y) {
+            const auto* a = piece.ptr<cv::Vec4b>(y);
+            auto* b = under.ptr<cv::Vec4b>(y);
+            for (int x = 0; x < target.width; ++x) {
+                const int alpha = (a[x][3] * opacity) >> 8;
+                const int keep = 255 - alpha;
+                for (int c = 0; c < 4; ++c)
+                    b[x][c] = static_cast<uchar>(((a[x][c] * opacity) >> 8) + (b[x][c] * keep + 127) / 255);
+            }
+        }
+    }
 
     void beginCloseFade(bool triggeredByMouse) {
         // 没有 DirectComposition 时画布 alpha 不起作用，淡不出去，也就没法隐身挡点击：照旧立刻关。
@@ -6220,10 +6315,15 @@ public:
             PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
             return;
         }
+        openAnimating = false;
         closingFade = true;
         closingLingerMs = CloseFadePolicy::lingerMs(triggeredByMouse, static_cast<int>(GetDoubleClickTime()));
         closingStart = std::chrono::steady_clock::now();
         closingFrame = mainCanvas.clone();
+        const auto closingImageRect = imageRectForTransition();
+        closingCanAnimate = transitionAllowed() && hasCurrentImagePath() &&
+            ImmersiveTransition::canAnimate(closingImageRect, closingFrame.cols, closingFrame.rows);
+        if (closingCanAnimate) prepareTransition(closingFrame, closingImageRect, closingCache);
         SetInputSuspended(true);
         stopKinetic();
         if (GetCapture() == m_hWnd) ReleaseCapture();
@@ -6239,9 +6339,65 @@ public:
             PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
             return;
         }
-        // 画布是预乘 alpha，四个通道一起乘同一个系数就是正确的整体淡出。
-        closingFrame.convertTo(closingCanvas, CV_8UC4, CloseFadePolicy::opacity(elapsed));
+        const auto composeStart = std::chrono::steady_clock::now();
+        if (closingCanAnimate)
+            composeTransition(closingCache, ImmersiveTransition::close(elapsed), closingCanvas);
+        else
+            closingFrame.convertTo(closingCanvas, CV_8UC4, CloseFadePolicy::opacity(elapsed));
         PresentCanvas(closingCanvas.ptr(), closingCanvas.cols, closingCanvas.rows, (int)closingCanvas.step);
+        // 查「关闭动画为什么慢」用：每帧记一次合成+上屏耗时（只在设了 YEIMAGEVIEWER_STARTUP_TRACE 时写）。
+        const auto frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - composeStart).count();
+        StartupTrace::mark(std::format("close.frame anim={:.0f} cost={:.1f}", elapsed, frameMs).c_str());
+    }
+
+    // 主绘制路径的出图口：开场动画期间先合成再交给 D3D。
+    void presentMainCanvas() {
+        // 第一帧出图时就决定：启动直接是沉浸才放；普通窗口启动、之后再进沉浸不放。
+        // 1×1 的「加载中」占位不算出图：时钟要等真图或系统缩略图上屏才开始走，不然图出来时动画已过半。
+        const bool imageOnScreen = curPar.imageAssetPtr &&
+            (!curPar.imageAssetPtr->isLoading || showingPreview());
+        // 不是以沉浸显示、或者根本没带图启动的，第一帧就放弃开场动画，把系统的窗口淡入还回去
+        // （这一帧在 ShowWindow 之前，普通窗口启动照样有系统动画）。
+        if (openAnimationPending && (!presentationMode || !hasCurrentImagePath()))
+            openAnimationPending = false;
+        if (openAnimationPending && presentationMode && !imageOnScreen) openBackdropShown = true;
+        if (openAnimationPending && hasCurrentImagePath() && imageOnScreen && !mainCanvas.empty()) {
+            openAnimationPending = false;
+            const auto rect = imageRectForTransition();
+            openAnimating = presentationMode && transitionAllowed() && IsCompositionAlphaActive() &&
+                ImmersiveTransition::canAnimate(rect, mainCanvas.cols, mainCanvas.rows);
+            openStart = std::chrono::steady_clock::now();
+            if (openAnimating) StartupTrace::mark("open.animationBegin");
+        }
+        if (openAnimating) {
+            const auto rect = imageRectForTransition();
+            // 窗口还没真正显示出来（第一帧画在 ShowWindow 之前）时钟不走，免得一露面动画已过半。
+            if (!IsWindowVisible(m_hWnd)) openStart = std::chrono::steady_clock::now();
+            else if (!openVisibleMarked) { openVisibleMarked = true; StartupTrace::mark("open.windowVisible"); }
+            const double elapsed = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - openStart).count();
+            auto step = ImmersiveTransition::open(elapsed);
+            if (openBackdropShown) step.backdropOpacity = 1;
+            if (step.done || !presentationMode ||
+                !ImmersiveTransition::canAnimate(rect, mainCanvas.cols, mainCanvas.rows)) {
+                openAnimating = false;
+            } else {
+                const void* source = curPar.imageAssetPtr.get();
+                if (openCache.source != source || openCache.rect.x != rect.x || openCache.rect.y != rect.y ||
+                    openCache.rect.width != rect.width || openCache.rect.height != rect.height) {
+                    prepareTransition(mainCanvas, rect, openCache);
+                    openCache.source = source;
+                }
+                composeTransition(openCache, step, openCanvas);
+                PresentCanvas(openCanvas.ptr(), openCanvas.cols, openCanvas.rows, (int)openCanvas.step);
+                return;
+            }
+        }
+        if (!openAnimationPending && !openAnimating && !windowTransitionsRestored) {
+            windowTransitionsRestored = true;
+            SetWindowTransitionsDisabled(false);
+        }
+        updateMainCanvas();
     }
 
     void DrawScene() {
@@ -6339,7 +6495,7 @@ public:
 
         auto operateAction = operateQueue.get();
         if (operateAction.action != ActionENUM::none && operateAction.action != ActionENUM::refresh) {
-            stopKinetic(); stopKeyboardPan();
+            stopKinetic(); stopKeyboardPan(); openAnimating = false;
         }
         const int64_t oldReaderZoom = curPar.zoomTarget;
         if (operateAction.action == ActionENUM::none &&
@@ -6347,7 +6503,7 @@ public:
             curPar.slideCur == curPar.slideTarget &&
             zoomIndicatorStartedAt == std::chrono::steady_clock::time_point{} &&
             heldZoomKey == 0 && !keyboardPanning() &&
-            !kineticMotion.active() &&
+            !kineticMotion.active() && !openAnimating &&
             (!readingEnabled() || !readerWaiting) &&
             (curPar.imageAssetPtr->format != ImageFormat::Animated || 
                 (curPar.imageAssetPtr->format == ImageFormat::Animated && curPar.isAnimationPause))) {
@@ -6913,7 +7069,7 @@ public:
         drawFullscreenInfoBar(mainCanvas);
         drawZoomIndicator(mainCanvas);
 
-        updateMainCanvas();
+        presentMainCanvas();
         if (configuredWindowReady && viewingLocked() && hasCurrentImagePath() && !applyingViewingSettings &&
             !Setting::isWorking && ViewingOptions::changed == 0)
             GlobalVar::settingParameter.reserve[ViewingOptions::SHAPE] = static_cast<uint32_t>(presentationMode ?
