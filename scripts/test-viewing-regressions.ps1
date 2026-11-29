@@ -84,6 +84,14 @@ public static class ViewingRegressionNative {
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint first,uint second,bool attach);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] public static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr data);
+    // 诊断用：列出某进程全部顶层窗口的类名与可见性。
+    public static string ListWindows(uint pid) {
+        var all=new StringBuilder();
+        EnumWindows(delegate(IntPtr h,IntPtr d) { uint p; GetWindowThreadProcessId(h,out p);
+            if(p==pid){var name=new StringBuilder(256); GetClassName(h,name,name.Capacity); all.Append(name).Append(IsWindowVisible(h)?"(可见) ":"(隐藏) ");}
+            return true; },IntPtr.Zero);
+        return all.Length==0?"（无顶层窗口）":all.ToString();
+    }
     public static IntPtr Find(uint pid,string cls) {
         IntPtr result=IntPtr.Zero;
         EnumWindows(delegate(IntPtr h,IntPtr d) { uint p; GetWindowThreadProcessId(h,out p);
@@ -1301,7 +1309,17 @@ function Open-ShortcutSettings {
     $settings=[IntPtr]::Zero; $deadline=[DateTime]::UtcNow.AddSeconds(5)
     do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
     while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
-    if($settings -eq [IntPtr]::Zero) {throw '快捷键审计窗口未打开'}
+    if($settings -eq [IntPtr]::Zero) {
+        # 偶发（全量闸门里约百分之一）：先把现场记下来，再多等 10 秒区分「晚开」和「根本没开」，结论仍然判失败。
+        $windows=[ViewingRegressionNative]::ListWindows([uint32]$process.Id)
+        $late=[Diagnostics.Stopwatch]::StartNew()
+        do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
+        while($settings -eq [IntPtr]::Zero -and $late.ElapsedMilliseconds -lt 10000)
+        $state=Read-State
+        $detail="超时时进程窗口：$windows；状态 loading=$($state.loading) openAnimating=$($state.openAnimating) viewSettled=$($state.viewSettled)"
+        if($settings -ne [IntPtr]::Zero) {throw "快捷键审计窗口晚开：超时 5 秒后又过 $($late.ElapsedMilliseconds) ms 才出现。$detail"}
+        throw "快捷键审计窗口未打开（再等 10 秒也没有）。$detail"
+    }
     $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
     Click $settings ([int](387*$scale)) ([int](26*$scale))
     return $settings
