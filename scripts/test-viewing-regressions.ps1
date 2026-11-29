@@ -221,7 +221,7 @@ function Set-Option([int]$Row,[int]$Option,[int]$Slot,[string]$Field='') {
     $y = [int][Math]::Round(($naturalY-$steps*72)*$scale)
     Click $settings $x $y
     Message $settings 0x0010
-    # 窗口销毁先于设置线程释放 isWorking；等待线程收尾后才能再次打开。
+    # 窗口销毁先于设置线程释放 isWorking。程序现在会等旧线程收尾再开（Test-SettingsReopen 专测），这里留一点间隔只为让设置先落盘再读状态。
     Start-Sleep -Milliseconds 200
     if (-not $Field) {$Field='pref'+$Slot}
     $state = Wait-State { param($s) $s.ContainsKey($Field) -and [int]$s[$Field] -eq $Option } ('设置单选行 '+$Row+' 未生效')
@@ -1325,6 +1325,23 @@ function Open-ShortcutSettings {
     return $settings
 }
 
+# 关掉设置马上再开：窗口销毁后设置线程还要写设置文件，这段时间里 isWorking 仍为真，
+# 旧版本会去「激活」已经不存在的窗口，请求直接丢掉（全量闸门里偶发、单独跑抓不到）。
+function Test-SettingsReopen {
+    for($round=0;$round -lt 10;$round++) {
+        $settings=Open-ShortcutSettings
+        Message $settings 0x0010
+        Command 1010   # 不等，立刻再开
+        $deadline=[DateTime]::UtcNow.AddSeconds(5); $again=[IntPtr]::Zero
+        do {$again=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); if($again -ne [IntPtr]::Zero -and $again -ne $settings){break}; Start-Sleep -Milliseconds 50}
+        while([DateTime]::UtcNow -lt $deadline)
+        $st=Read-State
+        Assert-True ($again -ne [IntPtr]::Zero -and $again -ne $settings) ("关掉设置立刻再开第 $round 次仍能打开（延后重开 $($st['settingDeferred']) 次）")
+        Message $again 0x0010
+        $done=Wait-State {param($v) $v['settingWorking'] -ne '1'} '设置线程未在关闭后收尾'
+    }
+}
+
 function Test-ShortcutAudit {
     $report=[Collections.Generic.List[object]]::new()
     # 界面顺序不是枚举存储顺序，从两个生产声明建立映射，不能手抄一张顺序表。
@@ -1752,7 +1769,7 @@ try {
         Assert-True ([int]$s.inertiaStarts -eq $starts) '中途按键不能使已使用 Shift 的精细手势误触惯性'
         return
     }
-    if ($ShortcutAuditOnly) {Test-ShortcutAudit; return}
+    if ($ShortcutAuditOnly) {Test-SettingsReopen; Test-ShortcutAudit; return}
     if ($ActualSizeOnly) {
         Stop-Viewer
         $bigFolder=Join-Path $testRoot 'big-pages'

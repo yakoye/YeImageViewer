@@ -363,7 +363,7 @@ public:
 
 // 「打开设置」路径的诊断计数（交互探针输出）：请求、分支、线程是否起来。
 static std::atomic<int> probeSettingRequests{0}, probeSettingLaunches{0},
-    probeSettingActivations{0}, probeSettingThreads{0};
+    probeSettingActivations{0}, probeSettingThreads{0}, probeSettingDeferred{0};
 
 class YeImageViewerApp : public D3D11App {
 public:
@@ -5999,7 +5999,7 @@ public:
         put("slideshowSeconds", GlobalVar::settingParameter.pptTimeout);
         put("openAnimating", openAnimating ? 1 : 0); put("settingRequests", probeSettingRequests.load()); put("settingLaunches", probeSettingLaunches.load());
         put("settingActivations", probeSettingActivations.load()); put("settingThreads", probeSettingThreads.load());
-        put("settingWorking", Setting::isWorking ? 1 : 0); put("settingHwnd", Setting::hwnd ? 1 : 0); put("inertiaActive", kineticMotion.active() ? 1 : 0); put("inertiaStarts", kineticStarts);
+        put("settingDeferred", probeSettingDeferred.load()); put("settingWorking", Setting::isWorking ? 1 : 0); put("settingHwnd", Setting::hwnd ? 1 : 0); put("inertiaActive", kineticMotion.active() ? 1 : 0); put("inertiaStarts", kineticStarts);
         put("inertiaStartX", kineticImageAnchor.x); put("inertiaStartY", kineticImageAnchor.y);
         put("inertiaVX", kineticLastVelocity.x); put("inertiaVY", kineticLastVelocity.y);
         put("inertiaDuration", kineticMotion.duration());
@@ -6239,6 +6239,8 @@ public:
     bool openAnimating = false;
     bool openBackdropShown = false;
     bool openVisibleMarked = false;
+    std::chrono::steady_clock::time_point settingReopenDeadline{}; // 设置窗口刚关、旧线程收尾时延后重开的期限
+    std::chrono::steady_clock::time_point printerReopenDeadline{};
     bool windowTransitionsRestored = false; // 开场动画期间关掉的系统窗口淡入，用完要还回去   // 等图期间已经画过压暗的背景：开场只动图片，背景不再从 0 淡入
     std::chrono::steady_clock::time_point openStart{};
     cv::Mat openCanvas;
@@ -6521,6 +6523,19 @@ public:
 
         if (operateAction.action == ActionENUM::printImage) {
             if (!requireCurrentPixels()) return;
+            // 与设置窗口同一个坑：打印窗口刚关、线程还在收尾时，激活旧窗口等于什么都不做。
+            const HWND existingPrinter = Printer::hwnd;
+            if (Printer::isWorking && !(existingPrinter && IsWindow(existingPrinter))) {
+                const auto now = std::chrono::steady_clock::now();
+                if (printerReopenDeadline == std::chrono::steady_clock::time_point{})
+                    printerReopenDeadline = now + std::chrono::seconds(3);
+                if (now < printerReopenDeadline) {
+                    operateQueue.push(operateAction);
+                    Sleep(1);
+                    return;
+                }
+            }
+            printerReopenDeadline = {};
             if (Printer::isWorking) {
                 jarkUtils::activateWindow(Printer::hwnd);
             }
@@ -6559,6 +6574,22 @@ public:
 
         if (operateAction.action == ActionENUM::setting) {
             // 计数器给窗口测试的超时诊断用：请求到了没有、走的哪条分支、线程起没起来。
+            // 设置窗口已经销毁、线程还在收尾（写设置文件）时 isWorking 仍是 true：这时去「激活」
+            // 那个已不存在的窗口，请求就丢了——关掉设置马上再开，点了没反应。全量闸门里实测抓到过
+            // （请求 2、新开 1、激活旧窗 1，之后没有任何设置窗口）。改成等旧线程收完尾再开新的，最多等 3 秒。
+            const HWND existingSetting = Setting::hwnd;
+            if (Setting::isWorking && !(existingSetting && IsWindow(existingSetting))) {
+                const auto now = std::chrono::steady_clock::now();
+                if (settingReopenDeadline == std::chrono::steady_clock::time_point{})
+                    settingReopenDeadline = now + std::chrono::seconds(3);
+                if (now < settingReopenDeadline) {
+                    ++probeSettingDeferred;
+                    operateQueue.push(operateAction);
+                    Sleep(1);
+                    return;
+                }
+            }
+            settingReopenDeadline = {};
             if (Setting::isWorking) {
                 ++probeSettingActivations;
                 Setting::curTabIdx = operateAction.value1;
