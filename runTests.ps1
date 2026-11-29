@@ -4546,6 +4546,7 @@ foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -ActualSizeOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -SettingsAuditOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -ShortcutAuditOnly
+& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -TooltipOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -PsdDockOnly
 & (Join-Path $repoRoot 'scripts/test-release-archive.ps1') -Viewer $viewer
 & (Join-Path $repoRoot 'scripts/test-image-tools.ps1') -Viewer $viewer

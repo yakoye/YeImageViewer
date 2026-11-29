@@ -77,6 +77,7 @@
 #include "ZoomPolicy.h"
 #include "CloseFadePolicy.h"
 #include "ImmersiveTransition.h"
+#include "TooltipPolicy.h"
 #include "ZoomEditPolicy.h"
 #include "StbImageDecoder.h"
 #include "SvgRenderer.h"
@@ -750,6 +751,25 @@ void expectZoomCommands() {
     // 这条没有专门的函数，用显示百分比把契约钉住：ZOOM_BASE 就是 100%
     passOrFail("actual size means exactly one hundred percent",
         ZoomPolicy::displayPercent(base, base) == 100);
+}
+
+void expectTooltipPolicy() {
+    using namespace TooltipPolicy;
+    passOrFail("toolbar tooltip waits half a second before appearing",
+        !visible(0, false, false) && !visible(SHOW_DELAY_MS - 1, false, false) && visible(SHOW_DELAY_MS, false, false));
+    passOrFail("toolbar tooltip hides by itself after five seconds instead of staying forever",
+        visible(SHOW_DELAY_MS + AUTO_HIDE_MS - 1, false, false) && !visible(SHOW_DELAY_MS + AUTO_HIDE_MS, false, false) &&
+        !visible(600000, false, false));
+    passOrFail("pressing the button hides its tooltip until the cursor leaves",
+        !visible(SHOW_DELAY_MS + 100, true, false) && !visible(SHOW_DELAY_MS + 100, true, true));
+    passOrFail("moving straight to the next button shows its tooltip almost at once",
+        visible(RESHOW_DELAY_MS, false, true) && !visible(RESHOW_DELAY_MS - 1, false, true));
+    passOrFail("quick reshow only right after another tooltip and never on the very first hover",
+        quickReshow(100, true) && !quickReshow(RESHOW_WINDOW_MS + 1, true) && !quickReshow(10, false));
+    passOrFail("a broken clock never shows a tooltip", !visible(std::numeric_limits<double>::quiet_NaN(), false, false) &&
+        !visible(-5, false, false));
+    passOrFail("tooltip text matches the 9 pt system tooltip, smaller than the 16 px toolbar text",
+        TEXT_SIZE == 12 && HintLayout::scale(TEXT_SIZE, 144) == 18);
 }
 
 void expectImmersiveTransition() {
@@ -5170,6 +5190,7 @@ int main(int argc, char* argv[]) {
     expectZoomPolicy();
     expectCloseFadePolicy();
     expectImmersiveTransition();
+    expectTooltipPolicy();
     expectZoomEditPolicy();
     expectSlideshowPolicy();
     expectJpegQuality();

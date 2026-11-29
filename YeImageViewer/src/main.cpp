@@ -47,6 +47,7 @@
 #include "KeyboardPanMotion.h"
 #include "RegistryTestSandbox.h"
 #include "HintLayout.h"
+#include "TooltipPolicy.h"
 #include "ImageExport.h"
 #include "ImageExportJob.h"
 #include "ScreenColorWindow.h"
@@ -2350,6 +2351,8 @@ public:
     }
 
     void OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) override {
+        // 按下鼠标立即收起悬停提示，离开这个按钮再回来才重新计时。
+        if (tooltipKey >= 0) { tooltipSuppressed = true; if (tooltipVisible) { tooltipVisible = false; operateQueue.push({ ActionENUM::refresh }); } }
         stopKeyboardPan();
         stopKinetic();
         switch ((uint64_t)btnState)
@@ -5535,6 +5538,34 @@ public:
             target.y + (target.height - icon.rows) / 2);
     }
 
+    // 悬停提示的计时状态（TooltipPolicy.h）。按钮用 CursorPos 区分，阅读开关另给一个键。
+    static constexpr int READER_TOGGLE_TOOLTIP_KEY = 100000;
+    int tooltipKey = -1;
+    std::chrono::steady_clock::time_point tooltipHoverStart{}, tooltipLastVisible{};
+    bool tooltipQuick = false, tooltipSuppressed = false, tooltipVisible = false;
+
+    int currentTooltipKey() const {
+        if (readerToggleHovered) return READER_TOGGLE_TOOLTIP_KEY;
+        return toolbarTooltip() ? static_cast<int>(cursorPos) : -1;
+    }
+
+    // 每帧调一次：换了按钮就重新计时；算出这一帧该不该显示。
+    void updateTooltipVisibility() {
+        const auto now = std::chrono::steady_clock::now();
+        const int key = currentTooltipKey();
+        if (key != tooltipKey) {
+            const bool shownBefore = tooltipLastVisible != std::chrono::steady_clock::time_point{};
+            tooltipQuick = TooltipPolicy::quickReshow(
+                std::chrono::duration<double, std::milli>(now - tooltipLastVisible).count(), shownBefore);
+            tooltipKey = key;
+            tooltipHoverStart = now;
+            tooltipSuppressed = false;
+        }
+        tooltipVisible = key >= 0 && TooltipPolicy::visible(
+            std::chrono::duration<double, std::milli>(now - tooltipHoverStart).count(), tooltipSuppressed, tooltipQuick);
+        if (tooltipVisible) tooltipLastVisible = now;
+    }
+
     const char* toolbarTooltip() const {
         const bool chinese = isChineseUI();
         switch (cursorPos) {
@@ -5589,7 +5620,8 @@ public:
         jarkUtils::overlayImg(canvas,surface,r.x,r.y);
         textDrawer.setSize(std::max(10,r.height/2));
         textDrawer.putAlignCenter(canvas,toCvRect(r),active?tr("退出阅读","Exit reader","退出閱讀"):tr("连续阅读","Reading","連續閱讀"),0xFFFFFFFFu);
-        if(hover){
+        if(hover&&tooltipVisible){
+            textDrawer.setSize(HintLayout::scale(TooltipPolicy::TEXT_SIZE,overlayDpi()));
             std::string tip=active?tr("退出连续阅读","Exit continuous reading","退出連續閱讀"):tr("进入连续阅读","Enter continuous reading","進入連續閱讀");
             const auto key=ShortcutConfig::getBinding(GlobalVar::settingParameter.reserve,ShortcutConfig::Action::ToggleReader);
             if(key)tip+=" ("+ShortcutConfig::keyName(key,GlobalVar::settingParameter.UI_LANG)+")";
@@ -5690,7 +5722,9 @@ public:
                 zoomText.c_str(), 0xBFDDE1E9u);
         }
 
-        if (const char* tooltip = toolbarTooltip()) {
+        const char* tooltip = tooltipVisible ? toolbarTooltip() : nullptr;
+        if (tooltip) {
+            textDrawer.setSize(HintLayout::scale(TooltipPolicy::TEXT_SIZE, overlayDpi()));
             OverlayLayout::Rect hovered{};
             switch (cursorPos) {
             case CursorPos::toolbarPrevious: hovered = OverlayLayout::toolbarPreviousRect(canvas.cols, canvas.rows, overlayDpi()); break;
@@ -5996,6 +6030,9 @@ public:
                 static_cast<uint32_t>(ShortcutConfig::getReaderWheelAction(GlobalVar::settingParameter.reserve, index)));
         put("readerAnchor",readerAnchor); put("readerDirty",readerDirty ? 1 : 0);
         put("toolbarVisible", extraUIFlag == ShowExtraUI::bottomToolbar ? 1 : 0);
+        put("tooltipVisible", tooltipVisible ? 1 : 0);
+        { const auto r = OverlayLayout::rotateLeftRect(imageViewportWidth(), winHeight, overlayDpi());
+          put("rotateLeftX", r.x + r.width / 2); put("rotateLeftY", r.y + r.height / 2); }
         put("slideshowSeconds", GlobalVar::settingParameter.pptTimeout);
         put("openAnimating", openAnimating ? 1 : 0); put("settingRequests", probeSettingRequests.load()); put("settingLaunches", probeSettingLaunches.load());
         put("settingActivations", probeSettingActivations.load()); put("settingThreads", probeSettingThreads.load());
@@ -6501,6 +6538,10 @@ public:
             operateQueue.push({ ActionENUM::nextImg });
         }
 
+        // 只在「该不该显示」本身变了的那一帧重画：工具栏没在画时不能每帧都推重画，那会空转。
+        const bool tooltipWasVisible = tooltipVisible;
+        updateTooltipVisibility();
+        if (tooltipVisible != tooltipWasVisible) operateQueue.push({ ActionENUM::refresh });
         auto operateAction = operateQueue.get();
         if (operateAction.action != ActionENUM::none && operateAction.action != ActionENUM::refresh) {
             stopKinetic(); stopKeyboardPan(); openAnimating = false;

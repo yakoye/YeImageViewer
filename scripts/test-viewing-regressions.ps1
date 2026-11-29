@@ -19,6 +19,7 @@
     [switch]$ActualSizeOnly,
     [switch]$ReaderPanOnly,
     [switch]$ShortcutAuditOnly,
+    [switch]$TooltipOnly,
     [switch]$RapidPanOnly,
     [switch]$InertiaOnly,
     [switch]$InertiaAxesOnly,
@@ -1325,6 +1326,32 @@ function Open-ShortcutSettings {
     return $settings
 }
 
+# 工具栏悬停提示：0.5 秒后才出现、5 秒自动消失、按下就收起（维护者反馈「一直存在不消失」）。
+# 只发 WM_MOUSEMOVE / 按键消息给本窗口，不动真实鼠标。
+function Test-ToolbarTooltip {
+    function Hover([int]$X,[int]$Y) { Message $window 0x0200 0 (($X -band 65535) -bor ($Y -shl 16)) }
+    $s=Read-State; $x=[int]$s.rotateLeftX; $y=[int]$s.rotateLeftY
+    Hover 20 20; Start-Sleep -Milliseconds 800          # 先离开工具栏，清掉「紧接着」的快速重现
+    $clock=[Diagnostics.Stopwatch]::StartNew(); Hover $x $y
+    Start-Sleep -Milliseconds 200; $early=Read-State
+    Assert-True ($early.tooltipVisible -eq '0') ("悬停 $($clock.ElapsedMilliseconds) ms 时提示还不出现")
+    $shown=Wait-State {param($v) $v.tooltipVisible -eq '1'} '悬停后提示没有出现'
+    $appearMs=$clock.ElapsedMilliseconds
+    Assert-True ($appearMs -ge 450 -and $appearMs -lt 1500) ("悬停约半秒后出现提示：$appearMs ms")
+    $deadline=[DateTime]::UtcNow.AddSeconds(8)
+    do { Start-Sleep -Milliseconds 100; $v=Read-State } while($v.tooltipVisible -eq '1' -and [DateTime]::UtcNow -lt $deadline)
+    $hideMs=$clock.ElapsedMilliseconds
+    Assert-True ($v.tooltipVisible -eq '0' -and $hideMs -ge 5000 -and $hideMs -lt 7000) ("提示显示约 5 秒后自动消失：$hideMs ms")
+    Hover 20 20; Start-Sleep -Milliseconds 800; Hover $x $y
+    $null=Wait-State {param($v) $v.tooltipVisible -eq '1'} '重新悬停后提示没有出现'
+    Message $window 0x0201 1 (($x -band 65535) -bor ($y -shl 16))
+    Message $window 0x0202 0 (($x -band 65535) -bor ($y -shl 16))
+    Start-Sleep -Milliseconds 150; Hover $x $y; Start-Sleep -Milliseconds 700
+    $after=Read-State
+    Assert-True ($after.tooltipVisible -eq '0') '点了按钮之后提示立即收起，光标不离开就不再出现'
+    Hover 20 20
+}
+
 # 关掉设置马上再开：窗口销毁后设置线程还要写设置文件，这段时间里 isWorking 仍为真，
 # 旧版本会去「激活」已经不存在的窗口，请求直接丢掉（全量闸门里偶发、单独跑抓不到）。
 function Test-SettingsReopen {
@@ -1770,6 +1797,7 @@ try {
         return
     }
     if ($ShortcutAuditOnly) {Test-SettingsReopen; Test-ShortcutAudit; return}
+    if ($TooltipOnly) {Test-ToolbarTooltip; return}
     if ($ActualSizeOnly) {
         Stop-Viewer
         $bigFolder=Join-Path $testRoot 'big-pages'
