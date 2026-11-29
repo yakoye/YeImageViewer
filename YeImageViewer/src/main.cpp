@@ -30,6 +30,8 @@
 #include "FullscreenInfoBar.h"
 #include "MotionTiming.h"
 #include "ZoomPolicy.h"
+#include "CloseFadePolicy.h"
+#include "ImmersiveTransition.h"
 #include "ZoomEditPolicy.h"
 #include "ToolbarCommand.h"
 #include "OpenWithRegistrar.h"
@@ -42,10 +44,10 @@
 #include "AnimationControls.h"
 #include "ImageResampling.h"
 #include "ReadingLayout.h"
-#include "PanPopoverLayout.h"
 #include "KeyboardPanMotion.h"
 #include "RegistryTestSandbox.h"
 #include "HintLayout.h"
+#include "TooltipPolicy.h"
 #include "ImageExport.h"
 #include "ImageExportJob.h"
 #include "ScreenColorWindow.h"
@@ -73,8 +75,8 @@
 */
 
 std::wstring_view appName = L"YeImageViewer";
-std::wstring_view appVersion = L"v1.39.0";
-constinit int appVersionCode = 13803; // 主版本*10000 + 次版本*100 + 修订版本
+std::wstring_view appVersion = L"v1.39.1";
+constinit int appVersionCode = 13901; // 主版本*10000 + 次版本*100 + 修订版本
 
 std::wstring_view RepositoryLink = L"https://github.com/yakoye/YeImageViewer";
 
@@ -360,6 +362,10 @@ public:
     ~ExtraUIRes() {}
 };
 
+// 「打开设置」路径的诊断计数（交互探针输出）：请求、分支、线程是否起来。
+static std::atomic<int> probeSettingRequests{0}, probeSettingLaunches{0},
+    probeSettingActivations{0}, probeSettingThreads{0}, probeSettingDeferred{0};
+
 class YeImageViewerApp : public D3D11App {
 public:
     static inline bool isLowZoom = false;
@@ -379,8 +385,6 @@ public:
     CursorPos cursorPosLast = CursorPos::centerArea;
     ShowExtraUI extraUIFlag = ShowExtraUI::none;
     bool mouseIsPressing = false;
-    bool panPopoverOpen = false, panSliderDragging = false;
-    int panSliderKind = 0;
     PanPolicy::Gesture panGesture;
     PanPolicy::Delta lastPanDelta{};
     int panMoveCount = 0;
@@ -439,10 +443,12 @@ public:
     std::wstring interactionProbePath;
     std::string interactionProbeLast;
     uint64_t probeWheelCount = 0;
+    uint64_t probeRightZoomReleases = 0;
+    bool readerToggleHovered = false;
     int probeWheelIntent = 0;
     uint64_t probePressCount = 0;
     int probePressRoute = 0, probePressX = 0, probePressY = 0;
-    int probeActualX = 0, probeActualY = 0, probePressPopover = 0;
+    int probeActualX = 0, probeActualY = 0;
     bool smoothShift = false;
     bool slideshowPlaying = false;
     bool showExif = false;
@@ -461,6 +467,7 @@ public:
     RotationStore rotationStore;
     std::unordered_set<std::wstring> favoritePaths;
     bool presentationMode = false;
+    bool wasMaximized = false;
     bool framedWindowAnchored = false;
     bool restoringFrameWithoutZoom = false;
     bool presentationClickCandidate = false;
@@ -508,6 +515,8 @@ public:
     bool presentationCloseClickCandidate = false;
     DWORD presentationWindowedStyle = 0;
     DWORD presentationWindowedExtendedStyle = 0;
+    WINDOWPLACEMENT presentationWindowedPlacement{ .length = sizeof(WINDOWPLACEMENT) };
+    bool presentationPlacementValid = false;
     Cood presentationPressPos;
     PresentationLayout::Result presentationLayout;
 
@@ -589,7 +598,7 @@ public:
         std::error_code error;
         if (editor.path.empty() ||
             !std::filesystem::is_regular_file(editor.path, error)) {
-            operateQueue.push({ ActionENUM::setting, 0 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 });
             return false;
         }
 
@@ -641,7 +650,7 @@ public:
 
     void scheduleSlideshowNext() {
         slideshowNextAt = std::chrono::steady_clock::now() +
-            std::chrono::milliseconds(SlideshowPolicy::INTERVAL_MS);
+            std::chrono::milliseconds(SlideshowPolicy::intervalMs(GlobalVar::settingParameter.pptTimeout));
     }
 
     void stopSlideshow() {
@@ -889,9 +898,9 @@ public:
 
             const auto sourceText = source.wstring();
             const auto targetText = renameResult.target.wstring();
-            const int savedRotation = rotationStore.get(sourceText);
+            const auto savedRotation = rotationStore.getTransform(sourceText);
             rotationStore.erase(sourceText);
-            rotationStore.set(targetText, savedRotation);
+            rotationStore.setTransform(targetText, savedRotation);
             rotationStore.save();
 
             if (favoritePaths.erase(sourceText) > 0)
@@ -1083,7 +1092,7 @@ public:
                 else switchToImage(page, page);
                 return true;
             }
-            else options[ViewingOptions::READING] = 0;
+            else { OnContextMenuCommand(WPARAM(ContextMenu::readerToggle)); return true; }
             readerAnchor = curFileIdx; readerDirty = true; readerTiles.clear();
             readerEnlargement = 1; readerEnlargedGroup = -1; readerCross = 0;
             applyViewingScale(true);
@@ -1194,7 +1203,8 @@ public:
                 resolved[page.index] = asset;
                 const cv::Mat& frame = page.index == curFileIdx && asset->format == ImageFormat::Animated && !asset->frames.empty() ?
                     asset->frames.front() : (asset->primaryFrame.empty() ? asset->frames.front() : asset->primaryFrame);
-                const int rotation = rotationStore.get(imgFileList[page.index]);
+                const auto transform = page.index == curFileIdx ? RotationStore::Transform{curPar.rotation, curPar.flipHorizontal, curPar.flipVertical} : rememberedTransform(imgFileList[page.index]);
+                const int rotation = transform.rotation;
                 const int w = asset->sourceWidth > 0 ? asset->sourceWidth : frame.cols;
                 const int h = asset->sourceHeight > 0 ? asset->sourceHeight : frame.rows;
                 const ReadingLayout::Size size = (rotation & 1) ? ReadingLayout::Size{double(h), double(w)} :
@@ -1222,9 +1232,10 @@ public:
             if (target.empty()) continue;
             auto& tile = readerTiles[page.index];
             auto asset = resolved.contains(page.index) ? resolved[page.index] : sourceFor(page.index);
-            const int rotation = rotationStore.get(imgFileList[page.index]);
-            const bool flipH = page.index == curFileIdx && curPar.flipHorizontal;
-            const bool flipV = page.index == curFileIdx && curPar.flipVertical;
+            const auto transform = page.index == curFileIdx ? RotationStore::Transform{curPar.rotation, curPar.flipHorizontal, curPar.flipVertical} : rememberedTransform(imgFileList[page.index]);
+            const int rotation = transform.rotation;
+            const bool flipH = transform.horizontal;
+            const bool flipV = transform.vertical;
             const bool cached = !tile.image.empty() && tile.cropX == target.x - x && tile.cropY == target.y - y &&
                 tile.width == w && tile.height == h && tile.rotation == rotation && tile.quality == quality &&
                 tile.flipHorizontal == flipH && tile.flipVertical == flipV &&
@@ -1388,13 +1399,13 @@ public:
         int64_t zoom = curPar.ZOOM_BASE;
         const auto rule = static_cast<ViewingOptions::Scale>(options[ViewingOptions::SCALE]);
         if (!originalLong && (longImage || rule == ViewingOptions::Scale::Fit))
-            zoom = ZoomPolicy::fitWindowZoom(width, height, imageViewportWidth(), winHeight,
+            zoom = ZoomPolicy::fitWindowZoom(width, height, fitBox().width, fitBox().height,
                 curPar.ZOOM_BASE, options[ViewingOptions::UPSCALE] != 0);
         else if (!originalLong && rule == ViewingOptions::Scale::Remember) {
             const auto found = rememberedImageZoom.find(imgFileList[curFileIdx]);
             const int64_t saved = readingConfig.zoom(jarkUtils::wstringToUtf8(imgFileList[curFileIdx]));
             zoom = found == rememberedImageZoom.end() && saved <= 0 ?
-                ZoomPolicy::fitWindowZoom(width, height, imageViewportWidth(), winHeight, curPar.ZOOM_BASE,
+                ZoomPolicy::fitWindowZoom(width, height, fitBox().width, fitBox().height, curPar.ZOOM_BASE,
                     options[ViewingOptions::UPSCALE] != 0) :
                 (found == rememberedImageZoom.end() ? saved : found->second);
         }
@@ -1410,12 +1421,22 @@ public:
         constrainLongImage();
     }
 
-    void initCurrentImageParameters() {
+    RotationStore::Transform rememberedTransform(std::wstring_view path) const {
+        const auto mode = GlobalVar::settingParameter.reserve[ViewingOptions::TRANSFORM_MEMORY];
+        if (!mode) return {};
+        auto value = rotationStore.getTransform(path);
+        if (mode == 1) value.horizontal = value.vertical = false;
+        return value;
+    }
+
+    void initCurrentImageParameters(bool preserveTransform = false) {
         const bool isRealImage = hasCurrentImagePath();
-        const int savedRotation = isRealImage ? rotationStore.get(imgFileList[curFileIdx]) : 0;
+        const auto saved = preserveTransform ? RotationStore::Transform{curPar.rotation, curPar.flipHorizontal, curPar.flipVertical} :
+            (isRealImage ? rememberedTransform(imgFileList[curFileIdx]) : RotationStore::Transform{});
         // The functional home page is native-DPI text. Never enlarge its
         // already rasterized glyphs when the user resizes the window.
-        curPar.Init(winWidth, winHeight, savedRotation, true, showingPreview());
+        curPar.Init(winWidth, winHeight, saved.rotation, true, showingPreview());
+        curPar.flipHorizontal = saved.horizontal; curPar.flipVertical = saved.vertical;
         if (presentationMode)
             applyPresentationImageLayout();
         else if (framedWindowAnchored)
@@ -1426,7 +1447,12 @@ public:
     void persistCurrentRotation() {
         if (!hasCurrentImagePath())
             return;
-        rotationStore.set(imgFileList[curFileIdx], curPar.rotation);
+        const auto mode = GlobalVar::settingParameter.reserve[ViewingOptions::TRANSFORM_MEMORY];
+        if (!mode) return;
+        auto value = rotationStore.getTransform(imgFileList[curFileIdx]);
+        value.rotation = curPar.rotation;
+        if (mode == 2) { value.horizontal = curPar.flipHorizontal; value.vertical = curPar.flipVertical; }
+        rotationStore.setTransform(imgFileList[curFileIdx], value);
         rotationStore.save();
     }
 
@@ -1469,12 +1495,12 @@ public:
         }
         if (shape == ViewingOptions::Shape::Fullscreen) {
             if (presentationMode) exitPresentationMode();
-            if (!jarkUtils::IsFullScreen(m_hWnd)) jarkUtils::ToggleFullScreen(m_hWnd);
+            if (!jarkUtils::IsFullScreen(m_hWnd)) toggleSystemFullscreen();
             applyViewingScale(true);
             return;
         }
         if (presentationMode) exitPresentationMode();
-        if (jarkUtils::IsFullScreen(m_hWnd)) jarkUtils::ToggleFullScreen(m_hWnd);
+        if (jarkUtils::IsFullScreen(m_hWnd)) toggleSystemFullscreen();
         framedWindowAnchored = false;
         if (options[ViewingOptions::WINDOW] == static_cast<uint32_t>(ViewingOptions::Window::MatchImage)
             && !curPar.imageAssetPtr->isLoading && !readingEnabled() &&
@@ -1648,11 +1674,40 @@ public:
             { rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top }, x, y);
     }
 
+    // 「适应窗口」用的区域：沉浸显示四周留白（ZoomPolicy::immersiveFitBox），其余形态就是视口。
+    ZoomPolicy::FitBox fitBox() const {
+        return presentationMode ? ZoomPolicy::immersiveFitBox(imageViewportWidth(), winHeight) :
+            ZoomPolicy::FitBox{imageViewportWidth(), winHeight};
+    }
+
+    void fitExpandedView() {
+        if (!hasCurrentImagePath() || applyingViewingSettings || readingEnabled() ||
+            !GlobalVar::settingParameter.reserve[ViewingOptions::FIT_ON_EXPAND]) return;
+        const auto [width, height] = sourceDisplaySize();
+        const auto zoom = ZoomPolicy::fitWindowZoom(width, height, fitBox().width, fitBox().height, curPar.ZOOM_BASE);
+        curPar.setZoom(curPar.sourceWidth > 0 ? ZoomPolicy::previewZoom(zoom, curPar.sourceWidth, curPar.width) : zoom);
+        curPar.slideCur = curPar.slideTarget = Cood{};
+        curPar.viewingTemporaryZoom = true;
+        operateQueue.push({ActionENUM::refresh});
+    }
+
+    void toggleSystemFullscreen() {
+        const bool entering = !jarkUtils::IsFullScreen(m_hWnd);
+        PresentationLayout::PreserveDisplayedScale transition(curPar, restoringFrameWithoutZoom);
+        jarkUtils::ToggleFullScreen(m_hWnd);
+        transition.finish();
+        curPar.viewingTemporaryZoom = true;
+        if (entering && jarkUtils::IsFullScreen(m_hWnd)) fitExpandedView();
+        operateQueue.push({ActionENUM::refresh});
+    }
+
     void enterPresentationMode() {
         if (presentationMode || !hasCurrentImagePath())
             return;
         presentationWindowedStyle = static_cast<DWORD>(GetWindowLongPtrW(m_hWnd, GWL_STYLE));
         presentationWindowedExtendedStyle = static_cast<DWORD>(GetWindowLongPtrW(m_hWnd, GWL_EXSTYLE));
+        presentationWindowedPlacement = { .length = sizeof(WINDOWPLACEMENT) };
+        presentationPlacementValid = GetWindowPlacement(m_hWnd, &presentationWindowedPlacement) != FALSE;
         framedWindowAnchored = false;
         presentationMode = true;
         rememberViewingRule(ViewingOptions::SHAPE, static_cast<uint32_t>(ViewingOptions::Shape::Immersive));
@@ -1679,6 +1734,7 @@ public:
             SWP_NOACTIVATE | SWP_FRAMECHANGED);
         scaleTransition.finish();
         curPar.viewingTemporaryZoom=true;
+        fitExpandedView();
         operateQueue.push({ ActionENUM::refresh });
     }
 
@@ -1701,6 +1757,7 @@ public:
         PresentationLayout::PreserveDisplayedScale scaleTransition(curPar,restoringFrameWithoutZoom);
 
         presentationMode = false;
+        presentationPlacementValid = false;
         rememberViewingRule(ViewingOptions::SHAPE, static_cast<uint32_t>(ViewingOptions::Shape::Normal));
         imageInfoScrollOffset = 0;
         framedWindowAnchored = false;
@@ -1787,7 +1844,11 @@ public:
         if (m_pD3DDevice == nullptr)
             return S_FALSE;
 
-        applyDefaultWindowSize();
+        // 基类已恢复保存的普通窗口矩形；这里重算默认尺寸会把“记住上次大小”覆盖。
+        const auto* options = GlobalVar::settingParameter.reserve;
+        if (options[ViewingOptions::SHAPE] != static_cast<uint32_t>(ViewingOptions::Shape::Normal) ||
+            options[ViewingOptions::WINDOW] != static_cast<uint32_t>(ViewingOptions::Window::Remember))
+            applyDefaultWindowSize();
 
         return S_OK;
     }
@@ -1973,7 +2034,7 @@ public:
         // 要重新初始化视图。
         if (asset.format != ImageFormat::Animated) {
             asset.format = ImageFormat::Animated;
-            initCurrentImageParameters();
+            initCurrentImageParameters(true);
         }
         curPar.curFrameIdx = 0;
         curPar.isAnimationPause = false;
@@ -1989,7 +2050,7 @@ public:
     void finishLivePlayback() {
         stopLivePlayback();
         curPar.imageAssetPtr->format = ImageFormat::Still;
-        initCurrentImageParameters();
+        initCurrentImageParameters(true);
         operateQueue.push({ ActionENUM::refresh });
     }
 
@@ -2021,7 +2082,7 @@ public:
         }
         if (curPar.imageAssetPtr->format == ImageFormat::Still && !curPar.imageAssetPtr->frames.empty()) {
             curPar.imageAssetPtr->format = ImageFormat::Animated;
-            initCurrentImageParameters();
+            initCurrentImageParameters(true);
             operateQueue.push({ ActionENUM::refresh });
             return true;
         }
@@ -2049,6 +2110,7 @@ public:
     // 每次打开都从头播放一遍，自动播放是否出声按设置（默认静音）。
     void adoptImage(std::shared_ptr<ImageAsset> asset) {
         const auto path = hasCurrentImagePath() ? imgFileList[curFileIdx] : std::wstring{};
+        const bool preserveTransform = path == displayedImagePath && curPar.imageAssetPtr && curPar.imageAssetPtr->isLoading;
         const bool preserveAdjustment = path == displayedImagePath && curPar.imageAssetPtr &&
             curPar.imageAssetPtr->isLoading && curPar.zoomUserAdjusted;
         const int64_t oldZoom = static_cast<int64_t>(std::llround(curPar.zoomTarget /
@@ -2064,7 +2126,7 @@ public:
         // 播完的实况停在 Still，缓存里存的也是这个状态；重新打开时恢复成动态
         if (currentIsLivePhoto())
             curPar.imageAssetPtr->format = ImageFormat::Animated;
-        initCurrentImageParameters();
+        initCurrentImageParameters(preserveTransform);
         displayedImagePath = path;
         frameControlsUntil = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         if (preserveAdjustment) {
@@ -2187,18 +2249,6 @@ public:
         }
     }
 
-    OverlayLayout::Rect panButtonRect() const {
-        auto rect = OverlayLayout::panMultiplierRect(imageViewportWidth(), winHeight, overlayDpi());
-        if (readingEnabled()) rect.y = std::max(0, rect.y - 52);
-        return rect;
-    }
-
-    OverlayLayout::Rect panPanelRect() const {
-        auto rect = PanPopoverLayout::panel(imageViewportWidth(), winHeight, overlayDpi());
-        if (readingEnabled()) rect.y = std::max(0, rect.y - 52);
-        return rect;
-    }
-
     void stopKinetic() {
         kineticMotion.stop(); kineticSamples.reset();
     }
@@ -2226,7 +2276,6 @@ public:
 
     void updateKinetic() {
         if (!kineticMotion.active()) return;
-        if (!GlobalVar::settingParameter.reserve[KineticOptions::ENABLED]) { stopKinetic(); return; }
         const double elapsed = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - kineticStartedAt).count();
         const auto offset = kineticMotion.at(elapsed);
@@ -2273,13 +2322,23 @@ public:
         SetCapture(m_hWnd);
     }
 
+    // 图片（或连续阅读的整条内容）比视口大多少倍，决定快拖时最多能加速到几倍。
+    double panOverflow() const {
+        if (readingEnabled()) {
+            const double viewport = std::max(1.0, double(readerViewportExtent()));
+            return readerLayout.total / viewport;
+        }
+        const auto rect = currentImageRect();
+        return std::max(double(rect.right - rect.left) / std::max(1, imageViewportWidth()),
+            double(rect.bottom - rect.top) / std::max(1, winHeight));
+    }
+
     PanPolicy::Delta imagePanDelta(int x, int y, WPARAM flags, bool canX, bool canY) {
         const auto now = std::chrono::steady_clock::now();
         const double elapsed = std::chrono::duration<double>(now - panTimestamp).count();
         panTimestamp = now;
         const auto result = panGesture.move(x - mousePressPos.x, y - mousePressPos.y,
-            elapsed, overlayDpi(), GlobalVar::settingParameter.reserve,
-            (flags & MK_SHIFT) != 0, canX, canY);
+            elapsed, overlayDpi(), panOverflow(), (flags & MK_SHIFT) != 0, canX, canY);
         // 不可拖动的轴不能贡献甩动速度（例如竖长图上的快速横移）。
         panSampleMouse = {canX ? double(x - mousePressPos.x) : 0, canY ? double(y - mousePressPos.y) : 0};
         panSampleSeconds = elapsed;
@@ -2291,20 +2350,24 @@ public:
         return result;
     }
 
-    void updatePanSlider(int x) {
-        auto* options = GlobalVar::settingParameter.reserve;
-        const auto level = PanPopoverLayout::levelAt(panPanelRect(), x, panSliderKind);
-        if (panSliderKind == 0) { options[PanOptions::MODE] = 1; options[PanOptions::FIXED] = level; }
-        else options[panSliderKind == 1 ? PanOptions::SENSITIVITY : KineticOptions::SENSITIVITY] = level;
-        operateQueue.push({ActionENUM::refresh});
-    }
-
     void OnMouseDown(WPARAM btnState, int x, int y, WPARAM wParam) override {
+        // 按下鼠标立即收起悬停提示，离开这个按钮再回来才重新计时。
+        if (tooltipKey >= 0) { tooltipSuppressed = true; if (tooltipVisible) { tooltipVisible = false; operateQueue.push({ ActionENUM::refresh }); } }
         stopKeyboardPan();
         stopKinetic();
         switch ((uint64_t)btnState)
         {
         case WM_LBUTTONDOWN: {//左键
+            if(hasCurrentImagePath() && (readingEnabled() || extraUIFlag==ShowExtraUI::bottomToolbar) &&
+                OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y)) {
+                presentationClickCandidate=presentationCloseClickCandidate=false;mouseIsPressing=false;
+                OnContextMenuCommand(WPARAM(ContextMenu::readerToggle));dockPress=true;return;
+            }
+            if(CanBrowseLayers()&&!readingEnabled()&&extraUIFlag==ShowExtraUI::bottomToolbar&&
+                OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y)){
+                presentationClickCandidate=presentationCloseClickCandidate=false;mouseIsPressing=false;
+                OnContextMenuCommand(WPARAM(ContextMenu::psdLayers));dockPress=true;return;
+            }
             if(savePromptVisible()){
                 const auto prompt=savePromptLayout();
                 if(savePromptPress.begin(prompt,x,y)){
@@ -2322,47 +2385,13 @@ public:
             const bool probeInput = !interactionProbePath.empty();
             if (probeInput) {
                 ++probePressCount; probePressRoute = 0; probePressX = x; probePressY = y;
-                probePressPopover = panPopoverOpen ? 1 : 0;
                 POINT actual{}; GetCursorPos(&actual); ScreenToClient(m_hWnd, &actual);
                 probeActualX = actual.x; probeActualY = actual.y;
             }
             // 窗口移动、捕获释放或排队的离开消息可能让悬停缓存过期。
             // 空闲点击按当前坐标重新命中；不能在已有拖拽/捕获期间补一次移动。
-            if (!mouseIsPressing && !windowDragActive && !panSliderDragging && !frameDragging)
+            if (!mouseIsPressing && !windowDragActive && !frameDragging)
                 OnMouseMove(0, x, y);
-            if (panButtonRect().contains(x, y) &&
-                (readingEnabled() || extraUIFlag == ShowExtraUI::bottomToolbar || panPopoverOpen)) {
-                panPopoverOpen = !panPopoverOpen;
-                if (probeInput) probePressRoute = 1;
-                mouseIsPressing = false; presentationClickCandidate = false;
-                operateQueue.push({ActionENUM::refresh});
-                return;
-            }
-            if (panPopoverOpen) {
-                const auto panel = panPanelRect();
-                if (panel.contains(x, y)) {
-                    if (probeInput) probePressRoute = 2;
-                    mouseIsPressing = false; presentationClickCandidate = false;
-                    if (PanPopoverLayout::automatic(panel).contains(x, y)) {
-                        GlobalVar::settingParameter.reserve[PanOptions::MODE] = 0;
-                    }
-                    else if (PanPopoverLayout::inertiaToggle(panel).contains(x, y)) {
-                        auto& enabled = GlobalVar::settingParameter.reserve[KineticOptions::ENABLED];
-                        enabled = !enabled;
-                    } else {
-                        for (int kind = 0; kind < 3; ++kind) if (PanPopoverLayout::sliderHit(panel, kind).contains(x,y)) {
-                            panSliderKind = kind;
-                            SetCapture(m_hWnd); panSliderDragging = true; updatePanSlider(x); break;
-                        }
-                    }
-                    operateQueue.push({ActionENUM::refresh});
-                    return;
-                }
-                panPopoverOpen = false;
-                if (probeInput) probePressRoute = 3;
-                operateQueue.push({ActionENUM::refresh});
-                return; // 外部点击只收起，不穿透成为图片拖动。
-            }
             if (frameControlsVisible()) {
                 const auto rect = AnimationControls::bar(winWidth, overlayDpi());
                 if (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height) {
@@ -2511,7 +2540,7 @@ public:
                 break;
             case ToolbarCommand::Command::ZoomActual: operateQueue.push({ ActionENUM::zoomActual }); break;
             case ToolbarCommand::Command::Fullscreen: operateQueue.push({ ActionENUM::toggleFullScreen }); break;
-            case ToolbarCommand::Command::Settings: operateQueue.push({ ActionENUM::setting, 0 }); break;
+            case ToolbarCommand::Command::Settings: ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 }); break;
             case ToolbarCommand::Command::ZoomOut: operateQueue.push({ ActionENUM::zoomOut }); break;
             case ToolbarCommand::Command::ZoomIn: operateQueue.push({ ActionENUM::zoomIn }); break;
             case ToolbarCommand::Command::ScreenPicker: openScreenPicker(); break;
@@ -2532,6 +2561,7 @@ public:
             if(!colorMenuRequested&&!rightClickMenuRequested&&!(savePromptVisible()&&savePromptLayout().panel.contains(x,y))&&GlobalVar::settingParameter.reserve[ViewerOptions::RIGHT_DRAG_INDEX]&&
                 curPar.imageAssetPtr&&!curPar.imageAssetPtr->isLoading&&hasCurrentImagePath()&&x<imageViewportWidth()&&
                 !(extraUIFlag==ShowExtraUI::bottomToolbar&&OverlayLayout::toolbarRect(winWidth,winHeight,overlayDpi()).contains(x,y))){
+                stopKinetic();stopKeyboardPan();heldZoomKey=0;
                 curPar.selectZoomTarget(curPar.zoomCur);rightZoomSlide=curPar.slideCur;rightZoom.begin(x,y,curPar.zoomCur);SetCapture(m_hWnd);
             }
             return;
@@ -2573,10 +2603,6 @@ public:
             }
             if(dockResizing){dockResizing=false;ReleaseCapture();return;}
             if(dockPress){psdDock.release();dockPress=false;if(GetCapture()==m_hWnd)ReleaseCapture();operateQueue.push({ActionENUM::refresh});return;}
-            if (panSliderDragging) {
-                updatePanSlider(x); panSliderDragging = false; ReleaseCapture();
-                return;
-            }
             if (frameDragging) {
                 seekFrameAt(x);
                 frameDragging = false;
@@ -2595,7 +2621,7 @@ public:
                 mouseIsPressing = false;
                 ReleaseCapture();
                 if (shouldClose)
-                    operateQueue.push({ ActionENUM::requestExit });
+                    operateQueue.push({ ActionENUM::requestExit, 1 });
                 return;
             }
             if (presentationMode && presentationClickCandidate) {
@@ -2621,7 +2647,6 @@ public:
                 kineticReleaseReaderOffset = readerOffset;
             }
             const bool canCoast = mouseIsPressing && !panPrecisionUsed && GetCapture() == m_hWnd && (wParam & MK_SHIFT) == 0 &&
-                GlobalVar::settingParameter.reserve[KineticOptions::ENABLED] &&
                 hasCurrentImagePath() && !curPar.imageAssetPtr->isLoading;
             const auto velocity = canCoast ? kineticSamples.release(
                 std::chrono::duration<double>(now.time_since_epoch()).count(), overlayDpi()) : KineticPan::Vector{};
@@ -2629,8 +2654,7 @@ public:
             panGesture.reset(); kineticSamples.reset();
             if (GetCapture() == m_hWnd) ReleaseCapture();
             // ReleaseCapture 会同步调用 OnCaptureLost；必须在其返回后才启动松手惯性。
-            if (canCoast && kineticMotion.start(velocity,
-                GlobalVar::settingParameter.reserve[KineticOptions::SENSITIVITY], winWidth, winHeight)) {
+            if (canCoast && kineticMotion.start(velocity, KineticPan::AUTO_SENSITIVITY, winWidth, winHeight)) {
                 kineticStartedAt = std::chrono::steady_clock::now();
                 kineticImageAnchor = curPar.slideCur;
                 kineticLastOffset = {};
@@ -2643,6 +2667,7 @@ public:
 
         case WM_RBUTTONUP: {//右键
             const bool zoomGesture=rightZoom.release();
+            ++probeRightZoomReleases;
             if(GetCapture()==m_hWnd)ReleaseCapture();
             if(zoomGesture){curPar.selectZoomTarget(curPar.zoomCur);rightClickMenuRequested=colorMenuRequested=false;return;}
             if(colorMenuRequested){colorMenuRequested=false;rightClickMenuRequested=false;openColorPanel();return;}
@@ -2656,7 +2681,7 @@ public:
                     MAKELPARAM(point.x, point.y));
             }
             else {
-                operateQueue.push({ ActionENUM::requestExit });
+                operateQueue.push({ ActionENUM::requestExit, 1 });
             }
             return;
         }
@@ -2679,6 +2704,8 @@ public:
     }
 
     void OnMouseMove(WPARAM btnState, int x, int y) override {
+        const bool readerHover=hasCurrentImagePath()&&OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y);
+        if(readerHover!=readerToggleHovered){readerToggleHovered=readerHover;operateQueue.push({ActionENUM::refresh});}
         if(savePromptVisible())operateQueue.push({ActionENUM::refresh});
         if(psdDock.move(x,y))operateQueue.push({ActionENUM::refresh});
         if(psdDock.draggingScroll())return;
@@ -2688,8 +2715,9 @@ public:
                 GlobalVar::settingParameter.reserve[ViewerOptions::RIGHT_DRAG_INDEX]==2);
             if(zoom){
                 const auto previous=curPar.zoomTarget;const double ratio=double(*zoom)/rightZoom.initialZoom();
-                const double ax=rightZoom.x()-imageViewportWidth()/2.,ay=rightZoom.y()-winHeight/2.;
-                curPar.slideCur=curPar.slideTarget=Cood{int(std::lround(ax+(rightZoomSlide.x-ax)*ratio)),int(std::lround(ay+(rightZoomSlide.y-ay)*ratio))};
+                // 右拖与方向键一样围绕窗口中心缩放，不让起拖位置改变图片的平移。
+                // 从手势初始偏移计算，避免高频消息的整数取整累计漂移。
+                curPar.slideCur=curPar.slideTarget=Cood{int(std::lround(rightZoomSlide.x*ratio)),int(std::lround(rightZoomSlide.y*ratio))};
                 curPar.zoomCur=curPar.zoomTarget=*zoom;curPar.zoomUserAdjusted=curPar.viewingTemporaryZoom=true;
                 applyReaderZoom(previous,ActionENUM::zoomPercent);constrainLongImage();constrainPanAfterTransform();showZoomIndicator();
                 operateQueue.push({ActionENUM::refresh});
@@ -2698,7 +2726,7 @@ public:
         }
         if(dockResizing){psdDock.resize(x);operateQueue.push({ActionENUM::refresh});return;}
         if(psdDock.splitterHit(x)){SetCursor(LoadCursorW(nullptr,IDC_SIZEWE));return;}
-        if(psdDock.contains(x,y) && !mouseIsPressing && !windowDragActive && !panSliderDragging &&
+        if(psdDock.contains(x,y) && !mouseIsPressing && !windowDragActive &&
             !(presentationCloseVisible() && OverlayLayout::presentationCloseRect(winWidth,winHeight,overlayDpi()).contains(x,y))) {
             SetCursor(LoadCursorW(nullptr,IDC_ARROW));return;
         }
@@ -2706,12 +2734,6 @@ public:
             const int tolerance = std::max(1, 5 * overlayDpi() / 96);
             if (std::abs(x - lastClickPosition.x) > tolerance ||
                 std::abs(y - lastClickPosition.y) > tolerance) lastClickDragged = true;
-        }
-        if (panSliderDragging) { updatePanSlider(x); return; }
-        if (panPopoverOpen) {
-            extraUIFlag = ShowExtraUI::bottomToolbar;
-            operateQueue.push({ActionENUM::refresh});
-            return;
         }
         if (frameDragging) { seekFrameAt(x); return; }
         if (curPar.imageAssetPtr && !curPar.imageAssetPtr->frames.empty()) {
@@ -2754,9 +2776,6 @@ public:
         }
         else {
             switch (OverlayLayout::hitTest(imageViewportWidth(), winHeight, x, y, overlayDpi(), edgeArrowsEnabled())) {
-            case OverlayLayout::Hit::PanMultiplier:
-                cursorPos = CursorPos::toolbarPan;
-                break;
             case OverlayLayout::Hit::EdgePreviousImage:
                 cursorPos = CursorPos::leftEdge;
                 break;
@@ -2831,6 +2850,11 @@ public:
                 break;
             }
 
+            if(readerToggleHovered) cursorPos=CursorPos::toolbar;
+            if(CanBrowseLayers()&&!readingEnabled()&&
+                OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y))
+                cursorPos=CursorPos::toolbar;
+
             if (y < 50 && abs(x - winWidth / 2) < 100) {
                 cursorPos = CursorPos::centerTop;
             }
@@ -2856,7 +2880,6 @@ public:
             case CursorPos::toolbarRotateRight:
             case CursorPos::toolbarFlipHorizontal:
             case CursorPos::toolbarFlipVertical:
-            case CursorPos::toolbarPan:
             case CursorPos::toolbarZoomFit:
             case CursorPos::toolbarFitImage:
             case CursorPos::toolbarZoomActual:
@@ -2906,9 +2929,10 @@ public:
     }
 
     void OnMouseLeave() override {
+        readerToggleHovered=false;
         if(psdDock.draggingScroll()&&GetCapture()==m_hWnd)return;
         if(psdDock.move(-1,-1))operateQueue.push({ActionENUM::refresh});
-        if ((mouseIsPressing || panSliderDragging) && GetCapture() == m_hWnd) return;
+        if (mouseIsPressing && GetCapture() == m_hWnd) return;
         endWindowDrag();
         liveBadgeHovered = false;
         SetCursor(LoadCursorW(nullptr, IDC_ARROW));
@@ -2919,14 +2943,15 @@ public:
     }
 
     void OnMouseWheel(UINT nFlags, short zDelta, int x, int y) override {
+        if (GetKeyState(VK_MENU) & 0x8000) nFlags |= WheelInput::ALT_FLAG;
         stopKeyboardPan();
         stopKinetic();
         POINT clientPoint{ static_cast<short>(x), static_cast<short>(y) };
         ScreenToClient(m_hWnd, &clientPoint);
-        if(psdDock.wheel(clientPoint.x,clientPoint.y,zDelta)) {
+        if(!(nFlags & WheelInput::ALT_FLAG) && psdDock.wheel(clientPoint.x,clientPoint.y,zDelta)) {
             operateQueue.push({ActionENUM::refresh});return;
         }
-        if (showExif && (nFlags & (MK_CONTROL | MK_SHIFT)) == 0 &&
+        if (showExif && (nFlags & (MK_CONTROL | MK_SHIFT | WheelInput::ALT_FLAG)) == 0 &&
             imageInfoPanelRect.contains(cv::Point{ clientPoint.x, clientPoint.y })) {
             if (imageInfoContentHeight > imageInfoViewportHeight) {
                 const int step = TextRenderingPolicy::scaledPixelSize(54, GetDpiForWindow(m_hWnd));
@@ -2944,11 +2969,13 @@ public:
             WheelInput::resolveReader(nFlags, zDelta, panStep, readerHorizontal(),
                 ShortcutConfig::getReaderWheelAction(shortcutStorage, 0),
                 ShortcutConfig::getReaderWheelAction(shortcutStorage, 1),
-                ShortcutConfig::getReaderWheelAction(shortcutStorage, 2)) :
+                ShortcutConfig::getReaderWheelAction(shortcutStorage, 2),
+                ShortcutConfig::getReaderWheelAction(shortcutStorage, 3)) :
             WheelInput::resolve(nFlags, zDelta, panStep,
             ShortcutConfig::getWheelAction(shortcutStorage, 0),
             ShortcutConfig::getWheelAction(shortcutStorage, 1),
-            ShortcutConfig::getWheelAction(shortcutStorage, 2));
+            ShortcutConfig::getWheelAction(shortcutStorage, 2),
+            ShortcutConfig::getWheelAction(shortcutStorage, 3));
         if (!interactionProbePath.empty()) {
             ++probeWheelCount;
             probeWheelIntent = static_cast<int>(modifiedWheel.intent);
@@ -3027,7 +3054,7 @@ public:
             exitPresentationMode();
             break;
         case EscapeBehavior::Action::ExitFullScreen:
-            jarkUtils::ToggleFullScreen(m_hWnd);
+            toggleSystemFullscreen();
             break;
         case EscapeBehavior::Action::RestoreWindow:
             ShowWindow(m_hWnd, SW_RESTORE);
@@ -3221,7 +3248,7 @@ public:
             if (presentationMode)
                 exitPresentationMode();
             else
-                jarkUtils::ToggleFullScreen(m_hWnd);
+                toggleSystemFullscreen();
             break;
         case ShortcutConfig::Action::RotateLeft:
             operateQueue.push({ ActionENUM::rotateLeft });
@@ -3276,16 +3303,16 @@ public:
             operateQueue.push({ ActionENUM::toggleExif });
             break;
         case ShortcutConfig::Action::OpenSettings:
-            operateQueue.push({ ActionENUM::setting, 0 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 });
             break;
         case ShortcutConfig::Action::RenameImage:
             renameCurrentImage();
             break;
         case ShortcutConfig::Action::OpenShortcuts:
-            operateQueue.push({ ActionENUM::setting, 2 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 2 });
             break;
         case ShortcutConfig::Action::OpenAbout:
-            operateQueue.push({ ActionENUM::setting, 3 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 3 });
             break;
         case ShortcutConfig::Action::DeleteImage:
             operateQueue.push({ ActionENUM::deleteImg });
@@ -3303,6 +3330,12 @@ public:
             return false;
         case ShortcutConfig::Action::ScreenPicker:
             openScreenPicker();
+            break;
+        case ShortcutConfig::Action::ColorPanel:
+            openColorPanel();
+            break;
+        case ShortcutConfig::Action::ToggleReader:
+            OnContextMenuCommand(WPARAM(ContextMenu::readerToggle));
             break;
         }
         return true;
@@ -3324,34 +3357,11 @@ public:
     }
 
     void OnKeyDown(WPARAM keyValue) override {
+        if (keyValue == VK_ESCAPE) StartupTrace::mark("key.escape");
         stopKinetic();
         if(keyValue==VK_ESCAPE && psdDock.opened()) {
             psdDock.close();psdDock.layout(winWidth,winHeight,overlayDpi());
             operateQueue.push({ActionENUM::refresh});return;
-        }
-        if (keyValue == VK_ESCAPE && panPopoverOpen) {
-            panPopoverOpen = false; panSliderDragging = false;
-            if (GetCapture() == m_hWnd) ReleaseCapture();
-            operateQueue.push({ActionENUM::refresh});
-            return;
-        }
-        if (panPopoverOpen) {
-            if (keyValue == VK_TAB) { panSliderKind = (panSliderKind + 1) % 3; operateQueue.push({ActionENUM::refresh}); return; }
-            auto* options = GlobalVar::settingParameter.reserve;
-            const auto slot = panSliderKind == 0 ? PanOptions::FIXED :
-                (panSliderKind == 1 ? PanOptions::SENSITIVITY : KineticOptions::SENSITIVITY);
-            int level = options[slot];
-            const int maximum = panSliderKind == 0 ? 11 : 19;
-            if (keyValue == VK_LEFT || keyValue == VK_DOWN) --level;
-            else if (keyValue == VK_RIGHT || keyValue == VK_UP) ++level;
-            else if (keyValue == VK_HOME) level = 0;
-            else if (keyValue == VK_END) level = maximum;
-            else level = -1;
-            if (level != -1 || keyValue == VK_LEFT || keyValue == VK_DOWN) {
-                options[slot] = std::clamp(level, 0, maximum);
-                if (panSliderKind == 0) options[PanOptions::MODE] = 1;
-                operateQueue.push({ActionENUM::refresh}); return;
-            }
         }
         const auto menuModifiers = currentShortcutModifiers();
         if (ContextMenuPolicy::isFixedMenuKey(static_cast<uint32_t>(keyValue),
@@ -3537,7 +3547,7 @@ public:
                 if (presentationMode)
                     exitPresentationMode();
                 else
-                    jarkUtils::ToggleFullScreen(m_hWnd);
+                    toggleSystemFullscreen();
             }break;
 
             case 'Q': {
@@ -3610,7 +3620,7 @@ public:
             }break;
 
             case VK_F1: {
-                operateQueue.push({ ActionENUM::setting, 0 });
+                ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 });
             }break;
 
             case VK_F2: {
@@ -3618,11 +3628,11 @@ public:
             }break;
 
             case VK_F3: {
-                operateQueue.push({ ActionENUM::setting, 2 });
+                ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 2 });
             }break;
 
             case VK_F4: {
-                operateQueue.push({ ActionENUM::setting, 3 });
+                ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 3 });
             }break;
 
             case VK_DELETE: { //DELETE
@@ -3688,7 +3698,7 @@ public:
         dockResizing=false;dockPress=false;
         stopKeyboardPan();
         stopKinetic();
-        mouseIsPressing = false; panSliderDragging = false;
+        mouseIsPressing = false;
         frameDragging = false; panGesture.reset();
         endWindowDrag();
     }
@@ -3700,15 +3710,24 @@ public:
         dockResizing=false;dockPress=false;
         stopKeyboardPan();
         stopKinetic();
-        if (panPopoverOpen) operateQueue.push({ActionENUM::refresh});
         heldZoomKey = 0;
         ctrlIsPressing = false;
         frameDragging = false;
         mouseIsPressing = false;
-        panSliderDragging = false; panPopoverOpen = false; panGesture.reset();
+        panGesture.reset();
         lastClickDragged = true;
         endWindowDrag();
         if (GetCapture() == m_hWnd) ReleaseCapture();
+    }
+
+    // 在沉浸显示或全屏里关闭时，保存进入前的普通窗口，而不是撑满显示器的那个矩形。
+    bool framedPlacementForSave(WINDOWPLACEMENT& placement) const override {
+        if (jarkUtils::FullScreenRestorePlacement(m_hWnd, placement)) return true;
+        if (presentationMode && presentationPlacementValid) {
+            placement = presentationWindowedPlacement;
+            return true;
+        }
+        return false;
     }
 
     void OnDestroy() override {
@@ -3754,6 +3773,34 @@ public:
                 log<<(okay?"PASS ":"FAIL ")<<"percent="<<percent<<" rotation="<<r<<" h="<<horizontal<<" v="<<vertical<<" max="<<maximum<<"\n";
                 if(!okay&&failed==1){cv::imwrite((directory/"actual.png").string(),actual);cv::imwrite((directory/"expected.png").string(),expected);}
             }
+        }
+        OperateQueue queue;for(int i=0;i<1000;++i)queue.push({ActionENUM::refresh});queue.push({ActionENUM::nextImg});queue.push({ActionENUM::refresh});
+        const bool queueOkay=queue.get().action==ActionENUM::refresh&&queue.get().action==ActionENUM::nextImg&&queue.get().action==ActionENUM::refresh&&queue.get().action==ActionENUM::none;
+        if(!queueOkay)++failed;log<<(queueOkay?"PASS ":"FAIL ")<<"refresh coalescing preserves action order\n";
+        const bool printOkay=Printer::offscreenPreviewTest();if(!printOkay)++failed;log<<(printOkay?"PASS ":"FAIL ")<<"print percentages stay outside preview\n";
+        const bool printOptionsOkay=Printer::offscreenOptionsTest();if(!printOptionsOkay)++failed;log<<(printOptionsOkay?"PASS ":"FAIL ")<<"print rotation, paper orientation, fill and custom size reach the preview\n";
+        for(bool dark:{false,true})for(uint32_t level=0;level<4;++level){
+            cv::Mat canvas(100,120,CV_8UC4,cv::Scalar(80,100,120,255));
+            const uint32_t background=ViewerOptions::withPanelAlpha(dark?ImageInfoPresentation::DARK_PANEL_BACKGROUND:ImageInfoPresentation::LIGHT_PANEL_BACKGROUND,static_cast<ViewerOptions::InfoPanelOpacity>(level));
+            ImageInfoPalette palette{background,dark?ImageInfoPresentation::DARK_PANEL_BORDER:ImageInfoPresentation::LIGHT_PANEL_BORDER};
+            drawInfoPanelBackdrop(canvas,{10,10,100,80},8,palette);
+            cv::Mat expected(1,1,CV_8UC4,cv::Scalar(80,100,120,255)),overlay(1,1,CV_8UC4,jarkUtils::to_cv_scalar(background));jarkUtils::overlayImg(expected,overlay,0,0);
+            const bool okay=cv::norm(canvas(cv::Rect(60,50,1,1)),expected,cv::NORM_INF)<=1;
+            if(!okay)++failed;log<<(okay?"PASS ":"FAIL ")<<"info opacity dark="<<dark<<" level="<<level<<"\n";
+        }
+        // 同一图片预览转真图、实况帧切换不得受“下次打开的记忆规则”影响。
+        app.imgFileList={file};app.curFileIdx=0;app.winWidth=800;app.winHeight=600;
+        GlobalVar::settingParameter.reserve[ViewingOptions::READING]=0;
+        app.rotationStore.setTransform(file,{1,true,true});
+        for(uint32_t mode=0;mode<3;++mode){
+            GlobalVar::settingParameter.reserve[ViewingOptions::TRANSFORM_MEMORY]=mode;
+            app.curPar.rotation=3;app.curPar.flipHorizontal=true;app.curPar.flipVertical=false;
+            app.initCurrentImageParameters(true);
+            const bool retained=app.curPar.rotation==3&&app.curPar.flipHorizontal&&!app.curPar.flipVertical;
+            app.initCurrentImageParameters();
+            const bool restored=app.curPar.rotation==(mode?1:0)&&app.curPar.flipHorizontal==(mode==2)&&app.curPar.flipVertical==(mode==2);
+            if(!retained||!restored)++failed;
+            log<<(retained&&restored?"PASS ":"FAIL ")<<"same-image transform and reopen policy mode="<<mode<<"\n";
         }
         log<<"passed="<<passed<<" failed="<<failed<<"\n";return failed==0&&passed==48;
     }
@@ -3839,6 +3886,10 @@ public:
     void OnContextMenuCommand(WPARAM wParam) override {
         stopKinetic();
         const int commandId = static_cast<int>(LOWORD(wParam));
+        if(commandId>=int(ContextMenu::slideshowIntervalFirst)&&commandId<=int(ContextMenu::slideshowIntervalLast)){
+            GlobalVar::settingParameter.pptTimeout=SlideshowPolicy::INTERVAL_SECONDS[commandId-int(ContextMenu::slideshowIntervalFirst)];
+            if(slideshowPlaying)scheduleSlideshowNext();operateQueue.push({ActionENUM::refresh});return;
+        }
         if (commandId >= static_cast<int>(ContextMenu::readerToggle) && commandId <= static_cast<int>(ContextMenu::readerNext)) {
             auto* options = GlobalVar::settingParameter.reserve;
             const auto command = static_cast<ContextMenu>(commandId);
@@ -3855,7 +3906,11 @@ public:
                 }
                 return;
             }
-            if (command == ContextMenu::readerToggle) options[ViewingOptions::READING] ^= 1;
+            if (command == ContextMenu::readerToggle) {
+                options[ViewingOptions::READING] ^= 1;
+                if (readingEnabled() && psdDock.opened()) {psdDock.close();psdDock.layout(winWidth,winHeight,overlayDpi());}
+                stopKeyboardPan();stopKinetic();
+            }
             if (command == ContextMenu::readerVertical) options[ViewingOptions::AXIS] = 0;
             if (command == ContextMenu::readerHorizontal) options[ViewingOptions::AXIS] = 1;
             if (command == ContextMenu::readerSingle) options[ViewingOptions::DOUBLE_PAGE] = 0;
@@ -3899,6 +3954,7 @@ public:
 
         switch ((ContextMenu)wParam) {
         case ContextMenu::saveImageCopy: saveCurrentImageCopy(); break;
+        case ContextMenu::saveImageOriginal: saveCurrentOriginal(); break;
         case ContextMenu::screenColorPicker: openScreenPicker(); break;
         case ContextMenu::colorEditor: openColorPanel(); break;
         case ContextMenu::psdLayers:
@@ -3910,7 +3966,7 @@ public:
                 showExif=false;
                 psdDock.open(imgFileList[curFileIdx]);psdDock.layout(winWidth,winHeight,overlayDpi());
                 if(!curPar.viewingTemporaryZoom) {
-                    curPar.setZoom(curPar.fitWindowZoom(imageViewportWidth(),winHeight));
+                    curPar.setZoom(curPar.fitWindowZoom(fitBox().width,fitBox().height));
                     curPar.slideCur=Cood{};curPar.slideTarget=Cood{};
                 }
                 operateQueue.push({ActionENUM::refresh});
@@ -3978,23 +4034,23 @@ public:
             if (presentationMode)
                 exitPresentationMode();
             else
-                jarkUtils::ToggleFullScreen(m_hWnd);
+                toggleSystemFullscreen();
         }break;
 
         case ContextMenu::openSetting: {
-            operateQueue.push({ ActionENUM::setting, 0 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 });
         }break;
 
         case ContextMenu::openHelp: {
-            operateQueue.push({ ActionENUM::setting, 2 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 2 });
         }break;
 
         case ContextMenu::aboutSoftware: {
-            operateQueue.push({ ActionENUM::setting, 3 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 3 });
         }break;
 
         case ContextMenu::exitSoftware: {
-            operateQueue.push({ ActionENUM::requestExit });
+            operateQueue.push({ ActionENUM::requestExit, 1 });
         }break;
 
         case ContextMenu::backgroundTransparent: {
@@ -4098,7 +4154,7 @@ public:
             // 图片外背景，回到带边框的普通窗口；再双击必须原样回到沉浸预览，而不是把
             // 普通窗口切成系统全屏——那样背景会变成普通窗口的背景设置。
             if (jarkUtils::IsFullScreen(m_hWnd))
-                jarkUtils::ToggleFullScreen(m_hWnd);
+                toggleSystemFullscreen();
             else if (presentationMode)
                 exitPresentationMode();
             else
@@ -4111,7 +4167,7 @@ public:
             // 全屏和沉浸预览都没有“最大化”可言，这两种状态下双击一律理解为还原。
             // 注意不能走 OnMaximizeRequested()，那是进入沉浸预览而不是最大化窗口。
             if (jarkUtils::IsFullScreen(m_hWnd))
-                jarkUtils::ToggleFullScreen(m_hWnd);
+                toggleSystemFullscreen();
             else if (presentationMode)
                 exitPresentationMode();
             else
@@ -4176,6 +4232,9 @@ public:
         stopKeyboardPan();
         stopKinetic();
 
+        const bool maximized = IsZoomed(m_hWnd) != FALSE;
+        const bool maximizeTransition = wasMaximized != maximized;
+        wasMaximized = maximized;
         const int oldHeight = winHeight;
         const bool originalLong = currentIsLongImage() &&
             GlobalVar::settingParameter.reserve[ViewingOptions::LONG_IMAGE] == 0;
@@ -4190,19 +4249,19 @@ public:
         }
 
         if (hasInitWinSize) {
-            if (restoringFrameWithoutZoom)
-                curPar.updateZoomList(winWidth,winHeight);
+            if (restoringFrameWithoutZoom || (maximizeTransition && !applyingViewingSettings))
+                curPar.updateZoomList(fitBox().width, fitBox().height);
             else if (readingEnabled())
-                curPar.updateZoomList(winWidth, winHeight);
+                curPar.updateZoomList(fitBox().width, fitBox().height);
             else if (!applyingViewingSettings && originalLong && currentIsLongImage()) {
                 // 客户区变高时保留图片顶部相对窗口的位置，不重新跳回图顶。
                 curPar.slideCur.y += (oldHeight - static_cast<int>(height)) / 2;
                 curPar.slideTarget.y += (oldHeight - static_cast<int>(height)) / 2;
-                curPar.updateZoomList(winWidth, winHeight);
+                curPar.updateZoomList(fitBox().width, fitBox().height);
                 constrainLongImage();
             }
             else if (!applyingViewingSettings && curPar.viewingTemporaryZoom)
-                curPar.updateZoomList(winWidth, winHeight);
+                curPar.updateZoomList(fitBox().width, fitBox().height);
             else if (viewingLocked() || currentIsLongImage())
                 applyViewingScale(true);
             else if (presentationMode)
@@ -4210,7 +4269,9 @@ public:
             else if (framedWindowAnchored)
                 applyAnchoredWindowImageLayout();
             else
-                curPar.updateZoomList(winWidth, winHeight);
+                curPar.updateZoomList(fitBox().width, fitBox().height);
+
+            if (maximizeTransition && maximized && !restoringFrameWithoutZoom) fitExpandedView();
 
             cv::Mat srcImg;
             if (curPar.imageAssetPtr->format == ImageFormat::None || curPar.imageAssetPtr->format == ImageFormat::Still)
@@ -5055,13 +5116,9 @@ public:
         cv::extractChannel(maskSurface, mask, 3);
         blurred.copyTo(canvas(clipped), mask);
 
-        auto border = roundedSurface(panel.width, panel.height, radius, palette.border);
-        jarkUtils::overlayImg(canvas, border, panel.x, panel.y);
-        if (panel.width > 2 && panel.height > 2) {
-            auto fill = roundedSurface(panel.width - 2, panel.height - 2,
-                std::max(1, radius - 1), palette.background);
-            jarkUtils::overlayImg(canvas, fill, panel.x + 1, panel.y + 1);
-        }
+        // 边框只能画轮廓，不能先铺满不透明底色再盖透明填充。
+        auto surface = roundedSurface(panel.width, panel.height, radius, palette.background, palette.border);
+        jarkUtils::overlayImg(canvas, surface, panel.x, panel.y);
     }
 
     // 当前图的解码结果，信息面板与直方图都要用
@@ -5126,6 +5183,12 @@ public:
             imageInfoModelCache = ImageInfoPresentation::build(
                 asset ? asset->exifInfo : std::string_view{}, language,
                 imageColorMode(asset), currentColorSpaceName(), currentJpegQualityFactor());
+            if(hasCurrentImagePath()){
+                WIN32_FILE_ATTRIBUTE_DATA data{};FILETIME local{};SYSTEMTIME time{};
+                if(GetFileAttributesExW(imgFileList[curFileIdx].c_str(),GetFileExInfoStandard,&data)&&
+                    FileTimeToLocalFileTime(&data.ftLastWriteTime,&local)&&FileTimeToSystemTime(&local,&time))
+                    imageInfoModelCache.fileDate=std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}",time.wYear,time.wMonth,time.wDay,time.wHour,time.wMinute,time.wSecond);
+            }
         }
         return imageInfoModelCache;
     }
@@ -5408,6 +5471,18 @@ public:
             imageInfoCloseRect = {};
             return;
         }
+        if(GlobalVar::settingParameter.reserve[ViewerOptions::INFO_TEXT_ONLY]){
+            imageInfoPanelRect={};imageInfoCloseRect={};
+            const int dpi=overlayDpi(),font=MulDiv(14,dpi,96),line=MulDiv(24,dpi,96),margin=MulDiv(16,dpi,96);
+            textDrawer.setSize(font);int y=margin+FullscreenInfoBar::badgeTopOffset(fullscreenInfoBarVisible(),dpi);
+            for(const auto& value:ImageInfoPresentation::textOnlyRows(currentImageInfoModel())){
+                if(!value.empty()){const cv::Rect r{margin,y,std::max(1,canvas.cols-margin*2),line};
+                    textDrawer.putAlignLeft(canvas,{r.x+1,r.y+1,r.width,r.height},value.c_str(),0xFF000000u);
+                    textDrawer.putAlignLeft(canvas,r,value.c_str(),0xFFFFFFFFu);}
+                y+=line;
+            }
+            return;
+        }
         drawImageInfoCard(canvas, ImageInfoPresentation::Mode::Full);
     }
 
@@ -5463,6 +5538,34 @@ public:
             target.y + (target.height - icon.rows) / 2);
     }
 
+    // 悬停提示的计时状态（TooltipPolicy.h）。按钮用 CursorPos 区分，阅读开关另给一个键。
+    static constexpr int READER_TOGGLE_TOOLTIP_KEY = 100000;
+    int tooltipKey = -1;
+    std::chrono::steady_clock::time_point tooltipHoverStart{}, tooltipLastVisible{};
+    bool tooltipQuick = false, tooltipSuppressed = false, tooltipVisible = false;
+
+    int currentTooltipKey() const {
+        if (readerToggleHovered) return READER_TOGGLE_TOOLTIP_KEY;
+        return toolbarTooltip() ? static_cast<int>(cursorPos) : -1;
+    }
+
+    // 每帧调一次：换了按钮就重新计时；算出这一帧该不该显示。
+    void updateTooltipVisibility() {
+        const auto now = std::chrono::steady_clock::now();
+        const int key = currentTooltipKey();
+        if (key != tooltipKey) {
+            const bool shownBefore = tooltipLastVisible != std::chrono::steady_clock::time_point{};
+            tooltipQuick = TooltipPolicy::quickReshow(
+                std::chrono::duration<double, std::milli>(now - tooltipLastVisible).count(), shownBefore);
+            tooltipKey = key;
+            tooltipHoverStart = now;
+            tooltipSuppressed = false;
+        }
+        tooltipVisible = key >= 0 && TooltipPolicy::visible(
+            std::chrono::duration<double, std::milli>(now - tooltipHoverStart).count(), tooltipSuppressed, tooltipQuick);
+        if (tooltipVisible) tooltipLastVisible = now;
+    }
+
     const char* toolbarTooltip() const {
         const bool chinese = isChineseUI();
         switch (cursorPos) {
@@ -5508,69 +5611,38 @@ public:
         }
     }
 
-    void drawPanButton(cv::Mat& canvas) {
-        const auto rect = panButtonRect();
-        const int scale = OverlayLayout::toolbarScale(canvas.cols, overlayDpi());
-        auto surface = roundedSurface(rect.width, rect.height, std::max(3, rect.height/4),
-            panPopoverOpen ? 0xC03B82F6u : 0xD10D0F14u);
-        jarkUtils::overlayImg(canvas, surface, rect.x, rect.y);
-        // drawOverlayIcon 接收的是按钮盒（内部还会留图标边距），不能传已经缩小的图标尺寸。
-        const int icon = std::min(rect.height, OverlayLayout::scaled(32, scale));
-        drawOverlayIcon(canvas, extraUIRes.hand,
-            {rect.x + OverlayLayout::scaled(2, scale), rect.y + (rect.height-icon)/2, icon, icon});
-        textDrawer.setSize(OverlayLayout::scaled(12, scale));
-        const auto* options = GlobalVar::settingParameter.reserve;
-        const char* label = options[PanOptions::MODE] ? PanOptions::LABELS[options[PanOptions::FIXED]] :
-            tr("自动", "Auto", "自動");
-        textDrawer.putAlignCenter(canvas,
-            {rect.x + icon + 2, rect.y, std::max(1,rect.width-icon-2), rect.height}, label, 0xFFDDE1E9u);
-    }
-
-    void drawPanPopover(cv::Mat& canvas) {
-        if (!panPopoverOpen) return;
-        const auto panel = panPanelRect();
-        auto surface = roundedSurface(panel.width, panel.height, std::max(2, panel.height/12),
-            0xF20D0F14u, 0x557E8AA3u);
-        jarkUtils::overlayImg(canvas, surface, panel.x, panel.y);
-        const auto automatic = PanPopoverLayout::automatic(panel);
-        const auto* options = GlobalVar::settingParameter.reserve;
-        textDrawer.setSize(std::max(10, std::min(
-            OverlayLayout::scaled(16, OverlayLayout::dpiScale(overlayDpi())), automatic.height/2)));
-        const std::string label = std::format("{}   {}", options[PanOptions::MODE] == 0 ? "●" : "○",
-            tr("自动拖拽", "Automatic drag", "自動拖曳"));
-        textDrawer.putAlignLeft(canvas, toCvRect(automatic), label.c_str(), 0xFFE6EAF2u);
-        const std::string fixed = std::format("{}  {}", tr("固定倍率", "Fixed multiplier", "固定倍率"),
-            PanOptions::LABELS[options[PanOptions::FIXED]]);
-        textDrawer.putAlignLeft(canvas,
-            toCvRect(PanPopoverLayout::fixedLabel(panel)),
-            fixed.c_str(), options[PanOptions::MODE] ? 0xFF60A5FAu : 0xFF9AA5B8u);
-        const std::string inertia = std::format("{}  {}", options[KineticOptions::ENABLED] ? "●" : "○",
-            tr("惯性滑动", "Inertia", "慣性滑動"));
-        textDrawer.putAlignLeft(canvas, toCvRect(PanPopoverLayout::inertiaToggle(panel)), inertia.c_str(), 0xFFE6EAF2u);
-        for (int kind = 1; kind <= 2; ++kind) {
-            const auto level = options[kind == 1 ? PanOptions::SENSITIVITY : KineticOptions::SENSITIVITY];
-            const std::string caption = std::format("{}  {} / 20",
-                kind == 1 ? tr("智能加速灵敏度", "Auto sensitivity", "智慧加速靈敏度") :
-                    tr("惯性滑动灵敏度", "Inertia sensitivity", "慣性滑動靈敏度"), level + 1);
-            textDrawer.putAlignLeft(canvas, toCvRect(PanPopoverLayout::sensitivityLabel(panel, kind)), caption.c_str(), 0xFFE6EAF2u);
-        }
-        for (int kind = 0; kind < 3; ++kind) {
-            const auto track = PanPopoverLayout::slider(panel, kind);
-            const int cy = track.y + track.height/2;
-            const int maximum = kind == 0 ? 11 : 19;
-            const int selected = options[kind == 0 ? PanOptions::FIXED :
-                (kind == 1 ? PanOptions::SENSITIVITY : KineticOptions::SENSITIVITY)];
-            cv::line(canvas, {track.x,cy}, {track.x+track.width,cy}, cv::Scalar(130,120,110,255), 2);
-            for (int level=0; level<=maximum; ++level) {
-                const int x = track.x + track.width * level / maximum;
-                cv::line(canvas, {x,cy-3}, {x,cy+3}, cv::Scalar(210,210,210,255), 1);
-            }
-            cv::circle(canvas, {track.x + track.width * selected/maximum,cy},
-                std::max(3,track.height/5), cv::Scalar(250,165,96,255), -1, cv::LINE_AA);
+    void drawReaderToggle(cv::Mat& canvas) {
+        if(!hasCurrentImagePath())return;
+        const auto r=OverlayLayout::readerToggleRect(canvas.cols,canvas.rows,overlayDpi());
+        const bool active=readingEnabled(),hover=readerToggleHovered;
+        const auto surface=roundedSurface(r.width,r.height,std::max(2,r.height/5),
+            hover?0xEF395A88u:active?0xEF245B96u:0xD10D0F14u);
+        jarkUtils::overlayImg(canvas,surface,r.x,r.y);
+        textDrawer.setSize(std::max(10,r.height/2));
+        textDrawer.putAlignCenter(canvas,toCvRect(r),active?tr("退出阅读","Exit reader","退出閱讀"):tr("连续阅读","Reading","連續閱讀"),0xFFFFFFFFu);
+        if(hover&&tooltipVisible){
+            textDrawer.setSize(HintLayout::scale(TooltipPolicy::TEXT_SIZE,overlayDpi()));
+            std::string tip=active?tr("退出连续阅读","Exit continuous reading","退出連續閱讀"):tr("进入连续阅读","Enter continuous reading","進入連續閱讀");
+            const auto key=ShortcutConfig::getBinding(GlobalVar::settingParameter.reserve,ShortcutConfig::Action::ToggleReader);
+            if(key)tip+=" ("+ShortcutConfig::keyName(key,GlobalVar::settingParameter.UI_LANG)+")";
+            const auto hint=HintLayout::tooltip(canvas.cols,canvas.rows,r.x+r.width/2,r.y,
+                textDrawer.measureWidth(tip.c_str(),true),textDrawer.getSize(),overlayDpi());
+            const auto bubble=roundedSurface(hint.width,hint.height,HintLayout::scale(7,overlayDpi()),0xE6000000u);
+            jarkUtils::overlayImg(canvas,bubble,hint.x,hint.y);
+            textDrawer.putAlignCenter(canvas,{hint.x,hint.y,hint.width,hint.height},tip.c_str(),0xFFE8EAF0u);
         }
     }
 
     void drawViewerToolbar(cv::Mat& canvas) {
+        drawReaderToggle(canvas);
+        if(CanBrowseLayers()){
+            const auto r=OverlayLayout::layerButtonRect(canvas.cols,canvas.rows,overlayDpi());
+            const bool hover=r.contains(mousePos.x,mousePos.y);
+            const auto surface=roundedSurface(r.width,r.height,std::max(2,r.height/5),hover?0xEF395A88u:0xD10D0F14u);
+            jarkUtils::overlayImg(canvas,surface,r.x,r.y);
+            textDrawer.setSize(std::max(10,r.height/2));
+            textDrawer.putAlignCenter(canvas,toCvRect(r),tr("图层","Layers","圖層"),0xFFFFFFFFu);
+        }
         const auto toolbar = OverlayLayout::toolbarRect(canvas.cols, canvas.rows, overlayDpi());
         auto pill = roundedSurface(toolbar.width, toolbar.height,
             std::max(8, toolbar.height / 3), 0xD10D0F14u, OverlayLayout::TOOLBAR_BORDER);
@@ -5596,7 +5668,6 @@ public:
             extraUIRes.flipHorizontal, CursorPos::toolbarFlipHorizontal, curPar.flipHorizontal);
         drawToolbarButton(canvas, OverlayLayout::flipVerticalRect(canvas.cols, canvas.rows, overlayDpi()),
             extraUIRes.flipVertical, CursorPos::toolbarFlipVertical, curPar.flipVertical);
-        drawPanButton(canvas);
 
         drawToolbarButton(canvas, OverlayLayout::toolbarPreviousRect(canvas.cols, canvas.rows, overlayDpi()),
             extraUIRes.leftArrow, CursorPos::toolbarPrevious);
@@ -5609,7 +5680,7 @@ public:
         // 高亮判定改成按当前缩放比对，不再看缓存索引——索引会因为 zoomList 重建而指偏。
         drawToolbarButton(canvas, OverlayLayout::zoomFitRect(canvas.cols, canvas.rows, overlayDpi()),
             extraUIRes.fitWindow, CursorPos::toolbarZoomFit,
-            curPar.zoomTarget == curPar.fitWindowZoom(imageViewportWidth(), winHeight));
+            curPar.zoomTarget == curPar.fitWindowZoom(fitBox().width, fitBox().height));
         drawToolbarButton(canvas, OverlayLayout::fitImageRect(canvas.cols, canvas.rows, overlayDpi()),
             extraUIRes.fitImage, CursorPos::toolbarFitImage);
         drawToolbarButton(canvas, OverlayLayout::zoomActualRect(canvas.cols, canvas.rows, overlayDpi()),
@@ -5651,7 +5722,9 @@ public:
                 zoomText.c_str(), 0xBFDDE1E9u);
         }
 
-        if (const char* tooltip = panPopoverOpen ? nullptr : toolbarTooltip()) {
+        const char* tooltip = tooltipVisible ? toolbarTooltip() : nullptr;
+        if (tooltip) {
+            textDrawer.setSize(HintLayout::scale(TooltipPolicy::TEXT_SIZE, overlayDpi()));
             OverlayLayout::Rect hovered{};
             switch (cursorPos) {
             case CursorPos::toolbarPrevious: hovered = OverlayLayout::toolbarPreviousRect(canvas.cols, canvas.rows, overlayDpi()); break;
@@ -5804,7 +5877,7 @@ public:
             infoBarUtf8Title = jarkUtils::wstringToUtf8(currentTitleText);
             const int measured = textDrawer.measureWidth(infoBarUtf8Title.c_str());
             infoBarTextWidth = measured > 0 ?
-                MulDiv(measured, USER_DEFAULT_SCREEN_DPI, dpi) + 2 :
+                FullscreenInfoBar::measuredTextWidth(measured,dpi) :
                 static_cast<int>(currentTitleText.size()) * 8;
             infoBarMeasuredTitle = currentTitleText;
             infoBarMeasuredDpi = dpi;
@@ -5889,9 +5962,15 @@ public:
         put("count", imgFileList.size());
         put("width", winWidth); put("height", winHeight); put("dpi", overlayDpi());
         put("shape", presentationMode ? 1 : (jarkUtils::IsFullScreen(m_hWnd) ? 2 : 0));
+        put("maximized", IsZoomed(m_hWnd) ? 1 : 0);
+        {const auto h=OverlayLayout::flipHorizontalRect(imageViewportWidth(),winHeight,overlayDpi());
+            const auto v=OverlayLayout::flipVerticalRect(imageViewportWidth(),winHeight,overlayDpi());
+            put("flipHX",h.x+h.width/2);put("flipHY",h.y+h.height/2);
+            put("flipVX",v.x+v.width/2);put("flipVY",v.y+v.height/2);}
         put("zoom", curPar.displayZoomPercent());
         put("dockOpen",psdDock.opened()?1:0);put("dockBusy",psdDock.busy()?1:0);
         put("layerEntry",CanBrowseLayers()?1:0);
+        {const auto r=OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi());put("layerButtonX",r.x+r.width/2);put("layerButtonY",r.y+r.height/2);}
         put("screenPickerBusy",ScreenPickerSession::isRunning()?1:0);
         put("screenPickerWorker",ScreenPickerSession::workerThreadId());
         put("colorPanelBusy",ScreenColorWindow::isRunning()?1:0);
@@ -5935,15 +6014,14 @@ public:
         put("zoomRaw", curPar.zoomTarget); put("zoomIndex", curPar.zoomIndex);
         put("zoomPrevious", curPar.zoomIndex > 0 ? curPar.zoomList[curPar.zoomIndex - 1] : 0);
         put("wheelCount", probeWheelCount); put("wheelIntent", probeWheelIntent);
+        put("rightZoomReleases", probeRightZoomReleases); put("rightZoomHeld", rightZoom.held()?1:0);
         put("readerEnlargement", readerEnlargement);
         put("zoomExact", double(curPar.zoomTarget) / curPar.ZOOM_BASE /
             (curPar.previewToSource > 0 ? curPar.previewToSource : 1));
         put("slideX", curPar.slideCur.x); put("slideY", curPar.slideCur.y);
-        put("panPopover", panPopoverOpen ? 1 : 0);
         put("pressCount", probePressCount); put("pressRoute", probePressRoute);
         put("pressX", probePressX); put("pressY", probePressY);
         put("actualMouseX", probeActualX); put("actualMouseY", probeActualY);
-        put("pressHadPopover", probePressPopover);
         put("imageDragging", mouseIsPressing ? 1 : 0);
         put("windowDragging", windowDragActive ? 1 : 0);
         put("panMoves",panMoveCount); put("panDeltaX",lastPanDelta.x); put("panDeltaY",lastPanDelta.y);
@@ -5952,32 +6030,13 @@ public:
                 static_cast<uint32_t>(ShortcutConfig::getReaderWheelAction(GlobalVar::settingParameter.reserve, index)));
         put("readerAnchor",readerAnchor); put("readerDirty",readerDirty ? 1 : 0);
         put("toolbarVisible", extraUIFlag == ShowExtraUI::bottomToolbar ? 1 : 0);
-        const auto panButton = panButtonRect();
-        const auto panPanel = panPanelRect();
-        const auto panTrack = PanPopoverLayout::slider(panPanel);
-        put("panButtonX",panButton.x); put("panButtonY",panButton.y);
-        put("panButtonW",panButton.width); put("panButtonH",panButton.height);
-        put("panPanelX",panPanel.x); put("panPanelY",panPanel.y);
-        put("panPanelW",panPanel.width); put("panPanelH",panPanel.height);
-        put("panTrackX",panTrack.x); put("panTrackY",panTrack.y);
-        put("panTrackW",panTrack.width); put("panTrackH",panTrack.height);
-        put("panMode", GlobalVar::settingParameter.reserve[PanOptions::MODE]);
-        put("panFixed", GlobalVar::settingParameter.reserve[PanOptions::FIXED]);
-        put("panSensitivity", GlobalVar::settingParameter.reserve[PanOptions::SENSITIVITY]);
-        const auto panAuto = PanPopoverLayout::automatic(panPanel);
-        put("panAutoX",panAuto.x); put("panAutoY",panAuto.y); put("panAutoW",panAuto.width); put("panAutoH",panAuto.height);
-        for (int kind=1;kind<=2;++kind) {
-            const auto track=PanPopoverLayout::slider(panPanel,kind);
-            const auto prefix=kind==1?"autoSensitivity":"inertiaSensitivityTrack";
-            put((std::string(prefix)+"X").c_str(),track.x); put((std::string(prefix)+"Y").c_str(),track.y);
-            put((std::string(prefix)+"W").c_str(),track.width); put((std::string(prefix)+"H").c_str(),track.height);
-        }
-        const auto inertiaToggleRect=PanPopoverLayout::inertiaToggle(panPanel);
-        put("inertiaToggleX",inertiaToggleRect.x); put("inertiaToggleY",inertiaToggleRect.y);
-        put("inertiaToggleW",inertiaToggleRect.width); put("inertiaToggleH",inertiaToggleRect.height);
-        put("inertiaEnabled", GlobalVar::settingParameter.reserve[KineticOptions::ENABLED]);
-        put("inertiaSensitivity", GlobalVar::settingParameter.reserve[KineticOptions::SENSITIVITY]);
-        put("inertiaActive", kineticMotion.active() ? 1 : 0); put("inertiaStarts", kineticStarts);
+        put("tooltipVisible", tooltipVisible ? 1 : 0);
+        { const auto r = OverlayLayout::rotateLeftRect(imageViewportWidth(), winHeight, overlayDpi());
+          put("rotateLeftX", r.x + r.width / 2); put("rotateLeftY", r.y + r.height / 2); }
+        put("slideshowSeconds", GlobalVar::settingParameter.pptTimeout);
+        put("openAnimating", openAnimating ? 1 : 0); put("settingRequests", probeSettingRequests.load()); put("settingLaunches", probeSettingLaunches.load());
+        put("settingActivations", probeSettingActivations.load()); put("settingThreads", probeSettingThreads.load());
+        put("settingDeferred", probeSettingDeferred.load()); put("settingWorking", Setting::isWorking ? 1 : 0); put("settingHwnd", Setting::hwnd ? 1 : 0); put("inertiaActive", kineticMotion.active() ? 1 : 0); put("inertiaStarts", kineticStarts);
         put("inertiaStartX", kineticImageAnchor.x); put("inertiaStartY", kineticImageAnchor.y);
         put("inertiaVX", kineticLastVelocity.x); put("inertiaVY", kineticLastVelocity.y);
         put("inertiaDuration", kineticMotion.duration());
@@ -6005,17 +6064,21 @@ public:
             state << "wheel" << index << '=' << setting.reserve[ShortcutConfig::WHEEL_BASE_INDEX+index] << '\n';
         for (size_t slot = ViewerOptions::STORAGE_BASE; slot < ViewerOptions::STORAGE_BASE + ViewerOptions::SLOT_COUNT; ++slot)
             state << "pref" << slot << '=' << setting.reserve[slot] << '\n';
-        for (size_t slot = PanOptions::BASE; slot < PanOptions::BASE + PanOptions::SLOTS; ++slot)
-            state << "pref" << slot << '=' << GlobalVar::settingParameter.reserve[slot] << '\n';
-        for (size_t slot = KineticOptions::BASE; slot < KineticOptions::BASE + KineticOptions::SLOTS; ++slot)
-            state << "pref" << slot << '=' << GlobalVar::settingParameter.reserve[slot] << '\n';
         const auto rect = currentImageRect();
         put("left", rect.left); put("top", rect.top); put("right", rect.right); put("bottom", rect.bottom);
-        put("loading", curPar.imageAssetPtr->isLoading || !pendingImagePath.empty() ? 1 : 0); put("rotation", curPar.rotation);
-        put("viewSettled", curPar.zoomCur == curPar.zoomTarget && curPar.slideCur == curPar.slideTarget ? 1 : 0);
+        put("loading", curPar.imageAssetPtr->isLoading || !pendingImagePath.empty() ? 1 : 0); put("rotation", curPar.rotation); put("flipH", curPar.flipHorizontal); put("flipV", curPar.flipVertical);
+        // 开场动画期间画面还在长大，读屏的测试要等它放完才算稳定。
+        put("viewSettled", curPar.zoomCur == curPar.zoomTarget && curPar.slideCur == curPar.slideTarget &&
+            !openAnimating ? 1 : 0);
         for (size_t slot = ViewingOptions::BASE; slot < ViewingOptions::BASE + ViewingOptions::SLOTS; ++slot)
             put(("pref" + std::to_string(slot)).c_str(), GlobalVar::settingParameter.reserve[slot]);
         put("lock", viewingLocked() ? 1 : 0); put("long", currentIsLongImage() ? 1 : 0);
+        {const auto r=OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi());
+            put("readerButtonX",r.x+r.width/2);put("readerButtonY",r.y+r.height/2);
+            put("readerButtonVisible",hasCurrentImagePath()&&(readingEnabled()||extraUIFlag==ShowExtraUI::bottomToolbar));
+            put("readerButtonHovered",readerToggleHovered);}
+        put("wheel3",static_cast<uint32_t>(ShortcutConfig::getWheelAction(setting.reserve,3)));
+        put("readerWheel3",static_cast<uint32_t>(ShortcutConfig::getReaderWheelAction(setting.reserve,3)));
         put("reader", readingEnabled() ? 1 : 0); put("axis", readerHorizontal() ? 1 : 0);
         put("double", readerDouble() ? 1 : 0); put("shift", readerShift);
         put("readerOffset", readerOffset); put("readerCross", readerCross);
@@ -6091,7 +6154,7 @@ public:
         drawLoadingBadge(canvas);
         drawFrameControls(canvas);
         drawReaderControls(canvas);
-        if (readingEnabled()) drawPanButton(canvas);
+        if (readingEnabled()) drawReaderToggle(canvas);
         drawToast(canvas);
         drawTransformSavePrompt(canvas);
         drawLivePhotoBadge(canvas);
@@ -6105,12 +6168,11 @@ public:
 
         switch (extraUIFlag) {
         case ShowExtraUI::bottomToolbar: {
-            if (readingEnabled()) { drawPanPopover(canvas); break; }
+            if (readingEnabled()) break;
             if(psdDock.opened()) {
                 auto content=canvas(cv::Rect(0,0,imageViewportWidth(),canvas.rows)).clone();
                 drawViewerToolbar(content);content.copyTo(canvas(cv::Rect(0,0,content.cols,content.rows)));
             } else drawViewerToolbar(canvas);
-            drawPanPopover(canvas);
         } break;
         case ShowExtraUI::leftArrow:
         case ShowExtraUI::rightArrow: {
@@ -6191,7 +6253,200 @@ public:
     std::chrono::steady_clock::time_point lastTimestamp = std::chrono::steady_clock::now();
 
 
+    struct TransitionCache {
+        cv::Mat background, image;
+        ImmersiveTransition::Rect rect{};
+        bool opaque = true;
+        const void* source = nullptr;
+    };
+
+    // 沉浸打开/关闭动画（ImmersiveTransition.h）。合成办法：把画面里的图片那一块抠出来，
+    // 原位置用旁边的背景补上，按进度缩放图片、调背景不透明度，再盖回去。画布是预乘 alpha，
+    // 四个通道乘同一个系数就是正确的整体淡出。
+    // 关闭还要挡点击（CloseFadePolicy.h 讲了为什么）：动画放完窗口仍在原处、全透明，等满时长才 WM_CLOSE。
+    bool closingFade = false;
+    int closingLingerMs = 0;
+    std::chrono::steady_clock::time_point closingStart{};
+    cv::Mat closingFrame, closingCanvas;
+    TransitionCache closingCache;
+    bool closingCanAnimate = false;
+
+    // 开场动画只在程序启动后第一次以沉浸显示出图时放一次。
+    bool openAnimationPending = true;
+    bool openAnimating = false;
+    bool openBackdropShown = false;
+    bool openVisibleMarked = false;
+    std::chrono::steady_clock::time_point settingReopenDeadline{}; // 设置窗口刚关、旧线程收尾时延后重开的期限
+    std::chrono::steady_clock::time_point printerReopenDeadline{};
+    bool windowTransitionsRestored = false; // 开场动画期间关掉的系统窗口淡入，用完要还回去   // 等图期间已经画过压暗的背景：开场只动图片，背景不再从 0 淡入
+    std::chrono::steady_clock::time_point openStart{};
+    cv::Mat openCanvas;
+    TransitionCache openCache;
+
+    ImmersiveTransition::Rect imageRectForTransition() const {
+        const RECT r = currentImageRect();
+        return { r.left, r.top, r.right - r.left, r.bottom - r.top };
+    }
+
+    static bool transitionAllowed() {
+        return GlobalVar::settingParameter.isAllowZoomAnimation;
+    }
+
+    // 一次动画只准备一次：补好洞的背景、抠出来的图、图是否全不透明。每帧只做一次背景淡出、
+    // 一次缩放和一次拷贝。原先每帧整屏克隆+补洞+逐像素混合，一帧几十毫秒，再叠上交换链排队的
+    // 两三帧，屏幕落后动画时钟近 100 毫秒：关闭时前 0.1 秒纹丝不动，动画放到一半窗口就没了。
+    // 背景色从图片和画面边缘的正中间逐行（没有左右留白就逐列）取样：紧挨图片的是图片边框/阴影，
+    // 紧挨画面边缘的可能是信息条，都不是背景。补洞时把图片四周的边框也一起盖掉。
+    static void prepareTransition(const cv::Mat& frame, const ImmersiveTransition::Rect& image, TransitionCache& cache) {
+        const cv::Rect src(image.x, image.y, image.width, image.height);
+        constexpr int BORDER = 4;
+        const cv::Rect holeRect = cv::Rect(src.x - BORDER, src.y - BORDER, src.width + 2 * BORDER, src.height + 2 * BORDER) &
+            cv::Rect(0, 0, frame.cols, frame.rows);
+        cache.background = frame.clone();
+        cache.image = frame(src).clone();
+        cache.rect = image;
+        cv::Mat hole = cache.background(holeRect);
+        if (src.x > 0) {
+            for (int y = 0; y < holeRect.height; ++y)
+                hole.row(y).setTo(frame.at<cv::Vec4b>(holeRect.y + y, src.x / 2));
+        } else if (src.x + src.width < frame.cols) {
+            for (int y = 0; y < holeRect.height; ++y)
+                hole.row(y).setTo(frame.at<cv::Vec4b>(holeRect.y + y, (src.x + src.width + frame.cols) / 2));
+        } else if (src.y > 0) {
+            for (int x = 0; x < holeRect.width; ++x)
+                hole.col(x).setTo(frame.at<cv::Vec4b>(src.y / 2, holeRect.x + x));
+        } else {
+            for (int x = 0; x < holeRect.width; ++x)
+                hole.col(x).setTo(frame.at<cv::Vec4b>((src.y + src.height + frame.rows) / 2, holeRect.x + x));
+        }
+        std::vector<cv::Mat> channels;
+        cv::split(cache.image, channels);
+        double minAlpha = 0;
+        cv::minMaxLoc(channels[3], &minAlpha);
+        cache.opaque = minAlpha >= 255;
+    }
+
+    static void composeTransition(const TransitionCache& cache, const ImmersiveTransition::Frame& step, cv::Mat& out) {
+        if (step.backdropOpacity >= 1) cache.background.copyTo(out);
+        else cache.background.convertTo(out, CV_8UC4, step.backdropOpacity);
+
+        const auto dst = ImmersiveTransition::scaledAboutCenter(cache.rect, step.imageScale);
+        const cv::Rect target = cv::Rect(dst.x, dst.y, dst.width, dst.height) & cv::Rect(0, 0, out.cols, out.rows);
+        if (target.empty() || step.imageOpacity <= 0) return;
+        cv::Mat scaled;
+        // 不用 INTER_AREA：非整数倍缩小时它走通用慢路径，整屏一帧要几十上百毫秒。
+        cv::resize(cache.image, scaled, cv::Size(dst.width, dst.height), 0, 0, cv::INTER_LINEAR);
+        const cv::Mat piece = scaled(cv::Rect(target.x - dst.x, target.y - dst.y, target.width, target.height));
+        cv::Mat under = out(target);
+        if (cache.opaque && step.imageOpacity >= 1) { piece.copyTo(under); return; }
+        // 预乘 alpha 的 over：结果 = 图×不透明度 + 底 × (1 − 图的 alpha×不透明度)
+        const int opacity = static_cast<int>(std::lround(step.imageOpacity * 256));
+        for (int y = 0; y < target.height; ++y) {
+            const auto* a = piece.ptr<cv::Vec4b>(y);
+            auto* b = under.ptr<cv::Vec4b>(y);
+            for (int x = 0; x < target.width; ++x) {
+                const int alpha = (a[x][3] * opacity) >> 8;
+                const int keep = 255 - alpha;
+                for (int c = 0; c < 4; ++c)
+                    b[x][c] = static_cast<uchar>(((a[x][c] * opacity) >> 8) + (b[x][c] * keep + 127) / 255);
+            }
+        }
+    }
+
+    void beginCloseFade(bool triggeredByMouse) {
+        // 没有 DirectComposition 时画布 alpha 不起作用，淡不出去，也就没法隐身挡点击：照旧立刻关。
+        if (closingFade) return;
+        if (!IsCompositionAlphaActive() || mainCanvas.empty()) {
+            PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
+            return;
+        }
+        openAnimating = false;
+        closingFade = true;
+        closingLingerMs = CloseFadePolicy::lingerMs(triggeredByMouse, static_cast<int>(GetDoubleClickTime()));
+        closingStart = std::chrono::steady_clock::now();
+        closingFrame = mainCanvas.clone();
+        const auto closingImageRect = imageRectForTransition();
+        closingCanAnimate = transitionAllowed() && hasCurrentImagePath() &&
+            ImmersiveTransition::canAnimate(closingImageRect, closingFrame.cols, closingFrame.rows);
+        if (closingCanAnimate) prepareTransition(closingFrame, closingImageRect, closingCache);
+        SetInputSuspended(true);
+        stopKinetic();
+        if (GetCapture() == m_hWnd) ReleaseCapture();
+        SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+        StartupTrace::mark("close.fadeBegin");
+    }
+
+    void drawCloseFade() {
+        const double elapsed = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - closingStart).count();
+        if (CloseFadePolicy::shouldDestroy(elapsed, closingLingerMs)) {
+            closingFade = false;
+            PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
+            return;
+        }
+        const auto composeStart = std::chrono::steady_clock::now();
+        if (closingCanAnimate)
+            composeTransition(closingCache, ImmersiveTransition::close(elapsed), closingCanvas);
+        else
+            closingFrame.convertTo(closingCanvas, CV_8UC4, CloseFadePolicy::opacity(elapsed));
+        PresentCanvas(closingCanvas.ptr(), closingCanvas.cols, closingCanvas.rows, (int)closingCanvas.step);
+        // 查「关闭动画为什么慢」用：每帧记一次合成+上屏耗时（只在设了 YEIMAGEVIEWER_STARTUP_TRACE 时写）。
+        const auto frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - composeStart).count();
+        StartupTrace::mark(std::format("close.frame anim={:.0f} cost={:.1f}", elapsed, frameMs).c_str());
+    }
+
+    // 主绘制路径的出图口：开场动画期间先合成再交给 D3D。
+    void presentMainCanvas() {
+        // 第一帧出图时就决定：启动直接是沉浸才放；普通窗口启动、之后再进沉浸不放。
+        // 1×1 的「加载中」占位不算出图：时钟要等真图或系统缩略图上屏才开始走，不然图出来时动画已过半。
+        const bool imageOnScreen = curPar.imageAssetPtr &&
+            (!curPar.imageAssetPtr->isLoading || showingPreview());
+        // 不是以沉浸显示、或者根本没带图启动的，第一帧就放弃开场动画，把系统的窗口淡入还回去
+        // （这一帧在 ShowWindow 之前，普通窗口启动照样有系统动画）。
+        if (openAnimationPending && (!presentationMode || !hasCurrentImagePath()))
+            openAnimationPending = false;
+        if (openAnimationPending && presentationMode && !imageOnScreen) openBackdropShown = true;
+        if (openAnimationPending && hasCurrentImagePath() && imageOnScreen && !mainCanvas.empty()) {
+            openAnimationPending = false;
+            const auto rect = imageRectForTransition();
+            openAnimating = presentationMode && transitionAllowed() && IsCompositionAlphaActive() &&
+                ImmersiveTransition::canAnimate(rect, mainCanvas.cols, mainCanvas.rows);
+            openStart = std::chrono::steady_clock::now();
+            if (openAnimating) StartupTrace::mark("open.animationBegin");
+        }
+        if (openAnimating) {
+            const auto rect = imageRectForTransition();
+            // 窗口还没真正显示出来（第一帧画在 ShowWindow 之前）时钟不走，免得一露面动画已过半。
+            if (!IsWindowVisible(m_hWnd)) openStart = std::chrono::steady_clock::now();
+            else if (!openVisibleMarked) { openVisibleMarked = true; StartupTrace::mark("open.windowVisible"); }
+            const double elapsed = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - openStart).count();
+            auto step = ImmersiveTransition::open(elapsed);
+            if (openBackdropShown) step.backdropOpacity = 1;
+            if (step.done || !presentationMode ||
+                !ImmersiveTransition::canAnimate(rect, mainCanvas.cols, mainCanvas.rows)) {
+                openAnimating = false;
+            } else {
+                const void* source = curPar.imageAssetPtr.get();
+                if (openCache.source != source || openCache.rect.x != rect.x || openCache.rect.y != rect.y ||
+                    openCache.rect.width != rect.width || openCache.rect.height != rect.height) {
+                    prepareTransition(mainCanvas, rect, openCache);
+                    openCache.source = source;
+                }
+                composeTransition(openCache, step, openCanvas);
+                PresentCanvas(openCanvas.ptr(), openCanvas.cols, openCanvas.rows, (int)openCanvas.step);
+                return;
+            }
+        }
+        if (!openAnimationPending && !openAnimating && !windowTransitionsRestored) {
+            windowTransitionsRestored = true;
+            SetWindowTransitionsDisabled(false);
+        }
+        updateMainCanvas();
+    }
+
     void DrawScene() {
+        if (closingFade) { drawCloseFade(); return; }
         // 后续逻辑大量直接解引用 imageAssetPtr，这里兜底避免任何路径下的空指针访问
         if (!curPar.imageAssetPtr)
             curPar.imageAssetPtr = imgDB.makeErrorAsset();
@@ -6283,9 +6538,13 @@ public:
             operateQueue.push({ ActionENUM::nextImg });
         }
 
+        // 只在「该不该显示」本身变了的那一帧重画：工具栏没在画时不能每帧都推重画，那会空转。
+        const bool tooltipWasVisible = tooltipVisible;
+        updateTooltipVisibility();
+        if (tooltipVisible != tooltipWasVisible) operateQueue.push({ ActionENUM::refresh });
         auto operateAction = operateQueue.get();
         if (operateAction.action != ActionENUM::none && operateAction.action != ActionENUM::refresh) {
-            stopKinetic(); stopKeyboardPan();
+            stopKinetic(); stopKeyboardPan(); openAnimating = false;
         }
         const int64_t oldReaderZoom = curPar.zoomTarget;
         if (operateAction.action == ActionENUM::none &&
@@ -6293,7 +6552,7 @@ public:
             curPar.slideCur == curPar.slideTarget &&
             zoomIndicatorStartedAt == std::chrono::steady_clock::time_point{} &&
             heldZoomKey == 0 && !keyboardPanning() &&
-            !kineticMotion.active() &&
+            !kineticMotion.active() && !openAnimating &&
             (!readingEnabled() || !readerWaiting) &&
             (curPar.imageAssetPtr->format != ImageFormat::Animated || 
                 (curPar.imageAssetPtr->format == ImageFormat::Animated && curPar.isAnimationPause))) {
@@ -6305,6 +6564,19 @@ public:
 
         if (operateAction.action == ActionENUM::printImage) {
             if (!requireCurrentPixels()) return;
+            // 与设置窗口同一个坑：打印窗口刚关、线程还在收尾时，激活旧窗口等于什么都不做。
+            const HWND existingPrinter = Printer::hwnd;
+            if (Printer::isWorking && !(existingPrinter && IsWindow(existingPrinter))) {
+                const auto now = std::chrono::steady_clock::now();
+                if (printerReopenDeadline == std::chrono::steady_clock::time_point{})
+                    printerReopenDeadline = now + std::chrono::seconds(3);
+                if (now < printerReopenDeadline) {
+                    operateQueue.push(operateAction);
+                    Sleep(1);
+                    return;
+                }
+            }
+            printerReopenDeadline = {};
             if (Printer::isWorking) {
                 jarkUtils::activateWindow(Printer::hwnd);
             }
@@ -6342,15 +6614,35 @@ public:
         }
 
         if (operateAction.action == ActionENUM::setting) {
+            // 计数器给窗口测试的超时诊断用：请求到了没有、走的哪条分支、线程起没起来。
+            // 设置窗口已经销毁、线程还在收尾（写设置文件）时 isWorking 仍是 true：这时去「激活」
+            // 那个已不存在的窗口，请求就丢了——关掉设置马上再开，点了没反应。全量闸门里实测抓到过
+            // （请求 2、新开 1、激活旧窗 1，之后没有任何设置窗口）。改成等旧线程收完尾再开新的，最多等 3 秒。
+            const HWND existingSetting = Setting::hwnd;
+            if (Setting::isWorking && !(existingSetting && IsWindow(existingSetting))) {
+                const auto now = std::chrono::steady_clock::now();
+                if (settingReopenDeadline == std::chrono::steady_clock::time_point{})
+                    settingReopenDeadline = now + std::chrono::seconds(3);
+                if (now < settingReopenDeadline) {
+                    ++probeSettingDeferred;
+                    operateQueue.push(operateAction);
+                    Sleep(1);
+                    return;
+                }
+            }
+            settingReopenDeadline = {};
             if (Setting::isWorking) {
+                ++probeSettingActivations;
                 Setting::curTabIdx = operateAction.value1;
                 PostMessageW(Setting::hwnd, MatWindow::WM_MATWINDOW_DRAW_REQUEST, 0, 0);
                 jarkUtils::activateWindow(Setting::hwnd);
             }
             else {
-                std::thread settingThread([](int tabIdx) {
-                    Setting setting(tabIdx);
-                    }, operateAction.value1);
+                ++probeSettingLaunches;
+                std::thread settingThread([](int tabIdx, HWND placementWindow) {
+                    ++probeSettingThreads;
+                    Setting setting(tabIdx, placementWindow);
+                    }, operateAction.value1, m_hWnd);
                 settingThread.detach();
             }
             return;
@@ -6607,7 +6899,7 @@ public:
         // 这三个都改成当场按窗口算，不再读缓存的 zoomIndexFix / zoomIndex100percent：
         // 那两个索引指向的是随时会被重建的 zoomList，重建后就指到别的档位上了。
         case ActionENUM::zoomFix: {
-            const auto fitZoom = curPar.fitWindowZoom(imageViewportWidth(), winHeight);
+            const auto fitZoom = curPar.fitWindowZoom(fitBox().width, fitBox().height);
             const auto zoomNext = (curPar.zoomTarget == curPar.ZOOM_BASE) ?
                 fitZoom : curPar.ZOOM_BASE;
             if (curPar.zoomTarget && zoomNext != curPar.zoomTarget)
@@ -6620,7 +6912,7 @@ public:
 
         case ActionENUM::zoomFit: {
             rememberViewingRule(ViewingOptions::SCALE, static_cast<uint32_t>(ViewingOptions::Scale::Fit));
-            const auto zoomNext = curPar.fitWindowZoom(imageViewportWidth(), winHeight);
+            const auto zoomNext = curPar.fitWindowZoom(fitBox().width, fitBox().height);
             if (curPar.zoomTarget && zoomNext != curPar.zoomTarget)
                 computeZoomSlide(zoomNext);
             curPar.selectZoomTarget(zoomNext);
@@ -6657,7 +6949,7 @@ public:
             else if (framedWindowAnchored)
                 applyAnchoredWindowImageLayout();
             else
-                curPar.updateZoomList(winWidth, winHeight);
+                curPar.updateZoomList(fitBox().width, fitBox().height);
             persistCurrentRotation();
             transformHintPending=curPar.rotation||curPar.flipHorizontal||curPar.flipVertical;
         } break;
@@ -6674,7 +6966,7 @@ public:
             else if (framedWindowAnchored)
                 applyAnchoredWindowImageLayout();
             else
-                curPar.updateZoomList(winWidth, winHeight);
+                curPar.updateZoomList(fitBox().width, fitBox().height);
             persistCurrentRotation();
             transformHintPending=curPar.rotation||curPar.flipHorizontal||curPar.flipVertical;
         } break;
@@ -6682,12 +6974,14 @@ public:
         case ActionENUM::flipHorizontal: {
             if(exportReplacing)break;
             curPar.flipHorizontal = !curPar.flipHorizontal;
+            persistCurrentRotation();
             transformHintPending=curPar.rotation||curPar.flipHorizontal||curPar.flipVertical;
         } break;
 
         case ActionENUM::flipVertical: {
             if(exportReplacing)break;
             curPar.flipVertical = !curPar.flipVertical;
+            persistCurrentRotation();
             transformHintPending=curPar.rotation||curPar.flipHorizontal||curPar.flipVertical;
         } break;
 
@@ -6751,7 +7045,9 @@ public:
         } break;
 
         case ActionENUM::requestExit: {
-            PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
+            // value1 == 1：由鼠标点击触发（关闭键、右键退出、右键菜单「退出」），要挡住随后那一下。
+            if (presentationMode) beginCloseFade(operateAction.value1 == 1);
+            else PostMessageW(m_hWnd, WM_CLOSE, 0, 0);
         } break;
         }
 
@@ -6855,7 +7151,7 @@ public:
         drawFullscreenInfoBar(mainCanvas);
         drawZoomIndicator(mainCanvas);
 
-        updateMainCanvas();
+        presentMainCanvas();
         if (configuredWindowReady && viewingLocked() && hasCurrentImagePath() && !applyingViewingSettings &&
             !Setting::isWorking && ViewingOptions::changed == 0)
             GlobalVar::settingParameter.reserve[ViewingOptions::SHAPE] = static_cast<uint32_t>(presentationMode ?
@@ -6895,7 +7191,7 @@ public:
                         // 动态帧播放完，若有主图，则是当前实况图像
                         if (!curPar.imageAssetPtr->primaryFrame.empty()) {
                             curPar.imageAssetPtr->format = ImageFormat::Still;
-                            initCurrentImageParameters();
+                            initCurrentImageParameters(true);
                             operateQueue.push({ ActionENUM::refresh });
                         }
                     }
@@ -7503,6 +7799,9 @@ int WINAPI wWinMain(
         }
         StartupTrace::mark("standalone.beforeCoUninitialize");CoUninitialize();StartupTrace::mark("standalone.finished");return result;
     }
+    if(arguments && argumentCount==3 && std::wstring_view(arguments[1])==L"--settings-layout-selftest") {
+        const bool okay=Setting::layoutSelfTest(arguments[2]);LocalFree(arguments);CoUninitialize();return okay?0:2;
+    }
     if(arguments && argumentCount==3 && std::wstring_view(arguments[1])==L"--picker-layout-selftest") {
         const bool okay=ScreenPickerSession::layoutSelfTest(arguments[2]);LocalFree(arguments);CoUninitialize();return okay?0:2;
     }
@@ -7515,11 +7814,16 @@ int WINAPI wWinMain(
         try{okay=PsdDock::audit(arguments[2],std::filesystem::path(arguments[3]));}catch(...){}
         LocalFree(arguments);CoUninitialize();return okay?0:2;
     }
+    if(arguments&&argumentCount==4&&std::wstring_view(arguments[1])==L"--psd-visibility-audit") {
+        bool okay=false;try{okay=PsdDock::visibilityAudit(arguments[2],std::filesystem::path(arguments[3]));}catch(...){}
+        LocalFree(arguments);CoUninitialize();return okay?0:2;
+    }
     if(arguments&&argumentCount==3&&std::wstring_view(arguments[1])==L"--original-save-selftest"){
         bool okay=false;try{okay=ImageExportJob::originalSaveSelfTest(arguments[2]);}catch(...){}
         LocalFree(arguments);CoUninitialize();return okay?0:2;
     }
     if(arguments&&argumentCount==3&&std::wstring_view(arguments[1])==L"--color-panel-offscreen-selftest"){
+        GlobalVar::settingPath=(std::filesystem::absolute(arguments[2]).parent_path()/L"YeImageViewer.db").wstring();
         bool okay=false;try{okay=ScreenColorWindow::offscreenSelfTest();std::ofstream report(std::filesystem::path(arguments[2]),std::ios::binary);report<<ScreenColorWindow::diagnostics();}catch(...){}
         LocalFree(arguments);CoUninitialize();return okay?0:2;
     }

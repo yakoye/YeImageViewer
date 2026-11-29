@@ -5,6 +5,7 @@
 #include "MatWindow.h"
 #include "SettingCommand.h"
 #include "SettingLayout.h"
+#include "SettingScrollbar.h"
 #include "TextDrawer.h"
 #include "TextInputDialog.h"
 #include "RenamePolicy.h"
@@ -49,6 +50,9 @@ private:
     TextDrawer textDrawer;
     cv::Mat winCanvas;
     std::array<int, 4> scrollOffsets{};
+    SettingScrollbar::Gesture scrollGesture;
+    bool scrollHovered = false;
+    SettingPalette::Colors theme() const { return SettingPalette::get(GlobalVar::isCurrentUIDarkMode); }
     std::string associationFilter;
     bool associationSearchActive = false;
     std::optional<ShortcutConfig::Action> shortcutCapture;
@@ -57,12 +61,11 @@ private:
     int activeSlider = -1, focusedSlider = -1;
 
     uint32_t primaryText() const {
-        return GlobalVar::isCurrentUIDarkMode ?
-            GlobalVar::currentTheme.FG : GlobalVar::currentTheme.FG_DEEP;
+        return theme().FG_DEEP;
     }
 
     uint32_t secondaryText() const {
-        return GlobalVar::currentTheme.FG;
+        return theme().FG;
     }
 
     // 赞赏入口那行的两段颜色（取值和理由都在 SettingLayout.h）
@@ -76,11 +79,9 @@ private:
             SettingLayout::ABOUT_DONATE_WORDS_DARK : SettingLayout::ABOUT_DONATE_WORDS_LIGHT;
     }
 
-    // 对比度是按卡片底色算的，而那份底色在 SettingLayout.h 里另抄了一份（那个头
-    // 不能依赖 jarkUtils.h，否则纯逻辑的单元测试工程包不进来）。两边对不上就等于
-    // 对比度是照着错的底算的，所以钉在这里。
-    static_assert(SettingLayout::ABOUT_CARD_BACKGROUND_DARK == deepTheme.BG);
-    static_assert(SettingLayout::ABOUT_CARD_BACKGROUND_LIGHT == lightTheme.BG);
+    // 对比度测试和实际绘制共用同一套设置页卡片底色。
+    static_assert(SettingLayout::ABOUT_CARD_BACKGROUND_DARK == SettingPalette::Dark.BG);
+    static_assert(SettingLayout::ABOUT_CARD_BACKGROUND_LIGHT == SettingPalette::Light.BG);
 
     static cv::Rect toCvRect(const SettingLayout::Rect& rect) {
         return { rect.x, rect.y, rect.width, rect.height };
@@ -134,24 +135,24 @@ private:
 
     // 以下绘制函数接收的都是已经缩放好的画布坐标，内部的字面量偏移再各自缩放。
     void drawCard(cv::Mat& canvas, const cv::Rect& rect) {
-        fillRoundedRect(canvas, rect, GlobalVar::currentTheme.BG, S(10));
-        cv::rectangle(canvas, rect, jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_TAG),
+        fillRoundedRect(canvas, rect, theme().BG, S(10));
+        cv::rectangle(canvas, rect, jarkUtils::to_cv_scalar(theme().BG_TAG),
             std::max(1, S(1)));
     }
 
     void drawSectionTitle(cv::Mat& canvas, const cv::Rect& card, const char* title) {
         textDrawer.putAlignLeft(canvas,
             { card.x + S(18), card.y + S(10), S(180), S(28) }, title,
-            GlobalVar::currentTheme.CHECK);
+            theme().accentText);
         cv::line(canvas, { card.x + S(150), card.y + S(25) },
             { card.x + card.width - S(18), card.y + S(25) },
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_TAG), std::max(1, S(1)));
+            jarkUtils::to_cv_scalar(theme().BG_TAG), std::max(1, S(1)));
     }
 
     void Init(int tabIdx = 0) {
         textDrawer.setSize(uiFontPixelSize());
         winCanvas = cv::Mat(winHeight, winWidth, CV_8UC4,
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_DEEP));
+            jarkUtils::to_cv_scalar(theme().BG_DEEP));
         curTabIdx = std::clamp(tabIdx, 0, 3);
 
         if (generalTabCheckBoxList.empty()) {
@@ -214,18 +215,20 @@ private:
                     &GlobalVar::settingParameter.reserve[ViewingOptions::LONG_IMAGE] },
                 { toCvRect(SettingLayout::GENERAL_RADIOS[23]), {114, 94, 95},
                     &GlobalVar::settingParameter.reserve[ViewingOptions::CENTER_LONG] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[24]), {120},
-                    &GlobalVar::settingParameter.reserve[PanOptions::SENSITIVITY], 20 },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[25]), {130, 94, 95},
-                    &GlobalVar::settingParameter.reserve[KineticOptions::ENABLED] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[26]), {131},
-                    &GlobalVar::settingParameter.reserve[KineticOptions::SENSITIVITY], 20 },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[27]), {132,94,133,134},
+                // 原来这里有「智能加速灵敏度」「拖拽惯性滑动」「惯性滑动灵敏度」三行。
+                // v1.39.1 起拖动全自动（按图片超出窗口的倍数加速、甩一下才有惯性），不再需要配置。
+                { toCvRect(SettingLayout::GENERAL_RADIOS[24]), {132,94,133,134},
                     &GlobalVar::settingParameter.reserve[ViewerOptions::RIGHT_DRAG_INDEX] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[28]), {135},
+                { toCvRect(SettingLayout::GENERAL_RADIOS[25]), {135},
                     &GlobalVar::settingParameter.reserve[ViewerOptions::RIGHT_DRAG_SENSITIVITY],20 },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[29]), {136,94,95},
+                { toCvRect(SettingLayout::GENERAL_RADIOS[26]), {136,94,95},
                     &GlobalVar::settingParameter.reserve[ViewerOptions::TRANSFORM_SAVE_HINT] },
+                { toCvRect(SettingLayout::GENERAL_RADIOS[27]), {137,138,139},
+                    &GlobalVar::settingParameter.reserve[ViewerOptions::INFO_TEXT_ONLY] },
+                { toCvRect(SettingLayout::GENERAL_RADIOS[28]), {140,141,83},
+                    &GlobalVar::settingParameter.reserve[ViewingOptions::FIT_ON_EXPAND] },
+                { toCvRect(SettingLayout::GENERAL_RADIOS[29]), {142,143,144,145},
+                    &GlobalVar::settingParameter.reserve[ViewingOptions::TRANSFORM_MEMORY] },
             };
         }
 
@@ -295,11 +298,11 @@ private:
         const cv::Rect box = scaleRect(toggle.rect);
         const cv::Rect track{ box.x, box.y + S(6), S(40), S(20) };
         fillRoundedRect(canvas, track,
-            *toggle.valuePtr ? GlobalVar::currentTheme.CHECK : GlobalVar::currentTheme.BG_TAG,
+            *toggle.valuePtr ? theme().CHECK : theme().BG_TAG,
             S(10));
         const int knobX = *toggle.valuePtr ? track.x + S(22) : track.x + S(2);
         cv::circle(canvas, { knobX + S(8), track.y + S(10) }, S(8),
-            jarkUtils::to_cv_scalar(*toggle.valuePtr ? 0xFFFFFFFFu : GlobalVar::currentTheme.FG), -1);
+            jarkUtils::to_cv_scalar(*toggle.valuePtr ? 0xFFFFFFFFu : theme().FG), -1);
         textDrawer.putAlignLeft(canvas,
             { box.x + S(52), box.y, box.width - S(52), box.height },
             getUIString(toggle.stringID),
@@ -315,11 +318,11 @@ private:
             const int knobX = S(SensitivitySliderLayout::position(logicalRow, level));
             textDrawer.putAlignLeft(canvas, {row.x, row.y, S(128), row.height},
                 getUIString(radio.stringIDs.front()), secondaryText());
-            fillRoundedRect(canvas, track, GlobalVar::currentTheme.BG_TAG, S(2));
+            fillRoundedRect(canvas, track, theme().BG_TAG, S(2));
             fillRoundedRect(canvas, {track.x, track.y, std::max(1, knobX - track.x), track.height},
-                GlobalVar::currentTheme.CHECK, S(2));
+                theme().CHECK, S(2));
             cv::circle(canvas, {knobX, track.y + track.height / 2}, S(7),
-                jarkUtils::to_cv_scalar(GlobalVar::currentTheme.CHECK), -1);
+                jarkUtils::to_cv_scalar(theme().CHECK), -1);
             textDrawer.putAlignCenter(canvas, {row.x + row.width - S(68), row.y, S(68), row.height},
                 std::format("{} / {}", level + 1, radio.sliderLevels).c_str(), primaryText());
             return;
@@ -333,14 +336,14 @@ private:
         textDrawer.putAlignLeft(canvas,
             { row.x, row.y, labelWidth - S(10), row.height },
             getUIString(radio.stringIDs.front()), secondaryText());
-        fillRoundedRect(canvas, segments, GlobalVar::currentTheme.BG_DEEP, S(7));
+        fillRoundedRect(canvas, segments, theme().BG_DEEP, S(7));
         cv::rectangle(canvas, segments,
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_TAG), std::max(1, S(1)));
+            jarkUtils::to_cv_scalar(theme().BG_TAG), std::max(1, S(1)));
         const int optionCount = static_cast<int>(radio.stringIDs.size()) - 1;
         const int itemWidth = segments.width / optionCount;
         const cv::Rect selectedRect{ segments.x + selected * itemWidth + S(2),
             segments.y + S(2), itemWidth - S(4), segments.height - S(4) };
-        fillRoundedRect(canvas, selectedRect, GlobalVar::currentTheme.CHECK, S(5));
+        fillRoundedRect(canvas, selectedRect, theme().CHECK, S(5));
         for (int index = 0; index < optionCount; ++index) {
             textDrawer.putAlignCenter(canvas,
                 { segments.x + index * itemWidth, segments.y, itemWidth, segments.height },
@@ -364,7 +367,7 @@ private:
             drawSegment(page, radio);
         textDrawer.putAlignLeft(page,
             scaleRect({36, SettingLayout::GENERAL_RADIOS.back().y + 38, 548, 18}),
-            tr("智能灵敏度仅影响自动拖拽；惯性灵敏度仅影响松手后", "Auto sensitivity: drag; inertia sensitivity: release", "智慧靈敏度僅影響自動拖曳；慣性靈敏度僅影響鬆手後"), secondaryText());
+            tr("智能灵敏度越高，快速拖动时移动越远；固定倍率不受影响", "Higher auto sensitivity: faster drag moves farther; fixed gain unchanged", "智慧靈敏度越高，快速拖曳時移動越遠；固定倍率不受影響"), secondaryText());
         textDrawer.putAlignLeft(page,
             scaleRect({36, SettingLayout::GENERAL_RADIOS.back().y + 56, 548, 18}),
             tr("Shift 精细拖动不触发惯性", "Shift precision drag does not coast", "Shift 精細拖曳不觸發慣性"), secondaryText());
@@ -379,15 +382,15 @@ private:
             const cv::Rect nameRect = toCanvasRect(SettingLayout::generalEditorName(index));
             const cv::Rect pathRect = toCanvasRect(SettingLayout::generalEditorPath(index));
             const cv::Rect removeRect = toCanvasRect(SettingLayout::generalEditorRemove(index));
-            fillRoundedRect(page, nameRect, GlobalVar::currentTheme.BG_DEEP, 7);
-            fillRoundedRect(page, pathRect, GlobalVar::currentTheme.BG_DEEP, 7);
-            fillRoundedRect(page, removeRect, GlobalVar::currentTheme.BG_TAG, 7);
+            fillRoundedRect(page, nameRect, theme().BG_DEEP, 7);
+            fillRoundedRect(page, pathRect, theme().BG_DEEP, 7);
+            fillRoundedRect(page, removeRect, theme().BG_TAG, 7);
             cv::rectangle(page, nameRect, jarkUtils::to_cv_scalar(
                 editorNameCapture && *editorNameCapture == index ?
-                    GlobalVar::currentTheme.CHECK : GlobalVar::currentTheme.BG_TAG),
+                    theme().CHECK : theme().BG_TAG),
                 editorNameCapture && *editorNameCapture == index ? 2 : 1);
             cv::rectangle(page, pathRect,
-                jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_TAG), 1);
+                jarkUtils::to_cv_scalar(theme().BG_TAG), 1);
             const std::wstring visibleName =
                 editorNameCapture && *editorNameCapture == index ?
                     editorNameBuffer + L"|" : editor.name;
@@ -405,7 +408,7 @@ private:
 
         const auto addRect = toCanvasRect(SettingLayout::generalEditorAdd(editorCount));
         fillRoundedRect(page, addRect, editorCount < ExternalEditorConfig::MAX_EDITORS ?
-            GlobalVar::currentTheme.CHECK : GlobalVar::currentTheme.BG_TAG, 7);
+            theme().CHECK : theme().BG_TAG, 7);
         textDrawer.putAlignCenter(page, addRect,
             tr("添加应用...", "Add application...", "新增應用程式..."),
             editorCount < ExternalEditorConfig::MAX_EDITORS ? 0xFFFFFFFFu : secondaryText());
@@ -440,9 +443,9 @@ private:
             const cv::Rect rect = toCanvasRect(SettingLayout::associationExtensionRect(index));
             const bool active = checkedExt.contains(std::string(visible[index]));
             fillRoundedRect(page, rect,
-                active ? GlobalVar::currentTheme.BG_TAG : GlobalVar::currentTheme.BG, S(5));
+                active ? theme().BG_TAG : theme().BG, S(5));
             cv::rectangle(page, rect,
-                jarkUtils::to_cv_scalar(active ? GlobalVar::currentTheme.CHECK : GlobalVar::currentTheme.BG_TAG), S(1));
+                jarkUtils::to_cv_scalar(active ? theme().CHECK : theme().BG_TAG), S(1));
             textDrawer.putAlignCenter(page, rect, visible[index].data(),
                 active ? primaryText() : secondaryText());
         }
@@ -455,7 +458,7 @@ private:
         for (int index = 0; index < 4; ++index) {
             const auto button = scaleRect(buttons[index]);
             fillRoundedRect(page, button,
-                index == 3 ? GlobalVar::currentTheme.CHECK : GlobalVar::currentTheme.BG_TAG, S(7));
+                index == 3 ? theme().CHECK : theme().BG_TAG, S(7));
             textDrawer.putAlignCenter(page, button, getUIString(textIDs[index]),
                 index == 3 ? 0xFFFFFFFFu : primaryText());
         }
@@ -505,6 +508,8 @@ private:
             ShortcutItem{ ShortcutConfig::Action::CopyToTarget, "复制到指定位置", "Copy to folder", "複製到指定位置" },
             ShortcutItem{ ShortcutConfig::Action::MoveToTarget, "移动到指定位置", "Move to folder", "移動到指定位置" },
             ShortcutItem{ ShortcutConfig::Action::ScreenPicker, "取色", "Pick color", "取色" },
+            ShortcutItem{ ShortcutConfig::Action::ColorPanel, "颜色面板", "Color panel", "色彩面板" },
+            ShortcutItem{ ShortcutConfig::Action::ToggleReader, "连续阅读开关", "Toggle continuous reading", "連續閱讀開關" },
         };
 
     bool editingReaderWheel = false;
@@ -628,18 +633,18 @@ private:
             tr("复制 / 移动快捷键的默认文件夹（目录消失后会自动重建）",
                 "DEFAULT COPY / MOVE FOLDERS (recreated if missing)",
                 "複製 / 移動快速鍵的預設資料夾（目錄消失後會自動重建）"),
-            GlobalVar::currentTheme.CHECK);
+            theme().accentText);
         for (int index = 0; index < 2; ++index) {
             const cv::Rect row = toCanvasRect(SettingLayout::shortcutTargetRow(index));
             cv::line(page, { row.x, row.y }, { row.x + row.width, row.y },
-                jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_TAG), 1);
+                jarkUtils::to_cv_scalar(theme().BG_TAG), 1);
             textDrawer.putAlignLeft(page,
                 { row.x + S(8), row.y, S(104), row.height },
                 index == 0 ? tr("复制到", "Copy to", "複製到") :
                     tr("移动到", "Move to", "移動到"), primaryText());
 
             const cv::Rect pathRect = toCanvasRect(SettingLayout::shortcutTargetPath(index));
-            fillRoundedRect(page, pathRect, GlobalVar::currentTheme.BG_DEEP, 5);
+            fillRoundedRect(page, pathRect, theme().BG_DEEP, 5);
             const std::wstring target = FileTargetConfig::activeTarget(
                 GlobalVar::fileTargets, targetOperation(index));
             const std::string pathText = target.empty() ?
@@ -649,42 +654,42 @@ private:
                 pathText.c_str(), target.empty() ? secondaryText() : primaryText());
 
             const cv::Rect chooseRect = toCanvasRect(SettingLayout::shortcutTargetChoose(index));
-            fillRoundedRect(page, chooseRect, GlobalVar::currentTheme.BG_TAG, 5);
+            fillRoundedRect(page, chooseRect, theme().BG_TAG, 5);
             textDrawer.putAlignCenter(page, chooseRect, "...", primaryText());
             const cv::Rect clearRect = toCanvasRect(SettingLayout::shortcutTargetClear(index));
-            fillRoundedRect(page, clearRect, GlobalVar::currentTheme.BG_TAG, 5);
+            fillRoundedRect(page, clearRect, theme().BG_TAG, 5);
             textDrawer.putAlignCenter(page, clearRect, "x",
                 target.empty() ? secondaryText() : primaryText());
         }
 
         textDrawer.putAlignLeft(page, toCanvasRect(SettingLayout::SHORTCUT_WHEEL_TITLE),
-            tr("滚轮方案（点击选项切换）", "WHEEL (click to change)", "滾輪方案（點選項切換）"), GlobalVar::currentTheme.CHECK);
+            tr("滚轮方案（点击选项切换）", "WHEEL (click to change)", "滾輪方案（點選項切換）"), theme().accentText);
         for (int index = 0; index < 2; ++index) {
             const auto rect = toCanvasRect(SettingLayout::shortcutWheelMode(index));
             const bool selected = editingReaderWheel == (index == 1);
-            fillRoundedRect(page, rect, selected ? GlobalVar::currentTheme.CHECK : GlobalVar::currentTheme.BG_TAG, 5);
+            fillRoundedRect(page, rect, selected ? theme().CHECK : theme().BG_TAG, 5);
             textDrawer.putAlignCenter(page, rect, index == 0 ?
                 tr("单图", "Single image", "單圖") : tr("连续阅读", "Continuous reading", "連續閱讀"),
                 selected ? 0xFFFFFFFFu : primaryText());
         }
-        static constexpr std::array<const char*, 3> wheelZH{ "滚轮", "Ctrl + 滚轮", "Shift + 滚轮" };
-        static constexpr std::array<const char*, 3> wheelEN{ "Wheel", "Ctrl + wheel", "Shift + wheel" };
-        static constexpr std::array<const char*, 3> wheelTW{ "滾輪", "Ctrl + 滾輪", "Shift + 滾輪" };
-        for (int index = 0; index < 3; ++index) {
+        static constexpr std::array<const char*, 4> wheelZH{ "滚轮", "Ctrl + 滚轮", "Shift + 滚轮", "Alt + 滚轮" };
+        static constexpr std::array<const char*, 4> wheelEN{ "Wheel", "Ctrl + wheel", "Shift + wheel", "Alt + wheel" };
+        static constexpr std::array<const char*, 4> wheelTW{ "滾輪", "Ctrl + 滾輪", "Shift + 滾輪", "Alt + 滾輪" };
+        for (int index = 0; index < 4; ++index) {
             const cv::Rect row = toCanvasRect(SettingLayout::shortcutWheelRow(index));
             cv::line(page, { row.x, row.y }, { row.x + row.width, row.y },
-                jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_TAG), 1);
+                jarkUtils::to_cv_scalar(theme().BG_TAG), 1);
             textDrawer.putAlignLeft(page, { row.x + S(8), row.y, S(220), row.height },
                 tr(wheelZH[index], wheelEN[index], wheelTW[index]), primaryText());
             const cv::Rect keyRect = toCanvasRect(SettingLayout::shortcutWheelCell(index));
-            fillRoundedRect(page, keyRect, GlobalVar::currentTheme.BG_DEEP, 5);
+            fillRoundedRect(page, keyRect, theme().BG_DEEP, 5);
             textDrawer.putAlignCenter(page, keyRect, wheelActionName(
                 editingReaderWheel ? ShortcutConfig::getReaderWheelAction(GlobalVar::settingParameter.reserve, index) :
                     ShortcutConfig::getWheelAction(GlobalVar::settingParameter.reserve, index)),
-                GlobalVar::currentTheme.CHECK);
+                theme().accentText);
         }
         const cv::Rect reset = toCanvasRect(SettingLayout::SHORTCUT_RESET_BUTTON);
-        fillRoundedRect(page, reset, GlobalVar::currentTheme.BG_TAG, 6);
+        fillRoundedRect(page, reset, theme().BG_TAG, 6);
         textDrawer.putAlignCenter(page, reset, tr("恢复默认", "Restore defaults", "恢復預設"), primaryText());
         textDrawer.putAlignLeft(page, toCanvasRect(SettingLayout::SHORTCUT_FIXED_MENU_HINT),
             tr("固定菜单：Ctrl + 右键 / Shift + F10",
@@ -693,19 +698,19 @@ private:
 
         textDrawer.putAlignLeft(page, toCanvasRect(SettingLayout::SHORTCUT_KEYBOARD_HEADER),
             tr("键盘快捷键（点按键后按新组合，可带 Ctrl / Shift / Alt；× 取消）", "KEYBOARD (click a key, press a new combination; x clears it)", "鍵盤快速鍵（點按鍵後按新組合，可帶 Ctrl / Shift / Alt；× 取消）"),
-            GlobalVar::currentTheme.CHECK);
+            theme().accentText);
         for (int index = 0; index < static_cast<int>(shortcutItems.size()); ++index) {
             const auto& item = shortcutItems[index];
             const cv::Rect row = toCanvasRect(SettingLayout::shortcutKeyboardRow(index));
             cv::line(page, { row.x, row.y }, { row.x + row.width, row.y },
-                jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_TAG), 1);
+                jarkUtils::to_cv_scalar(theme().BG_TAG), 1);
             textDrawer.putAlignLeft(page,
                 { row.x + S(8), row.y, S(SettingLayout::SHORTCUT_NAME_WIDTH), row.height },
                 tr(item.nameZH, item.nameEN, item.nameTW), primaryText());
             const cv::Rect keyRect = toCanvasRect(SettingLayout::shortcutKeyCell(index));
             const bool capturing = shortcutCapture && *shortcutCapture == item.action;
             fillRoundedRect(page, keyRect, capturing ?
-                GlobalVar::currentTheme.CHECK : GlobalVar::currentTheme.BG_DEEP, 5);
+                theme().CHECK : theme().BG_DEEP, 5);
             const std::string keyText = capturing ? capturePrompt(chinese) :
                 ShortcutConfig::keyName(ShortcutConfig::getBinding(
                     GlobalVar::settingParameter.reserve, item.action),
@@ -717,7 +722,7 @@ private:
             const cv::Rect clearRect = toCanvasRect(SettingLayout::shortcutClearButton(index));
             const bool assigned = ShortcutConfig::getBinding(
                 GlobalVar::settingParameter.reserve, item.action) != 0;
-            fillRoundedRect(page, clearRect, GlobalVar::currentTheme.BG_TAG, 5);
+            fillRoundedRect(page, clearRect, theme().BG_TAG, 5);
             textDrawer.putAlignCenter(page, clearRect, "x",
                 assigned ? primaryText() : secondaryText());
         }
@@ -788,8 +793,8 @@ private:
             refreshDonateFace(page, hero);
             const auto projectButtonBack = toCanvasRect(SettingLayout::ABOUT_PROJECT_BUTTON);
             const auto upstreamButtonBack = toCanvasRect(SettingLayout::ABOUT_UPSTREAM_BUTTON);
-            fillRoundedRect(page, projectButtonBack, GlobalVar::currentTheme.CHECK, 8);
-            fillRoundedRect(page, upstreamButtonBack, GlobalVar::currentTheme.BG_TAG, 8);
+            fillRoundedRect(page, projectButtonBack, theme().CHECK, 8);
+            fillRoundedRect(page, upstreamButtonBack, theme().BG_TAG, 8);
             textDrawer.putAlignCenter(page, projectButtonBack,
                 tr("访问本项目", "Open this project", "造訪本專案"), 0xFFFFFFFFu);
             textDrawer.putAlignCenter(page, upstreamButtonBack,
@@ -804,7 +809,7 @@ private:
         const auto logo = jarkUtils::iconToMat(IDI_YEIMAGEVIEWER, iconSize);
         if (logo.empty()) {
             // 取不到图标就退回原来的画法，关于页不至于开天窗
-            fillRoundedRect(page, icon, GlobalVar::currentTheme.CHECK, S(14));
+            fillRoundedRect(page, icon, theme().CHECK, S(14));
             textDrawer.putAlignCenter(page, icon, "Y", 0xFFFFFFFFu);
         }
         else {
@@ -812,10 +817,14 @@ private:
         }
         textDrawer.putAlignCenter(page, { hero.x + 40, hero.y + 112, hero.width - 80, 42 },
             "YeImageViewer", primaryText());
-        const cv::Rect versionRect{ hero.x + hero.width / 2 - 72, hero.y + 160, 144, 34 };
-        fillRoundedRect(page, versionRect, GlobalVar::currentTheme.BG_TAG, 17);
-        textDrawer.putAlignCenter(page, versionRect,
-            jarkUtils::wstringToUtf8(appVersion).c_str(), GlobalVar::currentTheme.CHECK);
+        // 版本号旁边就是提交号前 7 位和编译时间：反馈问题时一眼就能对上是哪一次构建。
+        const auto versionText = std::format("{}  ·  {}  ·  {}",
+            jarkUtils::wstringToUtf8(appVersion), BuildInfo::commitId(), BuildInfo::buildTime());
+        const int versionWidth = std::min(hero.width - 40,
+            std::max(144, textDrawer.measureWidth(versionText.c_str()) + 40));
+        const cv::Rect versionRect{ hero.x + hero.width / 2 - versionWidth / 2, hero.y + 160, versionWidth, 34 };
+        fillRoundedRect(page, versionRect, theme().BG_TAG, 17);
+        textDrawer.putAlignCenter(page, versionRect, versionText.c_str(), theme().accentText);
         textDrawer.putAlignCenter(page, { hero.x + 30, hero.y + 208, hero.width - 60, 36 },
             tr("基于 JarkViewer 开发  ·  GNU GPL v3", "Based on JarkViewer  ·  GNU GPL v3", "基於 JarkViewer 開發  ·  GNU GPL v3"),
             secondaryText());
@@ -824,10 +833,9 @@ private:
 
         cv::line(page, { hero.x + 30, hero.y + 300 },
             { hero.x + hero.width - 30, hero.y + 300 },
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_TAG), 1);
-        const auto buildTimeText = std::format("{}: {}", getUIString(19),
-            jarkUtils::COMPILE_DATE_TIME);
-        const auto commitText = std::format("Commit ID: {}", BuildInfo::GIT_COMMIT_ID);
+            jarkUtils::to_cv_scalar(theme().BG_TAG), 1);
+        const auto buildTimeText = std::format("{}: {}", getUIString(19), BuildInfo::buildTime());
+        const auto commitText = std::format("Commit ID: {}", BuildInfo::commitId());
         textDrawer.putAlignCenter(page,
             { hero.x + 30, hero.y + 310, hero.width - 60, 36 },
             buildTimeText.c_str(), secondaryText());
@@ -863,8 +871,8 @@ private:
 
         const auto projectButton = toCanvasRect(SettingLayout::ABOUT_PROJECT_BUTTON);
         const auto upstreamButton = toCanvasRect(SettingLayout::ABOUT_UPSTREAM_BUTTON);
-        fillRoundedRect(page, projectButton, GlobalVar::currentTheme.CHECK, 8);
-        fillRoundedRect(page, upstreamButton, GlobalVar::currentTheme.BG_TAG, 8);
+        fillRoundedRect(page, projectButton, theme().CHECK, 8);
+        fillRoundedRect(page, upstreamButton, theme().BG_TAG, 8);
         textDrawer.putAlignCenter(page, projectButton,
             tr("访问本项目", "Open this project", "造訪本專案"), 0xFFFFFFFFu);
         textDrawer.putAlignCenter(page, upstreamButton,
@@ -873,9 +881,9 @@ private:
 
     void drawTabs() {
         cv::rectangle(winCanvas, { 0, 0, S(winWidth), S(tabHeight) },
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG), -1);
+            jarkUtils::to_cv_scalar(theme().BG), -1);
         cv::line(winCanvas, { 0, S(tabHeight) - 1 }, { S(winWidth), S(tabHeight) - 1 },
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_TAG), std::max(1, S(1)));
+            jarkUtils::to_cv_scalar(theme().BG_TAG), std::max(1, S(1)));
         for (int index = 0; index < 4; ++index) {
             textDrawer.putAlignCenter(winCanvas,
                 { S(index * tabWidth), 0, S(tabWidth), S(tabHeight) }, getUIString(2 + index),
@@ -883,7 +891,7 @@ private:
         }
         cv::rectangle(winCanvas,
             { S(curTabIdx * tabWidth + 18), S(tabHeight - 3), S(tabWidth - 36), S(3) },
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.CHECK), -1);
+            jarkUtils::to_cv_scalar(theme().CHECK), -1);
     }
 
     void drawScrollbar(int contentHeight) {
@@ -894,11 +902,12 @@ private:
             SettingLayout::SCROLLBAR_WIDTH);
         const cv::Rect track{ x, S(tabHeight + 6), S(SettingLayout::SCROLLBAR_WIDTH),
             S(SettingLayout::CONTENT_VIEW_HEIGHT - 12) };
-        fillRoundedRect(winCanvas, track, GlobalVar::currentTheme.BG_TAG, S(2));
+        fillRoundedRect(winCanvas, track, theme().scrollTrack, S(5));
         const cv::Rect thumb{ x, S(SettingLayout::scrollbarThumbY(
             contentHeight, scrollOffsets[curTabIdx])), S(SettingLayout::SCROLLBAR_WIDTH),
             S(thumbHeight) };
-        fillRoundedRect(winCanvas, thumb, GlobalVar::currentTheme.CHECK, S(2));
+        fillRoundedRect(winCanvas, thumb, scrollGesture.dragging ? theme().scrollPressed :
+            scrollHovered ? theme().scrollHover : theme().scrollThumb, S(5));
     }
 
     void drawingUI() override {
@@ -908,7 +917,7 @@ private:
         const int contentHeight = contentHeightForTab(tab);
         scrollOffsets[tab] = SettingLayout::clampScrollOffset(contentHeight, scrollOffsets[tab]);
         cv::Mat page(S(contentHeight), S(winWidth), CV_8UC4,
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_DEEP));
+            jarkUtils::to_cv_scalar(theme().BG_DEEP));
         switch (tab) {
         case 0: refreshGeneralTab(page); break;
         case 1: refreshAssociateTab(page); break;
@@ -916,7 +925,7 @@ private:
         default: refreshAboutTab(page); break;
         }
 
-        winCanvas.setTo(jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_DEEP));
+        winCanvas.setTo(jarkUtils::to_cv_scalar(theme().BG_DEEP));
         drawTabs();
         const int visibleHeight = std::min(SettingLayout::CONTENT_VIEW_HEIGHT,
             contentHeight - scrollOffsets[tab]);
@@ -1175,7 +1184,7 @@ private:
                 shortcutCapture.reset(); isNeedRefreshUI = true; return;
             }
         }
-        for (int index = 0; index < 3; ++index) {
+        for (int index = 0; index < 4; ++index) {
             const cv::Rect row = toCvRect(SettingLayout::shortcutWheelRow(index));
             if (!isInside(x, y, row))
                 continue;
@@ -1217,13 +1226,9 @@ private:
         isNeedRefreshUI = true;
     }
 
-    void setScrollFromTrack(int y) {
-        const int contentHeight = contentHeightForTab(curTabIdx);
-        const int maximum = SettingLayout::maxScrollOffset(contentHeight);
-        if (maximum == 0)
-            return;
-        const int relative = std::clamp(y - tabHeight, 0, SettingLayout::CONTENT_VIEW_HEIGHT);
-        scrollOffsets[curTabIdx] = maximum * relative / SettingLayout::CONTENT_VIEW_HEIGHT;
+    void cancelScroll() {
+        scrollGesture.cancel();
+        if (GetCapture() == m_hwnd) ReleaseCapture();
         isNeedRefreshUI = true;
     }
 
@@ -1244,6 +1249,17 @@ private:
     }
 
     void onLButtonDown() override {
+        scrollGesture.release();
+        const int height = contentHeightForTab(curTabIdx);
+        if (SettingCommand::contains(SettingLayout::SCROLLBAR_HIT, m_x, m_y) &&
+            SettingLayout::maxScrollOffset(height) > 0) {
+            cancelSlider(); focusedSlider = -1;
+            scrollOffsets[curTabIdx] = scrollGesture.begin(curTabIdx, height,
+                scrollOffsets[curTabIdx], m_y);
+            if (scrollGesture.dragging) SetCapture(m_hwnd);
+            isNeedRefreshUI = true;
+            return;
+        }
         const auto command = SettingCommand::resolve(curTabIdx, m_x, m_y, scrollOffsets[curTabIdx]);
         if (curTabIdx == 0 && command.kind == SettingCommand::Kind::GeneralSlider) {
             focusedSlider = command.index;
@@ -1254,13 +1270,30 @@ private:
     }
 
     void onMouseMove(WPARAM flags) override {
+        const bool hover = SettingLayout::maxScrollOffset(contentHeightForTab(curTabIdx)) > 0 &&
+            SettingCommand::contains(SettingLayout::SCROLLBAR_HIT, m_x, m_y);
+        if (hover != scrollHovered) { scrollHovered = hover; isNeedRefreshUI = true; }
+        if (scrollGesture.dragging) {
+            if (!(flags & MK_LBUTTON) || scrollGesture.tab != curTabIdx) cancelScroll();
+            else { scrollOffsets[curTabIdx] = scrollGesture.move(m_y); isNeedRefreshUI = true; }
+            return;
+        }
         if (activeSlider >= 0 && (flags & MK_LBUTTON)) updateSlider(activeSlider);
     }
 
-    void onCaptureLost() override { activeSlider = -1; }
-    void onFocusLost() override { cancelSlider(); focusedSlider = -1; }
+    void onMouseLeave() override { scrollHovered = false; isNeedRefreshUI = true; }
+    void onCaptureLost() override { activeSlider = -1; scrollGesture.cancel(); isNeedRefreshUI = true; }
+    void onFocusLost() override { cancelScroll(); cancelSlider(); focusedSlider = -1; }
 
     void onLButtonUp() override {
+        if (scrollGesture.held) {
+            if (scrollGesture.dragging && scrollGesture.tab == curTabIdx)
+                scrollOffsets[curTabIdx] = scrollGesture.move(m_y);
+            scrollGesture.release();
+            if (GetCapture() == m_hwnd) ReleaseCapture();
+            isNeedRefreshUI = true;
+            return;
+        }
         if (activeSlider >= 0) { updateSlider(activeSlider); cancelSlider(); return; }
         const auto visibleExtensionCount = curTabIdx == 1 ?
             static_cast<int>(filteredExtensions().size()) : 0;
@@ -1290,7 +1323,6 @@ private:
         }
 
         if (command.kind == SettingCommand::Kind::Scrollbar) {
-            setScrollFromTrack(m_y);
             return;
         }
 
@@ -1343,6 +1375,7 @@ private:
     }
 
     void onMouseWheel(int delta) override {
+        cancelScroll();
         cancelSlider(); focusedSlider = -1;
         const int contentHeight = contentHeightForTab(curTabIdx);
         if (SettingLayout::maxScrollOffset(contentHeight) == 0)
@@ -1476,18 +1509,19 @@ private:
 
     void rebuildCanvasForDpi() {
         winCanvas = cv::Mat(S(winHeight), S(winWidth), CV_8UC4,
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG_DEEP));
+            jarkUtils::to_cv_scalar(theme().BG_DEEP));
     }
 
     // 拖到另一块缩放不同的显示器时，窗口尺寸已按新 DPI 调整，画布也要跟着重建，
     // 否则内容只会占满旧尺寸那一块，右侧和下方露出空白。
     void onDpiChanged() override {
+        cancelScroll(); cancelSlider();
         rebuildCanvasForDpi();
         textDrawer.setSize(uiFontPixelSize());
     }
 
-    void windowsMainLoop() {
-        if (!createWindow(winWidth, winHeight, windowsClassName, getUIStringW(39)))
+    void windowsMainLoop(HWND placementWindow) {
+        if (!createWindow(winWidth, winHeight, windowsClassName, getUIStringW(39), placementWindow))
             return;
         hwnd = m_hwnd;
         // 建好窗口才知道所在显示器的 DPI。画布按物理像素重建，MatWindow 贴图时源和
@@ -1518,16 +1552,74 @@ private:
             GlobalVar::externalEditors);
     }
 
+    struct Offscreen {};
+    explicit Setting(Offscreen) { Init(0); }
+
 public:
+    // 同一绘制入口离屏验证，不建窗口、不加载或保存用户配置。
+    static bool layoutSelfTest(const std::filesystem::path& output) {
+        std::filesystem::create_directories(output);
+        std::ofstream report(output / L"result.txt");
+        int passed = 0, failed = 0;
+        const auto saved = GlobalVar::settingParameter;
+        const bool savedDark = GlobalVar::isCurrentUIDarkMode;
+        const int savedTab = curTabIdx;
+        auto check = [&](bool okay, const std::string& label) {
+            (okay ? passed : failed)++;
+            report << (okay ? "PASS " : "FAIL ") << label << '\n';
+        };
+        try {
+            Setting panel{Offscreen{}};
+            for (int dpi : {96, 144, 192, 288}) for (bool dark : {false, true})
+                for (int language = 0; language < 3; ++language) {
+                    GlobalVar::isCurrentUIDarkMode = dark;
+                    GlobalVar::settingParameter.UI_LANG = language;
+                    panel.m_dpi = dpi; panel.rebuildCanvasForDpi();
+                    for (int tab = 0; tab < 4; ++tab) {
+                        curTabIdx = tab;
+                        const int height = panel.contentHeightForTab(tab);
+                        const int maximum = SettingLayout::maxScrollOffset(height);
+                        for (int position = 0; position < (maximum ? 3 : 1); ++position) {
+                            panel.scrollOffsets[tab] = maximum * position / 2;
+                            panel.scrollHovered = position == 1;
+                            panel.scrollGesture.dragging = position == 2;
+                            panel.drawingUI();
+                            const auto colors = panel.theme();
+                            auto pixel = [&](int x, int y) {
+                                return panel.winCanvas.ptr<uint32_t>(panel.S(y))[panel.S(x)];
+                            };
+                            bool okay = panel.winCanvas.cols == panel.S(winWidth) &&
+                                panel.winCanvas.rows == panel.S(winHeight) && pixel(10, 100) == colors.BG_DEEP;
+                            if (maximum) {
+                                const int y = SettingLayout::scrollbarThumbY(height, panel.scrollOffsets[tab]) +
+                                    SettingLayout::scrollbarThumbHeight(height) / 2;
+                                okay &= pixel(610, y) == (position == 2 ? colors.scrollPressed :
+                                    position == 1 ? colors.scrollHover : colors.scrollThumb);
+                            } else okay &= pixel(610, 100) == colors.BG_DEEP;
+                            const auto label = std::format("dpi{}-dark{}-lang{}-tab{}-position{}", dpi, dark, language, tab, position);
+                            check(okay, label);
+                            if (dpi == 192 && language == 0 && position == 0)
+                                check(cv::imwrite((output / (label + ".png")).string(), panel.winCanvas), "保存200%生产绘制 " + label);
+                        }
+                    }
+                }
+        } catch (const std::exception& error) { check(false, error.what()); }
+        GlobalVar::settingParameter = saved;
+        GlobalVar::isCurrentUIDarkMode = savedDark;
+        curTabIdx = savedTab;
+        report << "SUMMARY " << passed << " passed, " << failed << " failed\n";
+        return failed == 0;
+    }
+
     static inline volatile bool isWorking = false;
     static inline volatile HWND hwnd = nullptr;
     static inline volatile int curTabIdx = 0;
 
-    explicit Setting(int tabIdx = 0) {
+    explicit Setting(int tabIdx = 0, HWND placementWindow = nullptr) {
         requestExitFlag = false;
         isWorking = true;
         Init(tabIdx);
-        windowsMainLoop();
+        windowsMainLoop(placementWindow);
         persistSettings();
         requestExitFlag = false;
         isWorking = false;

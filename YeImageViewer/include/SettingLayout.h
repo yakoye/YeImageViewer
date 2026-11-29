@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TextRenderingPolicy.h"
+#include "SettingPalette.h"
 
 #include <algorithm>
 #include <array>
@@ -26,8 +27,10 @@ inline constexpr int CARD_WIDTH = CANVAS_WIDTH - PAGE_PADDING * 2;
 // Setting::uiFontPixelSize），这里只作为布局基准，保证行高留得下一行字。
 inline constexpr int FONT_SIZE = 16;
 inline constexpr int ABOUT_TITLE_FONT_SIZE = FONT_SIZE;
-inline constexpr int SCROLLBAR_WIDTH = 4;
+inline constexpr int SCROLLBAR_WIDTH = 10;
 inline constexpr int SCROLLBAR_RIGHT_MARGIN = 5;
+inline constexpr Rect SCROLLBAR_HIT{ CANVAS_WIDTH - 18, TAB_HEIGHT + 6,
+    18, CONTENT_VIEW_HEIGHT - 12 };
 
 // 复选框的几何。和单选组一样，定义在卡片之前，好让「行为」卡片的高度、以及它下面
 // 所有卡片的起点都从行数推导出来——写死数字的话，增减一个开关就得手算一遍。
@@ -162,10 +165,10 @@ constexpr Rect associationButtonRect(int index, int buttonsY) {
 
 // 复制/移动快捷键各自的默认目标。点击路径可直接输入，… 浏览选择，行尾 × 清空；目标目录
 // 后来被删掉也没关系，真正执行复制/移动时会重新创建。
-inline constexpr int SHORTCUT_KEYBOARD_ROW_Y = 288;
+inline constexpr int SHORTCUT_KEYBOARD_ROW_Y = 330;
 inline constexpr int SHORTCUT_KEYBOARD_ROW_HEIGHT = 40;
 // 保持布局头独立；单元测试与真实界面审计分别反核动作数量。
-inline constexpr int SHORTCUT_KEYBOARD_ROW_COUNT = 35;
+inline constexpr int SHORTCUT_KEYBOARD_ROW_COUNT = 37;
 inline constexpr Rect SHORTCUT_TARGET_HEADER{ 36,
     SHORTCUT_KEYBOARD_ROW_Y + SHORTCUT_KEYBOARD_ROW_COUNT * SHORTCUT_KEYBOARD_ROW_HEIGHT + 16, 548, 32 };
 inline constexpr int SHORTCUT_TARGET_ROW_Y = SHORTCUT_TARGET_HEADER.y + 36;
@@ -196,9 +199,9 @@ inline constexpr Rect SHORTCUT_WHEEL_TITLE{36,36,250,32};
 constexpr Rect shortcutWheelMode(int index) { return {300 + index * 142, 36, 142, 32}; }
 inline constexpr int SHORTCUT_WHEEL_ROW_Y = 72;
 inline constexpr int SHORTCUT_WHEEL_ROW_HEIGHT = 42;
-inline constexpr Rect SHORTCUT_RESET_BUTTON{ 404, 204, 180, 36 };
-inline constexpr Rect SHORTCUT_FIXED_MENU_HINT{ 36, 204, 360, 36 };
-inline constexpr Rect SHORTCUT_KEYBOARD_HEADER{ 36, 252, 548, 32 };
+inline constexpr Rect SHORTCUT_RESET_BUTTON{ 404, 246, 180, 36 };
+inline constexpr Rect SHORTCUT_FIXED_MENU_HINT{ 36, 246, 360, 36 };
+inline constexpr Rect SHORTCUT_KEYBOARD_HEADER{ 36, 294, 548, 32 };
 // 必须与 ShortcutConfig::Action::Count 一致；这里不引用那个头以保持布局可独立测试，
 // 由单元测试断言两者相等。新增动作时只改这一个数，卡片和内容高度会跟着算出来。
 inline constexpr int SHORTCUT_KEYBOARD_BOTTOM =
@@ -284,12 +287,9 @@ inline constexpr uint32_t ABOUT_DONATE_HEART_LIGHT = 0xFFD93025u;
 inline constexpr uint32_t ABOUT_DONATE_WORDS_DARK = 0xFF6E9BE8u;
 inline constexpr uint32_t ABOUT_DONATE_WORDS_LIGHT = 0xFF3C64C8u;
 
-// 这两档颜色压在卡片底色上，对比度要按它算。值必须等于 jarkUtils.h 里
-// deepTheme.BG / lightTheme.BG——Setting.h 有 static_assert 盯着，改了主题
-// 这边忘了跟，编译就过不去。单独写一份是因为 jarkUtils.h 拖着 Win32 和 OpenCV，
-// 纯逻辑的单元测试工程包不进来。
-inline constexpr uint32_t ABOUT_CARD_BACKGROUND_DARK = 0xFF1F2024u;
-inline constexpr uint32_t ABOUT_CARD_BACKGROUND_LIGHT = 0xFFF1F3F9u;
+// 与设置页实际卡片使用同一套配色，供对比度测试直接核验。
+inline constexpr uint32_t ABOUT_CARD_BACKGROUND_DARK = SettingPalette::Dark.BG;
+inline constexpr uint32_t ABOUT_CARD_BACKGROUND_LIGHT = SettingPalette::Light.BG;
 
 inline constexpr Rect ABOUT_DONATE_TITLE{ ABOUT_HERO_CARD.x + 30,
     ABOUT_HERO_CARD.y + 24, ABOUT_HERO_CARD.width - 60, 38 };
@@ -325,7 +325,8 @@ constexpr int clampScrollOffset(int contentHeight, int offset) {
 constexpr int scrollbarThumbHeight(int contentHeight) {
     if (contentHeight <= CONTENT_VIEW_HEIGHT)
         return 0;
-    return std::max(32, CONTENT_VIEW_HEIGHT * CONTENT_VIEW_HEIGHT / contentHeight);
+    return std::clamp((CONTENT_VIEW_HEIGHT - 12) * CONTENT_VIEW_HEIGHT / contentHeight,
+        32, CONTENT_VIEW_HEIGHT - 13);
 }
 
 constexpr int scrollbarThumbY(int contentHeight, int offset) {
@@ -377,6 +378,14 @@ constexpr bool generalControlsAreSeparated() {
 }
 
 constexpr bool shortcutItemsAreSeparated() {
+    for(int index=0;index<4;++index){
+        const auto row=shortcutWheelRow(index);
+        if(!isInsidePage(row,SHORTCUT_CONTENT_HEIGHT)||!contains(row,shortcutWheelCell(index))||
+            row.y+row.height>SHORTCUT_RESET_BUTTON.y||row.y+row.height>SHORTCUT_FIXED_MENU_HINT.y)
+            return false;
+    }
+    if(SHORTCUT_KEYBOARD_HEADER.y<SHORTCUT_RESET_BUTTON.y+SHORTCUT_RESET_BUTTON.height||
+        SHORTCUT_KEYBOARD_ROW_Y<SHORTCUT_KEYBOARD_HEADER.y+SHORTCUT_KEYBOARD_HEADER.height)return false;
     if (overlaps(SHORTCUT_WHEEL_TITLE, shortcutWheelMode(0)) ||
         overlaps(shortcutWheelMode(0), shortcutWheelMode(1)) ||
         !contains(SHORTCUT_WHEEL_HEADER, shortcutWheelMode(0)) ||

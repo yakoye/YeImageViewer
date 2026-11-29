@@ -19,6 +19,7 @@ constexpr uint32_t MAX_PATH_CHARS = 32768;
 // 写进 YeImageViewer.db 的文本区，绿色版落地就只剩本体、缩略图 DLL 和一个配置。
 // 路径里什么字符都可能有（包括换行），所以复用编辑器那套转义。
 constexpr char ROTATION_PREFIX[] = "Rot";
+constexpr char MIRROR_PREFIX[] = "Mirror";
 
 bool isRotationKey(std::string_view key) {
     return key.starts_with(ROTATION_PREFIX);
@@ -54,12 +55,13 @@ bool RotationStore::loadFrom(const std::vector<std::string>& lines) {
     std::map<std::wstring, uint8_t> loaded;
     for (const auto& line : lines) {
         const auto key = ConfigFile::keyOf(line);
-        if (!isRotationKey(key))
+        const bool mirror = key.starts_with(MIRROR_PREFIX);
+        if (!isRotationKey(key) && !mirror)
             continue;
         // Rot<序号>=<旋转数>|<转义后的路径>
         const auto value = ConfigFile::valueOf(line);
         const auto bar = value.find('|');
-        if (bar == std::string_view::npos || bar == 0)
+        if (bar != 1)
             continue;
         const int rotation = value[0] - '0';
         if (rotation < 1 || rotation > 3)
@@ -67,7 +69,8 @@ bool RotationStore::loadFrom(const std::vector<std::string>& lines) {
         auto path = ExternalEditorConfig::unescape(value.substr(bar + 1));
         if (path.empty() || path.size() > MAX_PATH_CHARS)
             continue;
-        loaded[std::move(path)] = static_cast<uint8_t>(rotation);
+        auto& stored = loaded[normalizePath(path)];
+        stored = static_cast<uint8_t>(mirror ? (stored & 3) | (rotation << 2) : (stored & 12) | rotation);
         if (loaded.size() > MAX_ENTRY_COUNT)
             return false;
     }
@@ -126,30 +129,44 @@ bool RotationStore::save() const {
         return false;
 
     const auto path = storagePath_.wstring();
-    auto lines = ConfigFile::foreignLines(ConfigFile::readLines(path), isRotationKey);
+    auto lines = ConfigFile::foreignLines(ConfigFile::readLines(path), [](std::string_view key) {
+        return isRotationKey(key) || key.starts_with(MIRROR_PREFIX);
+    });
     std::size_t index = 0;
     for (const auto& [imagePath, rotation] : rotations_) {
         if (imagePath.empty() || imagePath.size() > MAX_PATH_CHARS)
             return false;
-        lines.push_back(std::string(ROTATION_PREFIX) + std::to_string(index++) + "=" +
-            static_cast<char>('0' + rotation) + "|" +
-            ExternalEditorConfig::escape(imagePath));
+        if (rotation & 3) lines.push_back(std::string(ROTATION_PREFIX) + std::to_string(index) + "=" +
+            static_cast<char>('0' + (rotation & 3)) + "|" + ExternalEditorConfig::escape(imagePath));
+        if (rotation & 12) lines.push_back(std::string(MIRROR_PREFIX) + std::to_string(index) + "=" +
+            static_cast<char>('0' + (rotation >> 2)) + "|" + ExternalEditorConfig::escape(imagePath));
+        ++index;
     }
     return ConfigFile::writeLines(path, lines);
 }
 
 int RotationStore::get(std::wstring_view imagePath) const {
+    return getTransform(imagePath).rotation;
+}
+
+RotationStore::Transform RotationStore::getTransform(std::wstring_view imagePath) const {
     const auto key = normalizePath(imagePath);
     const auto found = rotations_.find(key);
-    return found == rotations_.end() ? 0 : found->second;
+    const int value = found == rotations_.end() ? 0 : found->second;
+    return {value & 3, (value & 4) != 0, (value & 8) != 0};
 }
 
 void RotationStore::set(std::wstring_view imagePath, int quarterTurnsCounterClockwise) {
+    setTransform(imagePath, {quarterTurnsCounterClockwise, false, false});
+}
+
+void RotationStore::setTransform(std::wstring_view imagePath, Transform value) {
     const auto key = normalizePath(imagePath);
     if (key.empty())
         return;
 
-    const auto normalizedRotation = static_cast<uint8_t>(quarterTurnsCounterClockwise & 3);
+    const auto normalizedRotation = static_cast<uint8_t>((value.rotation & 3) |
+        (value.horizontal ? 4 : 0) | (value.vertical ? 8 : 0));
     if (normalizedRotation == 0)
         rotations_.erase(key);
     else

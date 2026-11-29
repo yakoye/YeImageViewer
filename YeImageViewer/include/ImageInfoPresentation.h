@@ -21,6 +21,7 @@ struct Row {
 struct Model {
     std::vector<Row> basic;
     std::vector<Row> details;
+    std::string fileDate;
 };
 
 enum class Mode {
@@ -119,6 +120,12 @@ inline std::string findValue(const std::vector<Row>& rows,
 inline std::string fileName(std::string_view path) {
     const std::size_t separator = path.find_last_of("/\\");
     return std::string(path.substr(separator == std::string_view::npos ? 0 : separator + 1));
+}
+
+inline std::vector<std::string> textOnlyRows(const Model& model){
+    return {findValue(model.basic,{"文件名","Name","檔案名稱"}),
+        findValue(model.basic,{"文件大小","Size","檔案大小"}),model.fileDate,
+        findValue(model.basic,{"分辨率","Dimensions","解析度"})};
 }
 
 inline std::string formatName(std::string_view path) {

@@ -64,9 +64,11 @@ inline constexpr std::array<int, 30> GENERAL_RADIO_OPTION_COUNTS{
     4,  // 信息面板不透明度
     2,  // 实况声音
     2,  // 全屏信息条
-    3, 3, 2, 2, 2, 3, 3, 2, 2, 2, 2, 2, 20,
-    2, 20, // 两条灵敏度使用二十档滑杆，其余仍为分段单选
-    3,20,2, // 右键拖动方向/灵敏度/旋转镜像保存操作条
+    3, 3, 2, 2, 2, 3, 3, 2, 2, 2, 2, 2,
+    // 拖动灵敏度与惯性三行已去掉：拖动全自动
+    3,20,2, // 右键拖动方向/灵敏度（二十档滑杆）/旋转镜像保存操作条
+    2, // 信息面板/纯文字
+    2, 3, // 进入沉浸/全屏/最大化时缩放；浏览变换记忆
 };
 static_assert(GENERAL_RADIO_OPTION_COUNTS.size() == SettingLayout::GENERAL_RADIOS.size());
 
@@ -82,7 +84,7 @@ inline Command resolve(int tab, int x, int windowY, int scrollOffset,
         return { Kind::Tab,
             std::clamp(x / SettingLayout::TAB_WIDTH, 0, 3), -1 };
     }
-    if (x >= SettingLayout::CANVAS_WIDTH - 16)
+    if (contains(SettingLayout::SCROLLBAR_HIT, x, windowY))
         return { Kind::Scrollbar, tab, -1 };
 
     const int y = windowY - SettingLayout::TAB_HEIGHT + scrollOffset;
@@ -159,7 +161,7 @@ inline Command resolve(int tab, int x, int windowY, int scrollOffset,
             if (contains(SettingLayout::shortcutTargetChoose(index), x, y))
                 return { Kind::ShortcutTargetChoose, index, -1 };
         }
-        for (int index = 0; index < 3; ++index) {
+        for (int index = 0; index < 4; ++index) {
             if (contains(SettingLayout::shortcutWheelRow(index), x, y))
                 return { Kind::ShortcutWheel, index, -1 };
         }

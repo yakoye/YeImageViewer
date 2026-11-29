@@ -1,5 +1,6 @@
 #include "D3D11App.h"
 #include "StartupTrace.h"
+#include "SlideshowPolicy.h"
 #include "BackgroundPolicy.h"
 #include "MonitorPlacement.h"
 #include "FramePacingPolicy.h"
@@ -280,6 +281,11 @@ void D3D11App::saveSettings() const {
     WINDOWPLACEMENT wp{ .length = sizeof(WINDOWPLACEMENT) };
 
     if (GetWindowPlacement(m_hWnd, &wp)) {
+        WINDOWPLACEMENT framed{ .length = sizeof(WINDOWPLACEMENT) };
+        if (framedPlacementForSave(framed)) {
+            wp.showCmd = framed.showCmd;
+            wp.rcNormalPosition = framed.rcNormalPosition;
+        }
         GlobalVar::settingParameter.showCmd = wp.showCmd == SW_MAXIMIZE ? SW_MAXIMIZE : SW_NORMAL;
         GlobalVar::settingParameter.rect = wp.rcNormalPosition;
 
@@ -359,6 +365,9 @@ HRESULT D3D11App::Initialize(HINSTANCE hInstance) {
         BOOL themeMode = GlobalVar::isCurrentUIDarkMode;
         DwmSetWindowAttribute(m_hWnd, 20, &themeMode, sizeof(BOOL));
         DragAcceptFiles(m_hWnd, TRUE);
+        // 系统给新窗口的淡入会盖住沉浸显示开场动画的前 150 毫秒左右（实测），先关掉；
+        // 业务层在第一帧决定不放开场动画、或开场动画放完时调 RestoreWindowTransitions()。
+        SetWindowTransitionsDisabled(true);
     }
     return hr;
 }
@@ -461,6 +470,16 @@ HRESULT D3D11App::CreateDeviceResources() {
         hr = pDxgiDevice->GetAdapter(&pDxgiAdapter);
     if (SUCCEEDED(hr))
         hr = pDxgiAdapter->GetParent(__uuidof(IDXGIFactory), (void**)&pDxgiFactory);
+
+    // 最多排 1 帧（默认 3 帧）。画布每帧都由 CPU 现画，排队不会更快，只会让屏幕落后输入：
+    // 远程桌面这种 30Hz 合成下 3 帧就是 90 毫秒——关闭动画前 0.1 秒纹丝不动、拖动跟手慢半拍都是它。
+    if (SUCCEEDED(hr)) {
+        IDXGIDevice1* dxgiDevice1 = nullptr;
+        if (SUCCEEDED(pDxgiDevice->QueryInterface(IID_PPV_ARGS(&dxgiDevice1)))) {
+            dxgiDevice1->SetMaximumFrameLatency(1);
+            dxgiDevice1->Release();
+        }
+    }
 
     // Windows 10/11: use a windowless flip-model swap chain so the alpha
     // channel of the CPU canvas is composed into the HWND client area. The
@@ -689,6 +708,9 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
         return S_OK;
     }
     case WM_CONTEXTMENU: {
+        if (auto* closing = reinterpret_cast<D3D11App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            closing && closing->m_inputSuspended)
+            return S_OK;
         if (lParam == -1) {
             RECT rc;
             GetClientRect(hwnd, &rc);
@@ -715,6 +737,19 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
     D3D11App* pApp = reinterpret_cast<D3D11App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (!pApp)
         return DefWindowProcW(hwnd, message, wParam, lParam);
+
+    if (pApp->m_inputSuspended) {
+        switch (message) {
+        case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
+        case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
+        case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MBUTTONDBLCLK:
+        case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_XBUTTONDBLCLK:
+        case WM_MOUSEMOVE: case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
+        case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP: case WM_CHAR:
+            return 0;
+        default: break;
+        }
+    }
 
     switch (message)
     {
@@ -832,6 +867,15 @@ HMENU D3D11App::CreateContextMenu(HWND hwnd) {
     }
     AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::saveImageCopy,
         trW(L"保存旋转/镜像后的副本…", L"Save rotated/mirrored copy…", L"儲存旋轉/鏡像後的副本…"));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::saveImageOriginal,
+        trW(L"保存旋转/镜像到原图",L"Save rotation/mirror to original",L"儲存旋轉/鏡像至原圖"));
+    const auto slideshowMenu=CreatePopupMenu();
+    for(size_t i=0;i<SlideshowPolicy::INTERVAL_SECONDS.size();++i){
+        const int seconds=SlideshowPolicy::INTERVAL_SECONDS[i];
+        const auto caption=std::to_wstring(seconds)+trW(L" 秒",L" seconds",L" 秒");
+        AppendMenuW(slideshowMenu,MF_STRING|(GlobalVar::settingParameter.pptTimeout==seconds?MF_CHECKED:0),UINT(ContextMenu::slideshowIntervalFirst)+i,caption.c_str());
+    }
+    AppendMenuW(hMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(slideshowMenu),trW(L"幻灯片播放间隔",L"Slideshow interval",L"投影片播放間隔"));
     const auto* app=reinterpret_cast<D3D11App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     if(app && app->CanBrowseLayers()) AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::psdLayers,
         trW(L"图层与通道", L"Layers and channels", L"圖層與通道"));

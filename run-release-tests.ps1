@@ -82,17 +82,21 @@ function Invoke-Stage {
     $logPath = Join-Path $stageDir $LogName
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
-    $output = @()
+    # 边跑边收：原先写的是 `$output = & $Body 2>&1 | ...`，环节一抛异常赋值就不会发生，
+    # 前面已经打出来的几千行全丢，日志里只剩一句「环节异常」，根本看不出是哪一步坏的。
+    # 而且只合并了错误流，测试脚本用 Write-Host 打的 PASS/FAIL（信息流）一行都没进日志。
+    $collected = [System.Collections.Generic.List[string]]::new()
     $exitCode = 0
     try {
-        $output = & $Body 2>&1 | ForEach-Object { [string]$_ }
+        & $Body *>&1 | ForEach-Object { $collected.Add([string]$_) }
         $exitCode = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { 0 }
     }
     catch {
         # 环节自身抛异常（例如 runTests.ps1 的 throw）同样算失败，并把原因留在日志里
-        $output += ("环节异常：" + $_.Exception.Message)
+        $collected.Add("环节异常：" + $_.Exception.Message)
         $exitCode = 1
     }
+    $output = $collected.ToArray()
     $sw.Stop()
     Stop-ViewerProcesses
 

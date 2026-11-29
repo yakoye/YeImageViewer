@@ -1,4 +1,4 @@
-#include "LRU.h"
+﻿#include "LRU.h"
 #include "CmykColor.h"
 #include "PsdCompositeDecoder.h"
 #include "RawDecodePolicy.h"
@@ -13,6 +13,7 @@
 #include "BackgroundRenderer.h"
 #include "BackgroundPolicy.h"
 #include "BackgroundOptions.h"
+#include "PrintOptions.h"
 #include "EscapeBehavior.h"
 #include "ConfigFile.h"
 #include "ExternalEditorConfig.h"
@@ -44,6 +45,7 @@
 #include "RenamePolicy.h"
 #include "SettingCommand.h"
 #include "SettingLayout.h"
+#include "SettingScrollbar.h"
 #include "KeyboardPanMotion.h"
 #include "UiLanguage.h"
 #include "ShortcutConfig.h"
@@ -52,7 +54,6 @@
 #include "PanPolicy.h"
 #include "KineticPan.h"
 #include <limits>
-#include "PanPopoverLayout.h"
 #include "LongImagePolicy.h"
 #include "ReadingPolicy.h"
 #include "ReadingConfig.h"
@@ -74,6 +75,9 @@
 #include "WheelInput.h"
 #include "SlideshowPolicy.h"
 #include "ZoomPolicy.h"
+#include "CloseFadePolicy.h"
+#include "ImmersiveTransition.h"
+#include "TooltipPolicy.h"
 #include "ZoomEditPolicy.h"
 #include "StbImageDecoder.h"
 #include "SvgRenderer.h"
@@ -749,7 +753,97 @@ void expectZoomCommands() {
         ZoomPolicy::displayPercent(base, base) == 100);
 }
 
+void expectTooltipPolicy() {
+    using namespace TooltipPolicy;
+    passOrFail("toolbar tooltip waits half a second before appearing",
+        !visible(0, false, false) && !visible(SHOW_DELAY_MS - 1, false, false) && visible(SHOW_DELAY_MS, false, false));
+    passOrFail("toolbar tooltip hides by itself after five seconds instead of staying forever",
+        visible(SHOW_DELAY_MS + AUTO_HIDE_MS - 1, false, false) && !visible(SHOW_DELAY_MS + AUTO_HIDE_MS, false, false) &&
+        !visible(600000, false, false));
+    passOrFail("pressing the button hides its tooltip until the cursor leaves",
+        !visible(SHOW_DELAY_MS + 100, true, false) && !visible(SHOW_DELAY_MS + 100, true, true));
+    passOrFail("moving straight to the next button shows its tooltip almost at once",
+        visible(RESHOW_DELAY_MS, false, true) && !visible(RESHOW_DELAY_MS - 1, false, true));
+    passOrFail("quick reshow only right after another tooltip and never on the very first hover",
+        quickReshow(100, true) && !quickReshow(RESHOW_WINDOW_MS + 1, true) && !quickReshow(10, false));
+    passOrFail("a broken clock never shows a tooltip", !visible(std::numeric_limits<double>::quiet_NaN(), false, false) &&
+        !visible(-5, false, false));
+    passOrFail("tooltip text matches the 9 pt system tooltip, smaller than the 16 px toolbar text",
+        TEXT_SIZE == 12 && HintLayout::scale(TEXT_SIZE, 144) == 18);
+}
+
+void expectImmersiveTransition() {
+    using namespace ImmersiveTransition;
+    const auto first = open(0), mid = open(OPEN_MS / 2.0), last = open(OPEN_MS);
+    passOrFail("open animation starts as a tiny image like Picasa (about 1/25 of the final width)",
+        first.imageScale == OPEN_START_SCALE && first.backdropOpacity == 0 && !first.done);
+    passOrFail("open animation is ease-out: more than half grown at the halfway point",
+        mid.imageScale > 0.8 && mid.imageScale < 1 && mid.imageOpacity == 1);
+    passOrFail("open animation ends exactly at the real layout", last.imageScale == 1 &&
+        last.imageOpacity == 1 && last.backdropOpacity == 1 && last.done);
+    bool grows = true;
+    for (int ms = 1; ms <= OPEN_MS; ++ms) grows = grows && open(ms).imageScale >= open(ms - 1).imageScale;
+    passOrFail("open animation never shrinks back", grows);
+
+    const auto c0 = close(0), c1 = close(CLOSE_MS * 0.5), c2 = close(CLOSE_MS);
+    passOrFail("close animation starts from the current frame unchanged",
+        c0.imageScale == 1 && c0.imageOpacity == 1 && c0.backdropOpacity == 1 && !c0.done);
+    passOrFail("close animation shrinks toward the centre while the image is still visible",
+        c1.imageScale < 0.6 && c1.imageOpacity == 1 && c1.backdropOpacity < 0.6);
+    passOrFail("close animation ends fully transparent", c2.imageOpacity == 0 && c2.backdropOpacity == 0 && c2.done);
+    passOrFail("keyboard close waits for the whole close animation", CloseFadePolicy::FADE_MS >= CLOSE_MS &&
+        CloseFadePolicy::lingerMs(false, 500) >= CLOSE_MS && CloseFadePolicy::lingerMs(true, 10) >= CLOSE_MS);
+    passOrFail("a broken clock jumps straight to the end instead of producing NaN geometry",
+        open(std::numeric_limits<double>::quiet_NaN()).done && close(-5).imageScale == 1);
+
+    const Rect image{100, 50, 400, 300};
+    const auto small = scaledAboutCenter(image, 0.5);
+    passOrFail("scaling keeps the image centre in place",
+        small.width == 200 && small.height == 150 && small.x == 200 && small.y == 125);
+    const auto dot = scaledAboutCenter(image, 0.0);
+    passOrFail("scaled image never collapses below one pixel", dot.width == 1 && dot.height == 1);
+    passOrFail("an image fully inside with background around it can animate", canAnimate(image, 800, 600));
+    passOrFail("a zoomed-in image that overflows the canvas does not animate", !canAnimate({-10, 0, 900, 600}, 800, 600));
+    passOrFail("an image exactly covering the canvas has no background to sample and does not animate",
+        !canAnimate({0, 0, 800, 600}, 800, 600));
+    passOrFail("a panorama touching left and right but with space above still animates", canAnimate({0, 200, 800, 100}, 800, 600));
+}
+
+void expectCloseFadePolicy() {
+    // 鼠标点关闭：淡出后还要等满系统双击时间，第二下才落在自己身上而不是背后窗口的关闭键上。
+    passOrFail("mouse close lingers for the system double-click time",
+        CloseFadePolicy::lingerMs(true, 500) == 500);
+    passOrFail("keyboard close exits once the fade has reached the screen",
+        CloseFadePolicy::lingerMs(false, 500) == CloseFadePolicy::FADE_MS + CloseFadePolicy::PRESENT_SLACK_MS);
+    passOrFail("an absurd double-click time is capped so closing never looks hung",
+        CloseFadePolicy::lingerMs(true, 5000) == CloseFadePolicy::MAX_LINGER_MS);
+    passOrFail("a tiny double-click time still covers the whole fade",
+        CloseFadePolicy::lingerMs(true, 10) == CloseFadePolicy::FADE_MS + CloseFadePolicy::PRESENT_SLACK_MS);
+    passOrFail("fade starts opaque and ends fully transparent",
+        CloseFadePolicy::opacity(0) == 1.0 && CloseFadePolicy::opacity(CloseFadePolicy::FADE_MS) == 0.0 &&
+        CloseFadePolicy::opacity(10000) == 0.0);
+    bool monotonic = true;
+    for (int ms = 1; ms <= CloseFadePolicy::FADE_MS; ++ms)
+        monotonic = monotonic && CloseFadePolicy::opacity(ms) <= CloseFadePolicy::opacity(ms - 1);
+    passOrFail("fade opacity never brightens again", monotonic);
+    passOrFail("the window is not destroyed while it still has to absorb clicks",
+        !CloseFadePolicy::shouldDestroy(499, 500) && CloseFadePolicy::shouldDestroy(500, 500));
+}
+
 void expectZoomPolicy() {
+    {
+        // 沉浸留白按 Picasa 实测：1680×950 屏左右各 74（4.4%）、上下各 58（6.1%）
+        const auto box = ZoomPolicy::immersiveFitBox(1680, 950);
+        passOrFail("immersive fit leaves Picasa-like margins on every side",
+            box.width == 1680 - 2 * 76 && box.height == 950 - 2 * 57);
+        const auto zoom = ZoomPolicy::fitWindowZoom(3000, 2000, box.width, box.height, 1000);
+        passOrFail("a large landscape photo no longer touches the screen edge in immersive view",
+            3000 * zoom / 1000 <= box.width && 2000 * zoom / 1000 <= box.height && 2000 * zoom / 1000 >= box.height - 2);
+        passOrFail("small images keep their real size inside the immersive margins",
+            ZoomPolicy::fitWindowZoom(300, 200, box.width, box.height, 1000) == 1000);
+        const auto tiny = ZoomPolicy::immersiveFitBox(10, 10);
+        passOrFail("immersive margins never collapse a tiny viewport", tiny.width >= 1 && tiny.height >= 1);
+    }
     constexpr int64_t zoomBase = 1 << 16;
     const auto levels = ZoomPolicy::buildLevels(zoomBase);
     const auto actual = std::find(levels.begin(), levels.end(), zoomBase);
@@ -822,6 +916,7 @@ void expectZoomEditPolicy() {
 }
 
 void expectSlideshowPolicy() {
+    passOrFail("幻灯片按持久化秒数调度且边界受限",SlideshowPolicy::intervalMs(1)==1000&&SlideshowPolicy::intervalMs(15)==15000&&SlideshowPolicy::intervalMs(999)==300000&&SlideshowPolicy::intervalMs(0)==1000);
     passOrFail("slideshow advances every three seconds only with multiple images",
         SlideshowPolicy::INTERVAL_MS == 3000 &&
         !SlideshowPolicy::canPlay(1) && SlideshowPolicy::canPlay(2) &&
@@ -1192,7 +1287,7 @@ void expectLivePhotoOptions() {
     upgraded[LIVE_PHOTO_SOUND_INDEX] = 1u;
     initialize(upgraded.data(), upgraded.size());
     passOrFail("version 2 settings survive while new fields are seeded",
-        upgraded[VERSION_INDEX] == STORAGE_VERSION && STORAGE_VERSION == 5u &&
+        upgraded[VERSION_INDEX] == STORAGE_VERSION && upgraded[INFO_TEXT_ONLY]==0 &&
         livePhotoAutoSound(upgraded.data()) == DEFAULT_LIVE_PHOTO_SOUND &&
         fullscreenInfoBar(upgraded.data()) == DEFAULT_FULLSCREEN_INFO &&
         openMode(upgraded.data()) == OpenMode::FitImage &&
@@ -1408,13 +1503,17 @@ void expectImageViewTransform() {
     }
     passOrFail("修复前未交换宽高的生产调用在非方形夹具确实失败",oldFailed);
     RightDragZoom::Gesture gesture;gesture.begin(100,100,65536);
+    bool steady=true;for(int x=110;x<800;++x)steady &= !gesture.move(x,100+x%3-1,96,19,false);
+    passOrFail("水平右拖与一像素噪声不缩放，但消费拖动防止菜单穿透",steady&&gesture.release());
+    gesture.begin(100,100,65536);
     passOrFail("右拖阈值内不缩放且短按保留原右键行为",!gesture.move(102,103,96,9,false)&&!gesture.release());
     gesture.begin(100,100,65536);const auto up=gesture.move(100,0,96,9,false),down=gesture.move(100,200,96,9,false);
     passOrFail("右拖上放大下缩小，按起点计算不累计漂移",up&&down&&*up>65536&&*down<65536&&gesture.move(100,100,96,9,false)==65536&&gesture.release());
     gesture.begin(0,0,65536);const auto reverse=gesture.move(0,100,96,9,true);gesture.cancel();
     passOrFail("反转方向且捕获取消后吞掉右键抬起",reverse&&*reverse>65536&&!gesture.held()&&gesture.release()&&!gesture.release());
     gesture.begin(0,0,65536);const auto normal=gesture.move(0,-100,96,9,false);gesture.begin(0,0,65536);
-    passOrFail("右拖缩放按DPI等比例且最高灵敏度真正更高",gesture.move(0,-200,192,9,false)==normal&&gesture.move(0,-200,192,19,false)>normal);
+    const auto scaled=gesture.move(0,-200,192,9,false);gesture.begin(0,0,65536);
+    passOrFail("右拖缩放按DPI等比例且最高灵敏度真正更高",scaled==normal&&gesture.move(0,-200,192,19,false)>normal);
     const auto identity = ImageViewTransform::displayToSource(2, 3, 10, 8, 0, false, false);
     const auto horizontal = ImageViewTransform::displayToSource(2, 3, 10, 8, 0, true, false);
     const auto vertical = ImageViewTransform::displayToSource(2, 3, 10, 8, 0, false, true);
@@ -1811,6 +1910,20 @@ void expectMonitorPlacement() {
     const auto clamped = MonitorPlacement::restore({ 1800, 900, 3000, 1800 }, monitors[0].workArea);
     passOrFail("restored windows are clamped inside the selected monitor work area",
         clamped.left == 720 && clamped.top == 140 && clamped.right == 1920 && clamped.bottom == 1040);
+    for (int dpi : {96, 144, 192, 288}) {
+        const int width = 600 * dpi / 96, height = 550 * dpi / 96;
+        const auto centered = MonitorPlacement::centeredNear({400, 200, 3400, 2000},
+            width, height, {0, 0, 3840, 2160});
+        passOrFail("设置页按最终DPI外框居中，不按旧逻辑尺寸定位",
+            std::abs(centered.left + centered.right - 3800) <= 1 &&
+            std::abs(centered.top + centered.bottom - 2200) <= 1 &&
+            centered.width() == width && centered.height() == height);
+    }
+    const auto secondary = MonitorPlacement::centeredNear({-1100, 100, -100, 900},
+        600, 550, {-1280, 0, 0, 1040});
+    passOrFail("设置页在负坐标副屏仍以调用窗口居中", secondary.left == -900 && secondary.top == 225);
+    const auto edge = MonitorPlacement::centeredNear({0, 0, 400, 300}, 600, 550, {0, 40, 1280, 1040});
+    passOrFail("设置页居中后避开工作区左上边界", edge.left == 0 && edge.top == 40 && edge.width() == 600);
 }
 
 void expectToolbarIcons(const std::vector<std::string>& paths) {
@@ -1929,6 +2042,21 @@ void expectRotationPersistence() {
     passOrFail("unreadable rotation lines are skipped rather than trusted",
         garbled.load() && garbled.size() == 0 && garbled.get(originalPath) == 0);
 
+
+    ConfigFile::writeLines(databasePath.wstring(), {"ExternalTest=keep", "Rot0=1|"+ExternalEditorConfig::escape(originalPath), "Mirror0=2|"+ExternalEditorConfig::escape(originalPath), "Mirror1=12|ignored"});
+    RotationStore transforms(databasePath);
+    passOrFail("旧旋转与新镜像记录合并且拒绝畸形多位值",transforms.load() &&
+        transforms.getTransform(originalPath)==RotationStore::Transform{1,false,true} && transforms.size()==1);
+    for(int rotation=0;rotation<4;++rotation)for(bool h:{false,true})for(bool v:{false,true}) {
+        transforms.setTransform(originalPath,{rotation,h,v});
+        const bool saved=transforms.save();RotationStore again(databasePath);
+        passOrFail("旋转与双镜像16组合跨存储重载一致",saved&&again.load()&&
+            again.getTransform(samePathDifferentCase)==RotationStore::Transform{rotation,h,v});
+        const auto lines=ConfigFile::readLines(databasePath.wstring());
+        passOrFail("变换保存保留其他配置行",std::find(lines.begin(),lines.end(),"ExternalTest=keep")!=lines.end());
+    }
+    transforms.erase(originalPath);transforms.save();RotationStore erased(databasePath);
+    passOrFail("删除或保存原图后可同时清除旋转镜像",erased.load()&&erased.size()==0);
     std::error_code ignored;
     std::filesystem::remove(databasePath, ignored);
 }
@@ -1996,6 +2124,56 @@ void expectEscapeBehavior() {
 }
 
 void expectSettingLayout() {
+    std::array<uint32_t,777> oldView{};
+    oldView[320]=ViewingOptions::MAGIC;oldView[321]=1;
+    oldView[322]=1;oldView[324]=2;oldView[330]=1;oldView[338]=123;
+    ViewingOptions::initialize(oldView.data(),oldView.size());
+    passOrFail("观看规则v1迁移只补新字段，保留锁定、缩放、阅读和保留槽",
+        oldView[321]==2&&oldView[322]==1&&oldView[324]==2&&oldView[330]==1&&oldView[338]==123&&oldView[336]==0&&oldView[337]==1);
+    oldView[336]=1;oldView[337]=2;const auto viewOnce=oldView;
+    ViewingOptions::initialize(oldView.data(),oldView.size());
+    passOrFail("新观看设置重复初始化保持用户选择",oldView==viewOnce);
+
+    std::array<uint32_t,777> viewMigration{};
+    ViewingOptions::initialize(viewMigration.data(),viewMigration.size());
+    passOrFail("进入放大窗口的策略默认保留倍率，浏览变换默认仅记忆旋转",
+        viewMigration[336]==0 && viewMigration[337]==1);
+    passOrFail("拖动三行去掉后常规页共 30 行单选",SettingLayout::GENERAL_RADIO_COUNT==30);
+
+
+    for (const auto& colors : {SettingPalette::Light, SettingPalette::Dark}) {
+        auto neutral=[](uint32_t c){return ((c>>16)&255)==((c>>8)&255)&&((c>>8)&255)==(c&255);};
+        passOrFail("设置底色和滚动条采用中性色", neutral(colors.BG)&&neutral(colors.BG_DEEP)&&neutral(colors.scrollThumb));
+        passOrFail("设置文字与选中按钮文字达到4.5对比度",
+            ContrastRatio::between(colors.FG_DEEP,colors.BG)>=4.5 &&
+            ContrastRatio::between(colors.FG,colors.BG_DEEP)>=4.5 &&
+            ContrastRatio::between(colors.accentText,colors.BG_TAG)>=4.5 &&
+            ContrastRatio::between(0xFFFFFFFF,colors.CHECK)>=4.5);
+        passOrFail("滚动条三态可辨识且与轨道对比至少3",
+            colors.scrollThumb!=colors.scrollHover&&colors.scrollHover!=colors.scrollPressed&&
+            ContrastRatio::between(colors.scrollThumb,colors.scrollTrack)>=3);
+    }
+    for (int height : {569, 600, 1800, 4000, 20000}) {
+        const int maximum=SettingLayout::maxScrollOffset(height);
+        SettingScrollbar::Gesture drag;
+        const int offset=maximum/3, top=SettingLayout::scrollbarThumbY(height,offset);
+        passOrFail("拖动滚动条按下和零位移保持原偏移",drag.begin(0,height,offset,top+4)==offset&&drag.dragging&&drag.move(top+4)==offset);
+        passOrFail("滚动拖出窗口仍限制到顶部和底部",drag.move(-100000)==0&&drag.move(100000)==maximum);
+        int previous=-1;bool monotonic=true;
+        for(int y=top-20;y<top+200;++y){const int value=drag.move(y);monotonic&=value>=previous;previous=value;}
+        passOrFail("滚动拖动逐像素单调无反跳",monotonic);
+        drag.cancel();passOrFail("取消拖动保留吞松键状态",!drag.dragging&&drag.held);
+        drag.release();passOrFail("松键结束滚动手势",!drag.held&&!drag.dragging);
+        const int bottom=SettingLayout::scrollbarThumbY(height,0)+SettingLayout::scrollbarThumbHeight(height);
+        passOrFail("点击轨道按一页移动而非比例跳动",drag.begin(2,height,0,bottom)==std::min(maximum,SettingLayout::CONTENT_VIEW_HEIGHT-24)&&!drag.dragging);
+    }
+    SettingScrollbar::Gesture empty;
+    passOrFail("无溢出页面不启动滚动手势",empty.begin(3,300,0,100)==0&&!empty.held);
+    passOrFail("设置滚动条可见宽度至少8DIP", SettingLayout::SCROLLBAR_WIDTH >= 8);
+    passOrFail("刚超出视口的滚动滑块不溢出轨道",
+        SettingLayout::scrollbarThumbHeight(SettingLayout::CONTENT_VIEW_HEIGHT + 1) <=
+            SettingLayout::CONTENT_VIEW_HEIGHT - 12);
+
     const auto hasCenter = [](const SettingLayout::Rect& rect, int contentHeight) {
         const int centerX = rect.x + rect.width / 2;
         const int centerY = rect.y + rect.height / 2;
@@ -2031,7 +2209,7 @@ void expectSettingLayout() {
     for (int index = 0; index < 4; ++index)
         everySettingControlHasHitTarget &= hasCenter(
             SettingLayout::associationButtonRect(index, 400), 500);
-    for (int index = 0; index < 3; ++index)
+    for (int index = 0; index < 4; ++index)
         everySettingControlHasHitTarget &= hasCenter(
             SettingLayout::shortcutWheelRow(index), SettingLayout::SHORTCUT_CONTENT_HEIGHT);
     for (int index = 0; index < 2; ++index) {
@@ -2170,7 +2348,7 @@ void expectSettingLayout() {
             SettingLayout::TAB_HEIGHT + rect.y + rect.height / 2, 0,
             associationCount, associationButtonsY).kind == associationKinds[index];
     }
-    for (int index = 0; index < 3; ++index) {
+    for (int index = 0; index < 4; ++index) {
         const auto row = SettingLayout::shortcutWheelRow(index);
         const auto command = SettingCommand::resolve(2, row.x + row.width / 2,
             SettingLayout::TAB_HEIGHT + row.y + row.height / 2, 0);
@@ -2805,6 +2983,10 @@ void expectOperationToast() {
 }
 
 void expectFullscreenInfoBar() {
+    {ImageInfoPresentation::Model model;model.basic={{"檔案名稱","picture.png"},{"檔案大小","25 KiB"},{"解析度","100 × 200 px"}};model.fileDate="2026-10-26 10:20:30";
+        passOrFail("纯文字信息固定名称大小日期分辨率顺序且支持繁体",ImageInfoPresentation::textOnlyRows(model)==std::vector<std::string>{"picture.png","25 KiB","2026-10-26 10:20:30","100 × 200 px"});}
+    for(int dpi:{96,144,192,288}){const int measured=300*dpi/96;const auto r=FullscreenInfoBar::place(3840,2160,dpi,FullscreenInfoBar::measuredTextWidth(measured,dpi));
+        passOrFail("高DPI标题预留完整物理宽度，不误裁倍率末尾百分号",r.width-2*FullscreenInfoBar::scaled(FullscreenInfoBar::LOGICAL_PADDING_X,dpi)>=measured+1);}
     // 信息条贴左上角，宽度跟着文字走，但最宽不超过画布一半——再长就横穿整个画面。
     const auto narrow = FullscreenInfoBar::place(1920, 1080, 96, 300);
     passOrFail("fullscreen info bar hugs the top-left corner",
@@ -2822,6 +3004,19 @@ void expectFullscreenInfoBar() {
 }
 
 void expectWheelInput() {
+    for(uint32_t flags:{WheelInput::ALT_FLAG,WheelInput::ALT_FLAG|WheelInput::CONTROL_FLAG,
+        WheelInput::ALT_FLAG|WheelInput::SHIFT_FLAG,WheelInput::ALT_FLAG|WheelInput::CONTROL_FLAG|WheelInput::SHIFT_FLAG}) {
+        const auto expected=(flags&WheelInput::CONTROL_FLAG)?WheelInput::Intent::PanVertical:
+            (flags&WheelInput::SHIFT_FLAG)?WheelInput::Intent::PanHorizontal:WheelInput::Intent::NextImage;
+        passOrFail("滚轮优先级Ctrl大于Shift大于Alt，旧组合行为不变",WheelInput::resolveDefault(flags,-120,40).intent==expected);
+    }
+    for(int dpi:{96,144,192,288})for(int width:{320,800,1920}){
+        const auto r=OverlayLayout::readerToggleRect(width,900,dpi),layer=OverlayLayout::layerButtonRect(width,900,dpi);
+        const auto bar=OverlayLayout::toolbarRect(width,900,dpi);
+        passOrFail("阅读按钮完整可见且不与图层或主工具栏重叠",r.x>=0&&r.x+r.width<=width&&r.y>=0&&
+            r.y+r.height<=bar.y&&r.x+r.width<=layer.x);
+    }
+
     constexpr int panStep = 96;
     passOrFail("ordinary wheel zooms in or out by default",
         WheelInput::resolveDefault(0, 120, panStep).intent == WheelInput::Intent::ZoomIn &&
@@ -2870,6 +3065,12 @@ void expectWheelInput() {
 void expectShortcutConfig() {
     std::array<uint32_t, 777> storage{};
     ShortcutConfig::initialize(storage.data(), storage.size());
+    passOrFail("Alt wheel has independent defaults in viewer and reader",
+        ShortcutConfig::getWheelAction(storage.data(),3)==ShortcutConfig::WheelAction::SwitchImage &&
+        ShortcutConfig::getReaderWheelAction(storage.data(),3)==ShortcutConfig::WheelAction::SwitchImage);
+    passOrFail("Continuous reader appends a configurable Ctrl R action",
+        static_cast<int>(ShortcutConfig::Action::Count)==37 &&
+        storage[ShortcutConfig::BINDING_BASE_INDEX+36]==ShortcutConfig::binding('R',ShortcutConfig::MODIFIER_CONTROL));
     passOrFail("Ctrl right-click always opens the menu without changing plain right-click",
         ContextMenuPolicy::rightClickOpensMenu(0, false) &&
         ContextMenuPolicy::rightClickOpensMenu(0, true) &&
@@ -2925,6 +3126,39 @@ void expectShortcutConfig() {
             ShortcutConfig::DEFAULT_BINDINGS[ShortcutConfig::actionIndex(ShortcutConfig::Action::OpenFile)] &&
         ShortcutConfig::keyName(ShortcutConfig::binding(0x71), UiLanguage::SIMPLIFIED) == "F2");
 
+    for(uint32_t version=1;version<=7;++version) for(bool conflict:{false,true}) {
+        std::array<uint32_t,777> old{};ShortcutConfig::reset(old.data(),old.size());
+        old[1]=version;
+        // 四组不等于旧默认的值，确保迁移不能覆盖任何已有滚轮映射。
+        old[2]=3;old[3]=2;old[4]=1;old[5]=3;old[6]=1;old[7]=0;
+        old[8]=99;old[9]=99;old[10]=0x12345678;
+        const auto key=ShortcutConfig::binding('R',ShortcutConfig::MODIFIER_CONTROL);
+        old[16]=conflict?key:ShortcutConfig::binding('O',ShortcutConfig::MODIFIER_CONTROL);
+        const auto before=old;ShortcutConfig::initialize(old.data(),old.size());
+        bool preserved=std::equal(before.begin()+2,before.begin()+5,old.begin()+2)&&old[10]==before[10];
+        if(version>=5)preserved&=std::equal(before.begin()+5,before.begin()+8,old.begin()+5);
+        for(std::size_t n=0;n<ShortcutConfig::bindingCountForVersion(version);++n)preserved&=old[16+n]==before[16+n];
+        passOrFail("v1-v7升级保留既有滚轮和按键，Alt独立初始化，Ctrl R冲突不抢占",
+            preserved&&old[8]==3&&old[9]==3&&old[52]==(conflict?0:key));
+        const auto once=old;ShortcutConfig::initialize(old.data(),old.size());
+        passOrFail("第二次读取不重复迁移",old==once);
+    }
+    {
+        auto custom=storage;ShortcutConfig::setWheelAction(custom.data(),3,ShortcutConfig::WheelAction::PanHorizontal);
+        ShortcutConfig::setReaderWheelAction(custom.data(),3,ShortcutConfig::WheelAction::Zoom);
+        ShortcutConfig::initialize(custom.data(),custom.size());
+        passOrFail("两套Alt滚轮互不覆盖也不覆盖普通滚轮",custom[8]==2&&custom[9]==0&&custom[2]==0&&custom[5]==1);
+    }
+    for(bool conflict:{false,true}){
+        auto legacy=storage;legacy[ShortcutConfig::VERSION_INDEX]=6;
+        legacy[ShortcutConfig::BINDING_BASE_INDEX+ShortcutConfig::actionIndex(ShortcutConfig::Action::ColorPanel)]=0;
+        const auto panelKey=ShortcutConfig::DEFAULT_BINDINGS[ShortcutConfig::actionIndex(ShortcutConfig::Action::ColorPanel)];
+        if(conflict)ShortcutConfig::setBinding(legacy.data(),ShortcutConfig::Action::OpenFile,panelKey);
+        ShortcutConfig::initialize(legacy.data(),legacy.size());
+        passOrFail("v6升级颜色面板快捷键：无冲突补默认，冲突保留用户旧映射",
+            ShortcutConfig::getBinding(legacy.data(),ShortcutConfig::Action::ColorPanel)==(conflict?0:panelKey)&&
+            (!conflict||ShortcutConfig::getBinding(legacy.data(),ShortcutConfig::Action::OpenFile)==panelKey));
+    }
     for (uint32_t oldVersion = 1; oldVersion <= 4; ++oldVersion) {
         auto legacy = storage;
         legacy[ShortcutConfig::VERSION_INDEX] = oldVersion;
@@ -3507,6 +3741,89 @@ void expectFileAssociationNaming() {
     passOrFail("the executable file name survives spaces in the path",
         ExecutableFileName(L"C:\\Program Files\\Ye Image\\YeImageViewer.exe") == L"YeImageViewer.exe");
 }
+// ===== 打印选项：旋转、纸张方向、尺寸模式（论坛 121 楼）=====
+// 预览和出纸共用 layoutOnPage，算错了只有纸出来才看得见，所以每种模式和边界都钉住。
+void expectPrintPageOptions() {
+    using namespace PrintLayout;
+    int w = 0, h = 0;
+    rotatedSize(400, 200, 1, w, h);
+    passOrFail("a quarter turn swaps the print size", w == 200 && h == 400);
+    rotatedSize(400, 200, 2, w, h);
+    passOrFail("a half turn keeps the print size", w == 400 && h == 200);
+    rotatedSize(400, 200, -1, w, h);
+    passOrFail("negative quarter turns wrap around", w == 200 && h == 400);
+
+    passOrFail("automatic paper orientation follows the image",
+        landscapePage(Orientation::Auto, 400, 200) && !landscapePage(Orientation::Auto, 200, 400) &&
+        !landscapePage(Orientation::Auto, 300, 300));
+    passOrFail("explicit paper orientation ignores the image",
+        !landscapePage(Orientation::Portrait, 400, 200) && landscapePage(Orientation::Landscape, 200, 400));
+
+    {
+        const auto fit = layoutOnPage(1000, 1000, 4960, 7016, FitMode::Fit, 100);
+        const int expected = static_cast<int>(std::lround(1000 * 0.9 * 4960.0 / 1000));
+        passOrFail("fit page keeps the old 5% margin and the whole image",
+            fit.valid && fit.destWidth == expected && fit.destHeight == expected &&
+            fit.srcX == 0 && fit.srcY == 0 && fit.srcWidth == 1000 && fit.srcHeight == 1000 &&
+            fit.destX == (4960 - expected + 1) / 2);
+    }
+    {
+        const auto fill = layoutOnPage(1000, 1000, 4960, 7016, FitMode::Fill, 100);
+        passOrFail("fill page covers the whole sheet",
+            fill.valid && fill.destX == 0 && fill.destY == 0 && fill.destWidth == 4960 && fill.destHeight == 7016);
+        passOrFail("fill page crops the overflowing side around the center",
+            fill.srcHeight == 1000 && fill.srcWidth < 1000 && fill.srcWidth > 600 &&
+            fill.srcX == (1000 - fill.srcWidth) / 2);
+    }
+    {
+        const auto fit = layoutOnPage(1000, 500, 4000, 4000, FitMode::Fit, 100);
+        const auto half = layoutOnPage(1000, 500, 4000, 4000, FitMode::Custom, 50);
+        passOrFail("custom size is a percentage of fit page",
+            half.valid && std::abs(half.destWidth * 2 - fit.destWidth) <= 1 && half.srcWidth == 1000);
+        const auto big = layoutOnPage(1000, 500, 4000, 4000, FitMode::Custom, 200);
+        passOrFail("custom size above the page crops instead of overflowing",
+            big.valid && big.destWidth == 4000 && big.srcWidth < 1000 && big.srcHeight == 500 &&
+            big.srcX + big.srcWidth <= 1000);
+        passOrFail("custom percent is clamped to 10..200",
+            clampPercent(1) == MIN_PERCENT && clampPercent(999) == MAX_PERCENT && clampPercent(75) == 75);
+    }
+    // 极端输入：每种模式下源矩形都在图内、目标矩形都在页内、边长至少 1
+    bool inside = true;
+    for (const auto mode : { FitMode::Fit, FitMode::Fill, FitMode::Custom })
+        for (const int percent : { 10, 100, 200 })
+            for (const auto& [iw, ih] : std::vector<std::pair<int, int>>{
+                    {10000, 1}, {1, 10000}, {19200, 200}, {1, 1}, {4095, 4097}, {16384, 16384} })
+                for (const auto& [pw, ph] : std::vector<std::pair<int, int>>{ {4960, 7016}, {200, 100}, {1, 1} }) {
+                    const auto l = layoutOnPage(iw, ih, pw, ph, mode, percent);
+                    inside &= l.valid && l.srcWidth >= 1 && l.srcHeight >= 1 && l.destWidth >= 1 && l.destHeight >= 1 &&
+                        l.srcX >= 0 && l.srcY >= 0 && l.srcX + l.srcWidth <= iw && l.srcY + l.srcHeight <= ih &&
+                        l.destX >= 0 && l.destY >= 0 && l.destX + l.destWidth <= pw && l.destY + l.destHeight <= ph;
+                }
+    passOrFail("every print layout stays inside both the image and the sheet", inside);
+    passOrFail("print layout rejects degenerate input",
+        !layoutOnPage(0, 10, 100, 100, FitMode::Fit, 100).valid &&
+        !layoutOnPage(10, 10, 0, 100, FitMode::Fill, 100).valid);
+
+    uint32_t storage[777]{};
+    storage[PrintOptions::BASE - 1] = 123; storage[PrintOptions::BASE + PrintOptions::SLOTS] = 456;
+    passOrFail("print options sit after background options inside reserved space",
+        PrintOptions::BASE >= BackgroundOptions::BASE + BackgroundOptions::SLOTS &&
+        PrintOptions::BASE + PrintOptions::SLOTS <= std::size(storage));
+    PrintOptions::initialize(storage, std::size(storage));
+    passOrFail("old settings get fit page, 100% and automatic paper without touching neighbors",
+        storage[PrintOptions::FIT_MODE] == 0 && storage[PrintOptions::PERCENT] == 100 &&
+        storage[PrintOptions::ORIENTATION] == 0 && storage[PrintOptions::BASE - 1] == 123 &&
+        storage[PrintOptions::BASE + PrintOptions::SLOTS] == 456);
+    storage[PrintOptions::FIT_MODE] = 2; storage[PrintOptions::PERCENT] = 60; storage[PrintOptions::ORIENTATION] = 2;
+    PrintOptions::initialize(storage, std::size(storage));
+    passOrFail("saved print options survive a reload",
+        storage[PrintOptions::FIT_MODE] == 2 && storage[PrintOptions::PERCENT] == 60 && storage[PrintOptions::ORIENTATION] == 2);
+    storage[PrintOptions::FIT_MODE] = 9; storage[PrintOptions::PERCENT] = 0xFFFFFFFFu; storage[PrintOptions::ORIENTATION] = 7;
+    PrintOptions::initialize(storage, std::size(storage));
+    passOrFail("corrupt print options fall back to safe values",
+        storage[PrintOptions::FIT_MODE] == 0 && storage[PrintOptions::PERCENT] == 200 && storage[PrintOptions::ORIENTATION] == 0);
+}
+
 // ===== 打印路径的尺寸计算（PrintLayout.h）=====
 // 打印是「做错了才知道」的功能：预览不出来没有提示，排版算歪了要等纸出来才发现。
 // 这里把每种退化输入都钉住，尤其是极端长宽比——那是真出过事的一类。
@@ -4614,76 +4931,62 @@ void expectPanPolicies() {
         "YeImageViewer/file/icons/hand.svg").string());
     const auto handRenderer = SvgRenderer::create(handSource);
     passOrFail("hand icon uses the existing SVG rendering pipeline", handRenderer && !handRenderer->renderToBitmap(80,80).empty());
-    std::array<uint32_t, 777> options{};
-    PanOptions::initialize(options.data(), options.size(), false);
-    passOrFail("new drag defaults are automatic with independent sensitivity five",
-        options[PanOptions::MODE] == 0 && options[PanOptions::SENSITIVITY] == 4 && options[PanOptions::FIXED] == 4);
-    for (uint32_t old = 0; old < 3; ++old) {
-        std::array<uint32_t, 777> legacy{};
-        legacy[ViewingOptions::DRAG_SPEED] = old;
-        legacy[0] = 99; legacy[700] = 123;
-        PanOptions::initialize(legacy.data(), legacy.size());
-        passOrFail("legacy drag multiplier migrates without changing other settings",
-            legacy[PanOptions::MODE] == 1 && PanOptions::FACTORS[legacy[PanOptions::FIXED]] == old + 1 &&
-            legacy[0] == 99 && legacy[700] == 123);
-    }
-    options[PanOptions::MODE] = 1;
-    for (uint32_t level = 0; level < 12; ++level) {
-        options[PanOptions::FIXED] = level;
-        PanPolicy::Gesture gesture;
-        const auto delta = gesture.move(100, -100, .02, 96, options.data(), false);
-        passOrFail("all twelve fixed drag levels use their exact multiplier",
-            delta.x == static_cast<int>(100 * PanOptions::FACTORS[level]) && delta.y == -delta.x);
-        gesture.reset();
-        const auto fine = gesture.move(100, -100, .001, 96, options.data(), true);
-        passOrFail("Shift overrides every fixed level with independent quarter speed", fine.x == 25 && fine.y == -25);
-    }
+    // 拖动全自动（v1.39.1）：加速上限只看图片超出视口的倍数，不再读任何设置。
+    passOrFail("automatic drag never accelerates an image that barely overflows",
+        PanPolicy::maximumGain(0.5) == 1 && PanPolicy::maximumGain(1) == 1 && PanPolicy::maximumGain(1.5) == 1);
+    passOrFail("automatic drag ceiling grows with overflow and is capped",
+        PanPolicy::maximumGain(3) == 2.5 && PanPolicy::maximumGain(6) == 5.5 &&
+        PanPolicy::maximumGain(100) == 8 && PanPolicy::maximumGain(std::nan("")) == 1);
     PanPolicy::Gesture gesture;
+    const auto fine = gesture.move(100, -100, .001, 96, 10, true);
+    passOrFail("Shift drag is a quarter-speed precision move", fine.x == 25 && fine.y == -25);
+    gesture.reset();
     int accumulated = 0;
-    for (int i=0; i<100; ++i) accumulated += gesture.move(1, 0, .01, 96, options.data(), true).x;
+    for (int i=0; i<100; ++i) accumulated += gesture.move(1, 0, .01, 96, 10, true).x;
     passOrFail("precision preserves subpixel residual instead of losing one-pixel moves", accumulated == 25);
-    gesture.reset(); options[PanOptions::FIXED] = 4;
-    const auto first = gesture.move(100,0,.1,96,options.data(),false);
-    const auto held = gesture.move(100,0,.1,96,options.data(),true);
-    const auto last = gesture.move(100,0,.1,96,options.data(),false);
+    gesture.reset();
+    const auto first = gesture.move(100,0,.1,96,1,false);
+    const auto held = gesture.move(100,0,.1,96,1,true);
+    const auto last = gesture.move(100,0,.1,96,1,false);
     passOrFail("Shift changes only subsequent gesture increments without jumps", first.x == 100 && held.x == 25 && last.x == 100);
-    options[PanOptions::MODE] = 0;
-    for (uint32_t sensitivity=0; sensitivity<20; ++sensitivity) {
-        gesture.reset(); options[PanOptions::SENSITIVITY] = sensitivity;
-        int slow=0;
-        for (int i=0; i<1000; ++i) slow += gesture.move(1,0,.025,96,options.data(),false).x;
-        passOrFail("slow long-distance auto drag stays strictly one-to-one at every sensitivity", slow == 1000);
+    for (const double overflow : {1.0, 1.4, 2.0, 4.0, 10.0, 50.0}) {
         gesture.reset();
-        const auto coalesced = gesture.move(50, 0, 2, 96, options.data(), false);
+        int slow=0;
+        for (int i=0; i<1000; ++i) slow += gesture.move(1,0,.025,96,overflow,false).x;
+        passOrFail("slow long-distance drag stays strictly one-to-one for every image size", slow == 1000);
+        gesture.reset();
+        const auto coalesced = gesture.move(50, 0, 2, 96, overflow, false);
         passOrFail("coalesced slow pointer input must not be interpreted as fast movement", coalesced.x == 50);
-        gesture.reset(); int fast=0;
-        for (int i=0; i<20; ++i) fast += gesture.move(20,0,.02,96,options.data(),false).x;
-        passOrFail("fast auto drag accelerates at every sensitivity", fast > 400);
-        const auto reverse = gesture.move(-20,0,.02,96,options.data(),false);
-        const auto decelerate = gesture.move(1,0,.1,96,options.data(),false);
-        passOrFail("reversal and slow-down immediately reduce acceleration", reverse.x >= -21 && decelerate.x <= 2);
-        const auto stationary = gesture.move(0,0,.05,96,options.data(),false);
+        const auto stationary = gesture.move(0,0,.05,96,overflow,false);
         passOrFail("stationary pointer never creates motion", stationary.x == 0 && stationary.y == 0);
     }
-    gesture.reset(); options[PanOptions::MODE] = 1; options[PanOptions::FIXED] = 11;
-    const auto locked = gesture.move(100,100,.01,96,options.data(),false,false,true);
-    passOrFail("non-overflow axis remains locked even at nine-times drag", locked.x == 0 && locked.y == 900);
+    auto fastDrag = [&](double overflow) {
+        gesture.reset(); int total = 0;
+        for (int i=0; i<20; ++i) total += gesture.move(20,0,.02,96,overflow,false).x;
+        return total;
+    };
+    const int barely = fastDrag(1.3), medium = fastDrag(3), huge = fastDrag(20);
+    passOrFail("fast drag on an image barely larger than the window stays one-to-one", barely == 400);
+    passOrFail("fast drag accelerates more the further the image overflows", 400 < medium && medium < huge);
+    const auto reverse = gesture.move(-20,0,.02,96,20,false);
+    const auto decelerate = gesture.move(1,0,.1,96,20,false);
+    passOrFail("reversal and slow-down immediately reduce acceleration", reverse.x >= -21 && decelerate.x <= 2);
+    gesture.reset();
+    const auto locked = gesture.move(100,100,.01,96,20,false,false,true);
+    passOrFail("non-overflow axis remains locked during accelerated drag", locked.x == 0 && locked.y >= 100);
     passOrFail("drag boundaries use viewport overflow rather than image half-size",
         PanPolicy::limit(300,800) == 0 && PanPolicy::limit(1200,800) == 200);
-    for (int dpi : {96,120,144,192,288}) for (int width : {240,620,1280,3840}) {
-        const auto panel = PanPopoverLayout::panel(width,720,dpi);
-        const auto track = PanPopoverLayout::slider(panel);
-        passOrFail("drag popover fits narrow and high-DPI viewports with twelve reachable levels",
-            panel.x >= 0 && panel.y >= 0 && panel.x+panel.width <= width && panel.y+panel.height <= 720 &&
-            PanPopoverLayout::levelAt(panel,track.x)==0 && PanPopoverLayout::levelAt(panel,track.x+track.width)==11 &&
-            PanPopoverLayout::sliderHit(panel).contains(track.x+track.width,track.y+track.height/2));
+    for (int dpi : {96,144,192}) for (int width : {620,1280,3840}) {
+        const auto flip = OverlayLayout::flipVerticalRect(width,720,dpi);
+        const auto picker = OverlayLayout::screenPickerRect(width,720,dpi);
+        const auto previous = OverlayLayout::toolbarPreviousRect(width,720,dpi);
+        const auto toolbar = OverlayLayout::toolbarRect(width,720,dpi);
+        const int separator = toolbar.x + OverlayLayout::scaled(OverlayLayout::BASE_TOOLBAR_PADDING +
+            OverlayLayout::TOOLBAR_SEPARATORS[1], OverlayLayout::toolbarScale(width,dpi));
+        passOrFail("toolbar no longer reserves a hand button between the picker and navigation",
+            flip.x+flip.width <= picker.x && picker.x+picker.width <= separator && separator < previous.x &&
+            previous.x - (picker.x+picker.width) <= OverlayLayout::scaled(24, OverlayLayout::toolbarScale(width,dpi)));
     }
-    const auto flip = OverlayLayout::flipVerticalRect(1280,720);
-    const auto hand = OverlayLayout::panMultiplierRect(1280,720);
-    const auto previous = OverlayLayout::toolbarPreviousRect(1280,720);
-    passOrFail("hand control is inserted after vertical flip without overlapping navigation",
-        flip.x+flip.width <= hand.x && hand.x+hand.width < previous.x &&
-        OverlayLayout::hitTest(1280,720,hand.x+hand.width/2,hand.y+hand.height/2)==OverlayLayout::Hit::PanMultiplier);
 }
 
 void expectKineticPan() {
@@ -4885,6 +5188,9 @@ int main(int argc, char* argv[]) {
     expectColorLibrary();
     expectZoomCommands();
     expectZoomPolicy();
+    expectCloseFadePolicy();
+    expectImmersiveTransition();
+    expectTooltipPolicy();
     expectZoomEditPolicy();
     expectSlideshowPolicy();
     expectJpegQuality();
@@ -4923,6 +5229,7 @@ int main(int argc, char* argv[]) {
     expectRenamePolicy();
     expectFileAssociationNaming();
     expectPrintLayout();
+    expectPrintPageOptions();
     expectPrintAdjustments();
     expectRationalText();
     expectExifValueFormat();

@@ -149,6 +149,15 @@ std::string_view UIStringTable[STRING_MAX_NUM][3] = {
     {"下拖放大", "Down enlarges", "下拖放大"},
     {"右拖缩放灵敏度", "Right-drag sensitivity", "右拖縮放靈敏度"},
     {"变换后提示保存", "Show save actions", "變換後提示儲存"},
+    {"图片信息样式", "Image information style", "圖片資訊樣式"},
+    {"完整面板", "Full panel", "完整面板"},
+    {"纯文字", "Text only", "純文字"},
+    {"进入大窗口时", "On expanded view", "進入大視窗時"}, // 140
+    {"保持倍率", "Keep zoom", "保持倍率"},
+    {"浏览变换记忆", "Remember transforms", "瀏覽變換記憶"},
+    {"不记忆", "Off", "不記憶"},
+    {"仅旋转", "Rotation", "僅旋轉"},
+    {"旋转和镜像", "Rotate + mirror", "旋轉和鏡像"},
 };
 
 

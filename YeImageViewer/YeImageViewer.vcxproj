@@ -192,6 +192,8 @@
     <ClInclude Include="include\RotationStore.h" />
     <ClInclude Include="include\SettingCommand.h" />
     <ClInclude Include="include\SettingLayout.h" />
+    <ClInclude Include="include\SettingPalette.h" />
+    <ClInclude Include="include\SettingScrollbar.h" />
     <ClInclude Include="include\ShortcutConfig.h" />
     <ClInclude Include="include\Setting.h" />
     <ClInclude Include="include\stringRes.h" />
@@ -203,6 +205,7 @@
     <ClInclude Include="include\TextRenderingPolicy.h" />
     <ClInclude Include="include\ToolbarCommand.h" />
     <ClInclude Include="include\PickerCore.h" />
+    <ClInclude Include="include\PickerCoordinates.h" />
     <ClInclude Include="include\PickerPreferences.h" />
     <ClInclude Include="include\ScreenPickerSession.h" />
     <ClInclude Include="include\WindowTitlePresentation.h" />
@@ -213,11 +216,15 @@
     <ClInclude Include="include\videoDecoder.h" />
     <ClInclude Include="include\WheelInput.h" />
     <ClInclude Include="include\ZoomPolicy.h" />
+    <ClInclude Include="include\CloseFadePolicy.h" />
+    <ClInclude Include="include\ImmersiveTransition.h" />
+    <ClInclude Include="include\TooltipPolicy.h" />
     <ClInclude Include="include\ZoomEditPolicy.h" />
     <ClInclude Include="Resource.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\blpDecoder.cpp" />
+    <ClCompile Include="src\BuildInfo.cpp" />
     <ClCompile Include="src\ColorManager.cpp" />
     <ClCompile Include="src\D3D11App.cpp" />
     <ClCompile Include="src\exifParse.cpp" />

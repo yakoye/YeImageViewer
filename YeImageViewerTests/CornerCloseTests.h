@@ -140,7 +140,7 @@ inline int runCornerCloseProbe(const std::filesystem::path &viewer, const std::f
                 Sleep(120);
                 if (staleHover)
                 {
-                    const auto button = OverlayLayout::panMultiplierRect(client.right, client.bottom,
+                    const auto button = OverlayLayout::flipVerticalRect(client.right, client.bottom,
                                                                           GetDpiForWindow(target.hwnd));
                     SendMessageW(target.hwnd, WM_MOUSEMOVE, 0,
                                  MAKELPARAM(button.x + button.width / 2, button.y + button.height / 2));

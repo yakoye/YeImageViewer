@@ -2,7 +2,11 @@
     [string]$Viewer = (Join-Path $PSScriptRoot '../x64/Release/YeImageViewer.exe'),
     [string]$Animation = (Join-Path $PSScriptRoot '../test/format corpus/files/animated.gif'),
     [switch]$KeepEvidence,
+    [switch]$FeedbackWindowOnly,
+    [switch]$FeedbackInputOnly,
     [switch]$SettingsDpiOnly,
+    [switch]$SettingsScrollOnly,
+    [switch]$ViewPolicyOnly,
     [switch]$PanOnly,
     [switch]$KeyboardPanOnly,
     [switch]$KeyboardSmoothOnly,
@@ -15,9 +19,8 @@
     [switch]$ActualSizeOnly,
     [switch]$ReaderPanOnly,
     [switch]$ShortcutAuditOnly,
+    [switch]$TooltipOnly,
     [switch]$RapidPanOnly,
-    [switch]$ResidualPanOnly,
-    [switch]$PanVisualOnly,
     [switch]$InertiaOnly,
     [switch]$InertiaAxesOnly,
     [switch]$InertiaDecelerationOnly,
@@ -71,6 +74,7 @@ public static class ViewingRegressionNative {
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT point);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+    [DllImport("user32.dll")] public static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd,int id);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -81,6 +85,14 @@ public static class ViewingRegressionNative {
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint first,uint second,bool attach);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] public static extern void keybd_event(byte key,byte scan,uint flags,UIntPtr data);
+    // 诊断用：列出某进程全部顶层窗口的类名与可见性。
+    public static string ListWindows(uint pid) {
+        var all=new StringBuilder();
+        EnumWindows(delegate(IntPtr h,IntPtr d) { uint p; GetWindowThreadProcessId(h,out p);
+            if(p==pid){var name=new StringBuilder(256); GetClassName(h,name,name.Capacity); all.Append(name).Append(IsWindowVisible(h)?"(可见) ":"(隐藏) ");}
+            return true; },IntPtr.Zero);
+        return all.Length==0?"（无顶层窗口）":all.ToString();
+    }
     public static IntPtr Find(uint pid,string cls) {
         IntPtr result=IntPtr.Zero;
         EnumWindows(delegate(IntPtr h,IntPtr d) { uint p; GetWindowThreadProcessId(h,out p);
@@ -198,23 +210,19 @@ function Set-Option([int]$Row,[int]$Option,[int]$Slot,[string]$Field='') {
         if ($settings -ne [IntPtr]::Zero) { break }
         Start-Sleep -Milliseconds 50
     } while ([DateTime]::UtcNow -lt $deadline)
-    if ($settings -eq [IntPtr]::Zero) { throw '设置窗口未打开' }
-    $counts = @(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,20,2,20)
+    if ($settings -eq [IntPtr]::Zero) { $st=Read-State; throw ("设置窗口未打开。进程窗口："+[ViewingRegressionNative]::ListWindows([uint32]$process.Id)+"；设置路径 请求=$($st.settingRequests) 新开=$($st.settingLaunches) 激活旧窗=$($st.settingActivations) 线程=$($st.settingThreads) 运行中=$($st.settingWorking) 有窗口=$($st.settingHwnd)") }
+    $counts = @(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,3,20,2,2,2,3)
     $naturalY = 52 + 216 + $Row*48 + 19
     $steps = [Math]::Max(0,[int][Math]::Ceiling(($naturalY-500)/72.0))
     for ($step=0; $step -lt $steps; $step++) { Message $settings 0x020A 4287102976 }
     $scale = [ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
     $cell = [Math]::Floor(406/$counts[$Row])
     $x = [int][Math]::Round((176 + $cell*($Option+0.5))*$scale)
-    if($Row -eq 24 -or $Row -eq 26) {$x=[int][Math]::Round((188 + [Math]::Round(315*$Option/19))*$scale)}
+    if($Row -eq 25) {$x=[int][Math]::Round((188 + [Math]::Round(315*$Option/19))*$scale)}
     $y = [int][Math]::Round(($naturalY-$steps*72)*$scale)
     Click $settings $x $y
-    if ($InertiaOnly -and $Row -eq 26 -and $Option -eq 4) {
-        Start-Sleep -Milliseconds 100
-        Save-ClientEvidence $settings '惯性设置第五档.png'
-    }
     Message $settings 0x0010
-    # 窗口销毁先于设置线程释放 isWorking；等待线程收尾后才能再次打开。
+    # 窗口销毁先于设置线程释放 isWorking。程序现在会等旧线程收尾再开（Test-SettingsReopen 专测），这里留一点间隔只为让设置先落盘再读状态。
     Start-Sleep -Milliseconds 200
     if (-not $Field) {$Field='pref'+$Slot}
     $state = Wait-State { param($s) $s.ContainsKey($Field) -and [int]$s[$Field] -eq $Option } ('设置单选行 '+$Row+' 未生效')
@@ -222,10 +230,103 @@ function Set-Option([int]$Row,[int]$Option,[int]$Slot,[string]$Field='') {
     return $state
 }
 function Command([uint32]$Id) { Message $window 0x0111 $Id }
+function Test-ViewPolicy {
+    function Key([int]$Code) { Message $window 0x0100 $Code; Message $window 0x0101 $Code; Start-Sleep -Milliseconds 250 }
+    function Double-Image {
+        $v=Read-State
+        $point=[int]([int]$v.width/2) -bor ([int]([int]$v.height/2) -shl 16)
+        Message $window 0x0200 0 $point
+        Click $window ([int]([int]$v.width/2)) ([int]([int]$v.height/2))
+        Start-Sleep -Milliseconds 70
+        Click $window ([int]([int]$v.width/2)) ([int]([int]$v.height/2))
+        Start-Sleep -Milliseconds 250
+    }
+    function Change-Shape([string]$Kind,[bool]$Enter) {
+        if($Kind -eq '沉浸') {Double-Image}
+        elseif($Kind -eq '全屏') {Key 0x46}
+        else {[void][ViewingRegressionNative]::ShowWindow($window,$(if($Enter){3}else{9}));Start-Sleep -Milliseconds 250}
+        $target=if($Enter -and $Kind -eq '沉浸'){'1'}elseif($Enter -and $Kind -eq '全屏'){'2'}else{'0'}
+        return Wait-State {param($v) $v.shape -eq $target -and $v.viewSettled -eq '1' -and ($Kind -ne '最大化' -or $v.maximized -eq $(if($Enter){'1'}else{'0'}))} "$Kind 切换未完成"
+    }
+    function Flip([string]$Axis) {
+        $v=Read-State;$x=[int]$v["flip${Axis}X"];$y=[int]$v["flip${Axis}Y"]
+        $point=New-Object ViewingRegressionNative+POINT;$point.X=$x;$point.Y=$y
+        [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$point)
+        [ViewingRegressionNative]::Activate($window)
+        [void][ViewingRegressionNative]::SetCursorPos($point.X,$point.Y)
+        Start-Sleep -Milliseconds 300
+        Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) '镜像工具栏点击前确认前台'
+        [ViewingRegressionNative]::mouse_event(0x0002,0,0,0,[UIntPtr]::Zero)
+        [ViewingRegressionNative]::mouse_event(0x0004,0,0,0,[UIntPtr]::Zero)
+        return Wait-State {param($n) $n["flip$Axis"] -ne $v["flip$Axis"] -and $n.viewSettled -eq '1'} "镜像 $Axis 未响应工具栏"
+    }
+    $s=Read-State
+    Assert-True ($s.pref336 -eq '0' -and $s.pref337 -eq '1') '新设置默认保持倍率并仅记忆旋转'
+    $s=Set-Option 12 0 323
+    $s=Set-Option 14 0 322
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    foreach($fit in @(0,1)) {
+        $s=Set-Option 28 $fit 336
+        foreach($kind in @('沉浸','全屏','最大化')) {
+            Key 0x31;Key 0x28;Key 0x28;Key 0x28
+            $s=Wait-State {param($v) $v.viewSettled -eq '1'} '手动倍率未稳定'
+            $before=[int64]$s.zoomRaw
+            for($round=0;$round -lt 3;$round++) {
+                $s=Change-Shape $kind $true
+                # 沉浸按 Picasa 留白适应（ZoomPolicy::immersiveFitBox：左右各 4.5%、上下各 6%），全屏/最大化铺满。
+                $boxW=[double]$s.width; $boxH=[double]$s.height
+                if($kind -eq '沉浸'){ $boxW-=2*[Math]::Round($boxW*0.045,[MidpointRounding]::AwayFromZero); $boxH-=2*[Math]::Round($boxH*0.06,[MidpointRounding]::AwayFromZero) }
+                $expected=if($fit){[int64]([Math]::Floor([Math]::Min(1.0,[Math]::Min($boxW/1200,$boxH/900))*65536))}else{$before}
+                Assert-True ([Math]::Abs([int64]$s.zoomRaw-$expected) -le 1) "$kind 第 $round 次进入：选项 $fit，倍率 $($s.zoomRaw)，预期 $expected"
+                $before=[int64]$s.zoomRaw
+                $s=Change-Shape $kind $false
+                Assert-True ([int64]$s.zoomRaw -eq $before) "$kind 退出保持进入后倍率"
+            }
+        }
+    }
+    Stop-Viewer;$s=Start-Viewer $small
+    Assert-True ($s.pref336 -eq '1') '进入适屏选项跨重启保存'
+    foreach($kind in @('沉浸','全屏','最大化')) {
+        $s=Change-Shape $kind $true
+        Assert-True ($s.zoomRaw -eq '65536') "$kind 适屏不放大小图"
+        $s=Change-Shape $kind $false
+    }
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    $hash=(Get-FileHash -LiteralPath $paths[0]).Hash
+    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,20,20,1000,750,0x0014)
+    $s=Set-Option 29 2 337
+    Key 0x45;$s=Flip H;$s=Flip V
+    $rotation=$s.rotation
+    Assert-True ($rotation -ne '0' -and $s.flipH -eq '1' -and $s.flipV -eq '1') '旋转与双向镜像都应用到当前图'
+    Key 0x27;Key 0x25
+    $s=Wait-State {param($v) $v.image -eq '1' -and $v.loading -eq '0'} '切图返回失败'
+    Assert-True ($s.rotation -eq $rotation -and $s.flipH -eq '1' -and $s.flipV -eq '1') '全部记忆模式切图恢复旋转和镜像'
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.pref337 -eq '2' -and $s.rotation -eq $rotation -and $s.flipH -eq '1' -and $s.flipV -eq '1') '全部记忆模式跨重启恢复旋转和镜像'
+    $s=Set-Option 29 0 337
+    Assert-True ($s.rotation -eq $rotation -and $s.flipH -eq '1') '关闭记忆不改变当前图片'
+    Key 0x27;Key 0x25
+    $s=Wait-State {param($v) $v.image -eq '1' -and $v.loading -eq '0'} '不记忆模式切回失败'
+    Assert-True ($s.rotation -eq '0' -and $s.flipH -eq '0' -and $s.flipV -eq '0') '关闭记忆后切回不应用旧变换'
+    Key 0x51;$s=Flip H
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.pref337 -eq '0' -and $s.rotation -eq '0' -and $s.flipH -eq '0' -and $s.flipV -eq '0') '关闭记忆后临时操作不跨重启恢复'
+    $s=Set-Option 29 1 337
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.rotation -eq $rotation -and $s.flipH -eq '0' -and $s.flipV -eq '0') '仅旋转模式保留原记录但不应用镜像'
+    $s=Set-Option 29 2 337
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.rotation -eq $rotation -and $s.flipH -eq '1' -and $s.flipV -eq '1') '重新启用全部记忆后旧镜像记录仍在'
+    Assert-True ((Get-FileHash -LiteralPath $paths[0]).Hash -eq $hash) '所有浏览变换均未修改原图字节'
+    Save-ClientEvidence $window '第四批-旋转镜像恢复.png'
+    Write-Host "第四批看图策略窗口专项通过：$script:passed 项"
+}
 function Number($State,[string]$Name) {
     return [double]::Parse($State[$Name],[Globalization.CultureInfo]::InvariantCulture)
 }
-function Expected-FitPercent([double]$Width,[double]$Height,[double]$ImageWidth,[double]$ImageHeight) {
+function Expected-FitPercent([double]$Width,[double]$Height,[double]$ImageWidth,[double]$ImageHeight,[switch]$Immersive) {
+    # 沉浸按 Picasa 留白适应（ZoomPolicy::immersiveFitBox：左右各 4.5%、上下各 6%）。
+    if($Immersive){ $Width-=2*[Math]::Round($Width*0.045,[MidpointRounding]::AwayFromZero); $Height-=2*[Math]::Round($Height*0.06,[MidpointRounding]::AwayFromZero) }
     # 1 必须为浮点数，否则 PowerShell 可能选择整数 Min 重载并把比例舍入为 0 或 1。
     return [Math]::Round([Math]::Min(1.0,[Math]::Min($Width/$ImageWidth,$Height/$ImageHeight))*100)
 }
@@ -259,6 +360,203 @@ function Test-KeyboardSmooth {
     Start-Sleep -Milliseconds 200; $s=Read-State
     Assert-True ($s.keyboardPanActive -eq '0' -and $s.slideX -eq $after.slideX) '失焦取消连续平移，不依赖收到按键释放'
     Write-Host ("WASD 连续平移回归通过：$script:passed 项")
+}
+
+# GitHub #4 / #5：核对实际窗口与图像位置，不能仅凭设置槽位已持久化判定通过。
+function Test-FeedbackWindow {
+    $failures = [Collections.Generic.List[string]]::new()
+    function Check-Feedback([bool]$Okay, [string]$Label) {
+        if ($Okay) { Assert-True $true $Label }
+        else { $failures.Add($Label); Write-Host ('FAIL ' + $Label) }
+    }
+    $s=Set-Option 12 0 323
+    $s=Set-Option 15 0 325
+    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,70,70,713,487,0x0014)
+    Start-Sleep -Milliseconds 200
+    $before=New-Object ViewingRegressionNative+RECT
+    [void][ViewingRegressionNative]::GetWindowRect($window,[ref]$before)
+    Stop-Viewer
+    $s=Start-Viewer $paths[0]
+    $after=New-Object ViewingRegressionNative+RECT
+    [void][ViewingRegressionNative]::GetWindowRect($window,[ref]$after)
+    Check-Feedback (($after.Right-$after.Left) -eq ($before.Right-$before.Left) -and
+        ($after.Bottom-$after.Top) -eq ($before.Bottom-$before.Top)) `
+        ("普通窗口记住上次大小：实际外框 $($before.Right-$before.Left)×$($before.Bottom-$before.Top) → $($after.Right-$after.Left)×$($after.Bottom-$after.Top)")
+
+    # 论坛 122 楼：在全屏或沉浸显示里直接关闭，不能把撑满显示器的矩形记成普通窗口。
+    # 读 exe 旁 YeImageViewer.db 前 4096 字节里的 rect（header[32] 之后的四个 int32）。
+    function Saved-NormalSize {
+        $bytes=[IO.File]::ReadAllBytes((Join-Path (Split-Path $testViewer) 'YeImageViewer.db'))
+        $l=[BitConverter]::ToInt32($bytes,32);$t=[BitConverter]::ToInt32($bytes,36)
+        $r=[BitConverter]::ToInt32($bytes,40);$b=[BitConverter]::ToInt32($bytes,44)
+        return @(($r-$l),($b-$t))
+    }
+    $normalWidth=$after.Right-$after.Left; $normalHeight=$after.Bottom-$after.Top
+    foreach($kind in @('全屏','沉浸')) {
+        if($kind -eq '全屏') {Message $window 0x0100 0x46; Message $window 0x0101 0x46}
+        else {
+            $v=Read-State; $cx=[int]([int]$v.width/2); $cy=[int]([int]$v.height/2)
+            Message $window 0x0200 0 ($cx -bor ($cy -shl 16))
+            Click $window $cx $cy; Start-Sleep -Milliseconds 70; Click $window $cx $cy
+        }
+        $target=if($kind -eq '全屏'){'2'}else{'1'}
+        $s=Wait-State {param($v) $v.shape -eq $target} "$kind 未进入"
+        Stop-Viewer
+        $saved=Saved-NormalSize
+        Check-Feedback ($saved[0] -eq $normalWidth -and $saved[1] -eq $normalHeight) `
+            ("在${kind}里关闭仍记住普通窗口：保存 $($saved[0])×$($saved[1])，期望 ${normalWidth}×${normalHeight}")
+        $s=Start-Viewer $paths[0]
+        if($s.shape -ne '0') {
+            Command 1009
+            $s=Wait-State {param($v) $v.shape -eq '0'} "$kind 重启后未能回到普通窗口"
+        }
+        [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,70,70,713,487,0x0014)
+        Start-Sleep -Milliseconds 200
+        [void][ViewingRegressionNative]::GetWindowRect($window,[ref]$after)
+        $normalWidth=$after.Right-$after.Left; $normalHeight=$after.Bottom-$after.Top
+    }
+
+    # 放大主窗以让设置页有足够空间居中；窗口坐标采用实际物理像素。
+    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,150,100,1000,850,0x0014)
+    Message $window 0x0100 0x70
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    do {
+        $settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd')
+        if($settings -ne [IntPtr]::Zero){break}
+        Start-Sleep -Milliseconds 50
+    } while([DateTime]::UtcNow -lt $deadline)
+    if($settings -eq [IntPtr]::Zero){throw '设置窗口未打开'}
+    Start-Sleep -Milliseconds 150
+    $parent=New-Object ViewingRegressionNative+RECT
+    $child=New-Object ViewingRegressionNative+RECT
+    [void][ViewingRegressionNative]::GetWindowRect($window,[ref]$parent)
+    [void][ViewingRegressionNative]::GetWindowRect($settings,[ref]$child)
+    # 本专项采用工作区可容纳的主窗口；小屏的边缘夹取由几何单元覆盖。
+    Check-Feedback ([Math]::Abs(($parent.Left+$parent.Right)-($child.Left+$child.Right)) -le 2 -and
+        [Math]::Abs(($parent.Top+$parent.Bottom)-($child.Top+$child.Bottom)) -le 2) '设置窗口按最终外框在调用主窗居中'
+    Message $settings 0x0010
+    Start-Sleep -Milliseconds 200
+
+    $s=Set-Option 24 1 266
+    $s=Set-Option 25 9 267
+    foreach($side in @(-1,1)) {
+        Message $window 0x0100 0x31; Message $window 0x0101 0x31
+        $s=Wait-State {param($v) $v.viewSettled -eq '1' -and $v.slideX -eq '0' -and $v.zoomRaw -eq '65536'} '实际大小重置后图片未居中'
+        $beforeZoom=[double]$s.zoomRaw
+        $beforeSlideX=[double]$s.slideX;$beforeSlideY=[double]$s.slideY
+        $releaseBefore=[uint64]$s.rightZoomReleases
+        $x=[int]([double]$s.width/2+$side*[double]$s.width/4)
+        $y=[int]([double]$s.height/2)
+        $origin=New-Object ViewingRegressionNative+POINT
+        [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$origin)
+        [ViewingRegressionNative]::Activate($window)
+        [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x,$origin.Y+$y)
+        Start-Sleep -Milliseconds 200
+        Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) '离中心右拖前确认前台'
+        [ViewingRegressionNative]::mouse_event(0x0008,0,0,0,[UIntPtr]::Zero)
+        try {
+            $s=Wait-State {param($v) $v.rightZoomHeld -eq '1'} '离中心右拖未捕获真实按下'
+            for($i=1;$i -le 80;$i++) {
+                if([ViewingRegressionNative]::GetForegroundWindow() -ne $window){throw '离中心右拖时前台切换，停止注入'}
+                [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x,$origin.Y+$y-$i)
+                Start-Sleep -Milliseconds 1
+            }
+        } finally {[ViewingRegressionNative]::mouse_event(0x0010,0,0,0,[UIntPtr]::Zero)}
+        $s=Wait-State {param($v) [uint64]$v.rightZoomReleases -gt $releaseBefore -and $v.rightZoomHeld -eq '0'} '离中心右拖未完成松键'
+        Check-Feedback ([double]$s.zoomRaw -gt $beforeZoom) '离中心起拖实际放大'
+        # 奇数像素高度可留下 1px 初始偏移；中心缩放应保持偏移/倍率的图像坐标不变。
+        $ratio=[double]$s.zoomRaw/$beforeZoom
+        Check-Feedback ([Math]::Abs([double]$s.slideX-$beforeSlideX*$ratio) -le 1 -and
+            [Math]::Abs([double]$s.slideY-$beforeSlideY*$ratio) -le 1) `
+            ("右拖从第 $side 侧起拖仍以窗口中心缩放：slide=$beforeSlideX,$beforeSlideY → $($s.slideX),$($s.slideY)")
+    }
+    if($failures.Count){throw ('窗口反馈专项失败：'+($failures -join '；'))}
+}
+
+function Invoke-AltWheel([int]$Delta) {
+    $s=Read-State
+    $point=New-Object ViewingRegressionNative+POINT
+    $point.X=[int]([int]$s.width/2);$point.Y=[int]([int]$s.height/2)
+    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$point)
+    [ViewingRegressionNative]::Activate($window)
+    [void][ViewingRegressionNative]::SetCursorPos($point.X,$point.Y)
+    Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) 'Alt滚轮只注入当前测试窗口'
+    [ViewingRegressionNative]::keybd_event(0x12,0,0,[UIntPtr]::Zero)
+    try {
+        Start-Sleep -Milliseconds 100
+        if([ViewingRegressionNative]::GetForegroundWindow() -ne $window){throw 'Alt滚轮期间前台切换'}
+        [uint32]$data=if($Delta -lt 0){4294967296L+$Delta}else{$Delta}
+        [ViewingRegressionNative]::mouse_event(0x0800,0,0,$data,[UIntPtr]::Zero)
+        Start-Sleep -Milliseconds 150
+    } finally {[ViewingRegressionNative]::keybd_event(0x12,0,2,[UIntPtr]::Zero)}
+}
+function Invoke-ReaderShortcut {
+    [ViewingRegressionNative]::Activate($window)
+    Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) '阅读快捷键只注入当前测试窗口'
+    [ViewingRegressionNative]::keybd_event(0x11,0,0,[UIntPtr]::Zero)
+    try {
+        [ViewingRegressionNative]::keybd_event(0x52,0,0,[UIntPtr]::Zero)
+        [ViewingRegressionNative]::keybd_event(0x52,0,2,[UIntPtr]::Zero)
+    } finally {[ViewingRegressionNative]::keybd_event(0x11,0,2,[UIntPtr]::Zero)}
+}
+function Test-FeedbackInput {
+    $s=Read-State
+    Assert-True ($s.wheel3 -eq '3' -and $s.readerWheel3 -eq '3') '两套Alt默认切图，旧滚轮映射不变'
+    $before=$s.image;Invoke-AltWheel -120
+    $s=Wait-State {param($v) $v.image -ne $before -and $v.loading -eq '0'} '单图Alt滚轮未切换图片'
+    Assert-True ([ViewingRegressionNative]::Find($process.Id,'#32768') -eq [IntPtr]::Zero) 'Alt松开不遗留系统菜单'
+    $image=$s.image;Invoke-ReaderShortcut
+    $s=Wait-State {param($v) $v.reader -eq '1' -and $v.readerWaiting -eq '0'} 'Ctrl R未进入连续阅读'
+    Assert-True ($s.image -eq $image -and $s.readerButtonVisible -eq '1') '进入阅读保持当前图，启用态退出按钮可见'
+    Invoke-AltWheel -120
+    $s=Wait-State {param($v) $v.image -ne $image -and $v.readerWaiting -eq '0'} '阅读Alt滚轮未切换图片'
+    $image=$s.image
+    Click $window ([int]$s.readerButtonX) ([int]$s.readerButtonY)
+    $s=Wait-State {param($v) $v.reader -eq '0'} '浮动按钮未退出阅读'
+    Assert-True ($s.image -eq $image) '退出阅读保持当前图'
+    $point=New-Object ViewingRegressionNative+POINT
+    $point.X=[int]$s.readerButtonX;$point.Y=[int]$s.readerButtonY
+    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$point)
+    [void][ViewingRegressionNative]::SetCursorPos($point.X,$point.Y)
+    $s=Wait-State {param($v) $v.readerButtonVisible -eq '1' -and $v.readerButtonHovered -eq '1'} '普通窗口未显示阅读按钮悬停'
+    Save-ClientEvidence $window 'reading-entry-hover'
+    Click $window ([int]$s.readerButtonX) ([int]$s.readerButtonY)
+    $s=Wait-State {param($v) $v.reader -eq '1' -and $v.readerWaiting -eq '0'} '浮动按钮未进入阅读'
+    Assert-True ($s.image -eq $image) '按钮进入与快捷键采用同一规则'
+    Save-ClientEvidence $window 'reading-entry-active'
+    Invoke-ReaderShortcut
+    $s=Wait-State {param($v) $v.reader -eq '0'} 'Ctrl R未退出连续阅读'
+    # 两套Alt改绑分别持久化，改绑后实际缩放，普通滚轮三种旧映射不变。
+    foreach($reading in @(0,1)) {
+        $settings=Open-ShortcutSettings;$scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
+        Click $settings ([int]((371+142*$reading)*$scale)) ([int](104*$scale))
+        Click $settings ([int](436*$scale)) ([int](271*$scale))
+        Message $settings 0x0010
+        $field=if($reading){'readerWheel3'}else{'wheel3'}
+        $s=Wait-State {param($v) $v[$field] -eq '0'} 'Alt配置未切换为缩放'
+    }
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.wheel3 -eq '0' -and $s.readerWheel3 -eq '0' -and $s.wheel0 -eq '0' -and $s.wheel1 -eq '1' -and $s.wheel2 -eq '2' -and $s.readerWheel0 -eq '1') '两套Alt和原滚轮方案跨重启独立保存'
+    foreach($reading in @(0,1)) {
+        if($reading){Invoke-ReaderShortcut;$s=Wait-State {param($v) $v.reader -eq '1' -and $v.readerWaiting -eq '0'} '准备阅读缩放失败'}
+        $before=Read-State;Invoke-AltWheel 120
+        $s=Wait-State {param($v) [double]$v.zoomRaw -gt [double]$before.zoomRaw -and $v.viewSettled -eq '1'} '改绑Alt未实际放大'
+        Assert-True ($s.image -eq $before.image) 'Alt改绑缩放不再切图'
+    }
+    # 在快捷键页重新绑定 F5，验证清空旧 Ctrl R 并跨重启生效。
+    $settings=Open-ShortcutSettings;$scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
+    $natural=52+330+40*36+20;$steps=[int][Math]::Ceiling(($natural-500)/72.0)
+    for($i=0;$i -lt $steps;$i++){Message $settings 0x020A 4287102976}
+    Click $settings ([int](417*$scale)) ([int](($natural-$steps*72)*$scale))
+    Message $settings 0x0100 0x74;Message $settings 0x0101 0x74;Message $settings 0x0010
+    $s=Wait-State {param($v) $v.binding36 -eq '116'} '阅读开关未改绑F5'
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.binding36 -eq '116' -and $s.reader -eq '1') '阅读模式及新快捷键跨重启保留'
+    Invoke-ReaderShortcut;Start-Sleep -Milliseconds 200;$s=Read-State
+    Assert-True ($s.reader -eq '1') '改绑后旧Ctrl R不再生效'
+    Message $window 0x0100 0x74;Message $window 0x0101 0x74
+    $s=Wait-State {param($v) $v.reader -eq '0'} 'F5未实际退出阅读'
+    Write-Host ("第二批输入窗口专项通过：$script:passed 项")
 }
 
 function Test-DefaultWheel {
@@ -296,7 +594,7 @@ function Test-ReaderWheel {
     $s=Set-Option 21 0 332
     for($axis=0;$axis -lt 2;$axis++) {
         $s=Set-Option 20 $axis 331
-        for($modifier=0;$modifier -lt 3;$modifier++) {
+        for($modifier=0;$modifier -lt 4;$modifier++) {
             for($choice=0;$choice -lt 4;$choice++) {
                 $settings=Open-ShortcutSettings
                 $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
@@ -327,8 +625,8 @@ function Test-ReaderWheel {
                     $canonical=[Math]::Round((Number $before 'zoom')*65536/100)
                     Assert-True ((Number $before 'zoomRaw') -eq $canonical) ("阅读轴 $axis 连续离散放大不累积定点误差或伪档位：$($before.zoomRaw) / $canonical")
                 }
-                $flags=@(0,8,4)[$modifier]
-                Message $window 0x020A (4287102976 -bor $flags)
+                $flags=@(0,8,4,0)[$modifier]
+                if($modifier -eq 3){Invoke-AltWheel -120}else{Message $window 0x020A (4287102976 -bor $flags)}
                 Start-Sleep -Milliseconds 400
                 $step=if($axis -eq 0){((Number $before 'height')-52)/5.0}else{(Number $before 'width')/5.0}
                 $crossStep=if($axis -eq 0){(Number $before 'width')/5.0}else{((Number $before 'height')-52)/5.0}
@@ -347,7 +645,7 @@ function Test-ReaderWheel {
         }
     }
     $settings=Open-ShortcutSettings; $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](494*$scale)) ([int](274*$scale))
+    Click $settings ([int](494*$scale)) ([int](316*$scale))
     Message $settings 0x0010; Start-Sleep -Milliseconds 200
     Stop-Viewer; $s=Start-Viewer $paths[0]
     Assert-True ($s.readerWheel0 -eq '1' -and $s.readerWheel1 -eq '0' -and $s.readerWheel2 -eq '2' -and
@@ -363,7 +661,14 @@ function Test-PsdDock {
     $s=Start-Viewer $fixture
     $s=Wait-State {param($v) $v.layerEntry -eq '1' -and $v.contextLayers -eq '1'} '实际图层能力检测未完成'
     Assert-True ($s.contextTools -eq '0') '多图层文档直接提供图层入口，不经过轻工具中转'
-    Command 1402
+    $entryPoint=([int]$s.layerButtonX -band 65535) -bor (([int]$s.layerButtonY -band 65535) -shl 16)
+    $entryScreen=New-Object ViewingRegressionNative+POINT
+    $entryScreen.X=[int]$s.layerButtonX;$entryScreen.Y=[int]$s.layerButtonY
+    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$entryScreen)
+    [void][ViewingRegressionNative]::SetCursorPos($entryScreen.X,$entryScreen.Y)
+    Message $window 0x0200 0 $entryPoint
+    $s=Wait-State {param($v) $v.toolbarVisible -eq '1'} '鼠标移入图层按钮未保留工具栏'
+    Click $window ([int]$s.layerButtonX) ([int]$s.layerButtonY)
     Start-Sleep -Milliseconds 300
     Assert-True ([ViewingRegressionNative]::Find($process.Id,'YeImageViewer.PsdLayers') -eq [IntPtr]::Zero) 'PSD菜单只打开主窗口面板，不创建旧图层弹窗'
     $s=Wait-State {param($v) $v.dockOpen -eq '1' -and $v.dockBusy -eq '0' -and $v.dockLayers -eq '3'} 'PSD停靠面板未完成索引'
@@ -512,7 +817,7 @@ function Test-KeyboardPan {
     $source=Get-Content (Join-Path $PSScriptRoot '../YeImageViewer/include/Setting.h') -Raw
     $rows=@([regex]::Matches($source,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
     $row=[Array]::IndexOf($rows,'PanUp')
-    $natural=52+288+40*$row+20
+    $natural=52+330+40*$row+20
     $steps=[Math]::Max(0,[int][Math]::Ceiling(($natural-500)/72.0))
     for($i=0;$i -lt $steps;$i++) {Message $settings 0x020A 4287102976}
     $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
@@ -547,6 +852,21 @@ function Screen-Pixel([int]$X,[int]$Y,[bool]$AlreadyTopmost=$false) {
     try {
         $graphics.CopyFromScreen($origin.X+$X,$origin.Y+$Y,0,0,$bitmap.Size)
         return $bitmap.GetPixel(0,0)
+    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+}
+# 读客户区第 X 列整列像素，返回红色标记最下面一行的 y；找不到返回 -1。一次截一整列，和读一个点一样快。
+function Screen-RedBottom([int]$X,[bool]$AlreadyTopmost=$false) {
+    if(-not $AlreadyTopmost) {[void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr](-1),0,0,0,0,0x0013)}
+    Start-Sleep -Milliseconds 30
+    $origin = New-Object ViewingRegressionNative+POINT
+    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$origin)
+    $height = [int](Number (Read-State) 'height')
+    $bitmap = New-Object Drawing.Bitmap 1,$height
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($origin.X+$X,$origin.Y,0,0,$bitmap.Size)
+        for($y=$height-1;$y -ge 0;$y--) { $c=$bitmap.GetPixel(0,$y); if($c.R -gt 220 -and $c.G -lt 30 -and $c.B -lt 30){return $y} }
+        return -1
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
 }
 function Verify-PagePixel($State,[string]$Side,[Drawing.Color]$Expected) {
@@ -587,46 +907,8 @@ function Drag([int]$X,[int]$Y,[int]$DX,[int]$DY) {
     Start-Sleep -Milliseconds 320
 }
 
-function Open-PanPopover {
-    [ViewingRegressionNative]::Activate($window)
-    $s = Read-State
-    $x=[int]((Number $s 'panButtonX')+(Number $s 'panButtonW')/2)
-    $y=[int]((Number $s 'panButtonY')+(Number $s 'panButtonH')/2)
-    $origin=New-Object ViewingRegressionNative+POINT
-    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$origin)
-    [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x,$origin.Y+$y)
-    Message $window 0x0200 0 (($x -band 65535) -bor ($y -shl 16))
-    $actualCursor=New-Object ViewingRegressionNative+POINT
-    $actualClient=New-Object ViewingRegressionNative+RECT
-    [void][ViewingRegressionNative]::GetCursorPos([ref]$actualCursor)
-    [void][ViewingRegressionNative]::GetClientRect($window,[ref]$actualClient)
-    $pointWindow=[ViewingRegressionNative]::WindowFromPoint($actualCursor)
-    Write-Host ("悬停诊断：客户区=$($actualClient.Right)×$($actualClient.Bottom)，起点=$($origin.X),$($origin.Y)，目标=$x,$y，实际鼠标=$($actualCursor.X),$($actualCursor.Y)，命中=$([ViewingRegressionNative]::DescribeWindow($pointWindow))，主窗=$([ViewingRegressionNative]::DescribeWindow($window))，前台=$([ViewingRegressionNative]::DescribeWindow([ViewingRegressionNative]::GetForegroundWindow()))")
-    try {
-        $s=Wait-State {param($v) $v.toolbarVisible -eq '1' -or $v.reader -eq '1' -or $v.panPopover -eq '1'} '工具栏未在实际鼠标悬停后显示'
-    } catch {
-        # 只读记录失败现场，不重试悬停、不激活窗口、不改变原断言或等待时限。
-        [void][ViewingRegressionNative]::GetCursorPos([ref]$actualCursor)
-        $pointWindow=[ViewingRegressionNative]::WindowFromPoint($actualCursor)
-        Write-Host ("悬停失败现场：实际鼠标=$($actualCursor.X),$($actualCursor.Y)，命中=$([ViewingRegressionNative]::DescribeWindow($pointWindow))，主窗=$([ViewingRegressionNative]::DescribeWindow($window))，前台=$([ViewingRegressionNative]::DescribeWindow([ViewingRegressionNative]::GetForegroundWindow()))")
-        throw
-    }
-    Click $window $x $y
-    return Wait-State {param($v) $v.panPopover -eq '1'} '倍率浮层未打开'
-}
-function Set-Pan([int]$Level = -1) {
-    $s=Open-PanPopover
-    if ($Level -lt 0) {
-        Click $window ([int]((Number $s 'panAutoX')+(Number $s 'panAutoW')/2)) ([int]((Number $s 'panAutoY')+(Number $s 'panAutoH')/2))
-    } else {
-        Click $window ([int]((Number $s 'panTrackX')+(Number $s 'panTrackW')*$Level/11)) ([int]((Number $s 'panTrackY')+(Number $s 'panTrackH')/2))
-    }
-    Message $window 0x0100 0x1B
-    return Wait-State {param($v) $v.panPopover -eq '0' -and $v.panMode -eq $(if($Level -lt 0){'0'}else{'1'}) -and
-        ($Level -lt 0 -or [int]$v.panFixed -eq $Level)} '倍率选项未生效'
-}
-
-function Pan-Drag([int]$Dx,[int]$Dy,[int]$Flags=1,[int]$Steps=1,[int]$Delay=20) {
+# 拖完先停 Hold 毫秒再松手：超过 80ms 的松手采样窗口，定位用的拖动不会触发惯性。
+function Pan-Drag([int]$Dx,[int]$Dy,[int]$Flags=1,[int]$Steps=1,[int]$Delay=20,[int]$Hold=150) {
     $s=Read-State; $x=[int]((Number $s 'width')/2); $y=[int]((Number $s 'height')/2)
     $pressBefore=[int]$s.pressCount
     $origin=New-Object ViewingRegressionNative+POINT
@@ -651,6 +933,7 @@ function Pan-Drag([int]$Dx,[int]$Dy,[int]$Flags=1,[int]$Steps=1,[int]$Delay=20) 
         }
         if ($ReaderPanOnly) {Start-Sleep -Milliseconds 80; $debug=Read-State; Write-Host ("MOVE 拖动=$($debug.imageDragging)，增量=$($debug.panDeltaY)，次数=$($debug.panMoves)，offset=$($debug.readerOffset)")}
     }
+    if ($Hold -gt 0) {Start-Sleep -Milliseconds $Hold}
     Message $window 0x0202 0 (($mx -band 65535) -bor (($my -band 65535) -shl 16))
     Start-Sleep -Milliseconds 100
     # 消息已发送不代表 DrawScene 已写出新快照；不能把固定100ms后的旧状态当成结果。
@@ -660,84 +943,74 @@ function Pan-Drag([int]$Dx,[int]$Dy,[int]$Flags=1,[int]$Steps=1,[int]$Delay=20) 
     return $after
 }
 
-function Test-ResidualPan {
-    $s=Set-Pan 0
-    $before=Number $s 'slideY'
-    $s=Pan-Drag 0 100 1 100 5
-    Assert-True ([Math]::Abs((Number $s 'slideY')-$before-10) -le 1) ("TB-04 0.1× 每次移动 1px 的残差正确累计：起点=$before，终点=$($s.slideY)，移动次数=$($s.panMoves)，前台=$([ViewingRegressionNative]::DescribeWindow([ViewingRegressionNative]::GetForegroundWindow()))，主窗=$window")
+# 慢拖：每 20ms 移 1 像素（约 50 px/s），低于加速门槛，位移严格 1:1。
+function Slow-Drag([int]$Dx,[int]$Dy) {
+    $steps=[Math]::Max(1,[Math]::Max([Math]::Abs($Dx),[Math]::Abs($Dy)))
+    return Pan-Drag $Dx $Dy 1 $steps 20
+}
+# 把纵向取景移到 Target。快拖会自动加速（最多 8 倍），所以每次只快拖剩余距离的 1/8，
+# 绝不越过目标；剩下不到 60 像素时改慢拖收尾。
+function Move-SlideY([int]$Target) {
+    for($round=0;$round -lt 80;$round++) {
+        $s=Read-State; $rest=$Target-[int](Number $s 'slideY')
+        if([Math]::Abs($rest) -le 1) {return $s}
+        if([Math]::Abs($rest) -le 60) {return Slow-Drag 0 $rest}
+        $null=Pan-Drag 0 ([int]($rest/8))
+    }
+    throw "取景未能移到 $Target"
 }
 
 function Test-SensitivitySliders {
-    $s=Set-Option 12 0 323
-    foreach($kind in @(1,2)) {
-        $prefix=if($kind -eq 1){'autoSensitivity'}else{'inertiaSensitivityTrack'}
-        $field=if($kind -eq 1){'panSensitivity'}else{'inertiaSensitivity'}
-        foreach($level in 0..19) {
-            $s=Set-Pan 4
-            $x=[int]((Number $s 'panButtonX')+(Number $s 'panButtonW')/2)
-            $y=[int]((Number $s 'panButtonY')+(Number $s 'panButtonH')/2)
-            if ($kind -eq 1 -and $level -eq 0) {
-                # 模拟窗口/捕获变化后的旧悬停状态；按下坐标必须是新的命中依据。
-                $cx=[int]((Number $s 'width')/2); $cy=[int]((Number $s 'height')/2)
-                $origin=New-Object ViewingRegressionNative+POINT
-                [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$origin)
-                [void][ViewingRegressionNative]::SetCursorPos($origin.X+$cx,$origin.Y+$cy)
-                Message $window 0x0200 0 (($cx -band 65535) -bor ($cy -shl 16))
-                $s=Wait-State {param($v) $v.toolbarVisible -eq '0' -and $v.panPopover -eq '0'} '旧悬停状态未清除'
-            }
-            Click $window $x $y
-            $s=Wait-State {param($v) $v.panPopover -eq '1'} '滑杆测试弹层未打开'
-            if ($kind -eq 1 -and $level -eq 0) {
-                Assert-True ($s.panPopover -eq '1') '悬停状态失效后，按下实际手掌位置仍准确打开弹层'
-            }
-            $sx=[int]((Number $s ($prefix+'X'))+(Number $s ($prefix+'W'))*$level/19)
-            $sy=[int]((Number $s ($prefix+'Y'))+(Number $s ($prefix+'H'))/2)
-            Click $window $sx $sy
-            $s=Wait-State {param($v) [int]$v[$field] -eq $level} '工具栏滑杆档位未更新'
-            Assert-True ([int]$s[$field] -eq $level -and $s.panMode -eq '1' -and $s.panFixed -eq '4') ("工具栏 $field 第 $($level+1) 档实际生效，不改固定倍率")
-            if($level -eq 19) {Start-Sleep -Milliseconds 120; Save-ClientEvidence $window ('二十档工具栏-'+$kind+'.png')}
-            Message $window 0x0100 0x1B
+    $initial=Read-State
+    $s=Set-Option 24 1 266
+    $s=Set-Option 25 9 267
+    $x=[int]([int]$s.width/2);$y=[int]([int]$s.height/2)
+    $point=($x -band 65535) -bor (($y -band 65535) -shl 16)
+    $beforeZoom=[double]$s.zoomRaw
+    $releaseBefore=[uint64]$s.rightZoomReleases
+    $origin=New-Object ViewingRegressionNative+POINT
+    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$origin)
+    [ViewingRegressionNative]::Activate($window)
+    [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x,$origin.Y+$y)
+    Start-Sleep -Milliseconds 200
+    Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) '右拖真输入前确认测试窗口在前台'
+    # 真正按住右键，避免合成消息与 Windows 的真实“未按键移动”互相矛盾。
+    [ViewingRegressionNative]::mouse_event(0x0008,0,0,0,[UIntPtr]::Zero)
+    try {
+        $s=Wait-State {param($v) $v.rightZoomHeld -eq '1'} '水平右拖未捕获真实按下'
+        for($i=1;$i -le 80;$i++) {
+            if([ViewingRegressionNative]::GetForegroundWindow() -ne $window){throw '右拖时前台切换，停止注入'}
+            [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x+$i,$origin.Y+$y+$i%3-1)
+            Start-Sleep -Milliseconds 1
         }
-        $s=Set-Option $(if($kind -eq 1){24}else{26}) 7 $(if($kind -eq 1){356}else{363})
-        Assert-True ($s[$field] -eq '7') ("设置页滑杆与工具栏 $field 共用配置")
-        $s=Set-Pan 4
-        Click $window ([int]((Number $s 'panButtonX')+(Number $s 'panButtonW')/2)) ([int]((Number $s 'panButtonY')+(Number $s 'panButtonH')/2))
-        $s=Wait-State {param($v) $v.panPopover -eq '1'} '微调测试弹层未打开'
-        $sx=[int]((Number $s ($prefix+'X'))+(Number $s ($prefix+'W'))/2)
-        $sy=[int]((Number $s ($prefix+'Y'))+(Number $s ($prefix+'H'))/2)
-        Click $window $sx $sy
-        Message $window 0x0100 0x24; $s=Wait-State {param($v) $v[$field] -eq '0'} 'Home 未选择第一档'
-        Message $window 0x0100 0x23; $s=Wait-State {param($v) $v[$field] -eq '19'} 'End 未选择第二十档'
-        Message $window 0x0100 0x25; $s=Wait-State {param($v) $v[$field] -eq '18'} '左键微调未减一档'
-        Assert-True ($s[$field] -eq '18') ("工具栏 $field 支持 Home／End／方向键微调")
-        $moves=$s.panMoves
-        foreach($edge in @(-100,([int](Number $s 'width')+100))) {
-            Message $window 0x0201 1 (($sx -band 65535) -bor (($sy -band 65535) -shl 16))
-            Message $window 0x0200 1 (($edge -band 65535) -bor (($sy -band 65535) -shl 16))
-            Message $window 0x0202 0 (($edge -band 65535) -bor (($sy -band 65535) -shl 16))
-            $expected=if($edge -lt 0){0}else{19}
-            $s=Wait-State {param($v) [int]$v[$field] -eq $expected} '捕获外滑杆未限位'
-            Assert-True ($s.panMoves -eq $moves -and [int]$s[$field] -eq $expected) ("工具栏 $field 拖出轨道限位，不穿透拖动图片")
+    } finally {[ViewingRegressionNative]::mouse_event(0x0010,0,0,0,[UIntPtr]::Zero)}
+    $s=Wait-State {param($v) [uint64]$v.rightZoomReleases -gt $releaseBefore -and $v.rightZoomHeld -eq '0'} '水平右拖松键未由生产探针确认'
+    Assert-True ([double]$s.zoomRaw -eq $beforeZoom -and [ViewingRegressionNative]::Find($process.Id,'#32768') -eq [IntPtr]::Zero) '近水平右拖含一像素噪声：倍率不变且不弹菜单'
+    $releaseBefore=[uint64]$s.rightZoomReleases
+    [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x,$origin.Y+$y)
+    Start-Sleep -Milliseconds 200
+    Assert-True ([ViewingRegressionNative]::GetForegroundWindow() -eq $window) '纵向右拖真输入前确认测试窗口在前台'
+    [ViewingRegressionNative]::mouse_event(0x0008,0,0,0,[UIntPtr]::Zero)
+    try {
+        $s=Wait-State {param($v) $v.rightZoomHeld -eq '1'} '纵向右拖未捕获真实按下'
+        for($i=1;$i -le 80;$i++) {
+            if([ViewingRegressionNative]::GetForegroundWindow() -ne $window){throw '右拖时前台切换，停止注入'}
+            [void][ViewingRegressionNative]::SetCursorPos($origin.X+$x,$origin.Y+$y-$i)
+            Start-Sleep -Milliseconds 1
         }
-        Message $window 0x0100 0x1B
-        $s=Set-Option $(if($kind -eq 1){24}else{26}) 7 $(if($kind -eq 1){356}else{363})
-        Stop-Viewer; $s=Start-Viewer $paths[0]
-        Assert-True ($s[$field] -eq '7') ("工具栏／设置页 $field 跨重启保存")
-    }
-    $s=Set-Pan 4
-    Click $window ([int]((Number $s 'panButtonX')+(Number $s 'panButtonW')/2)) ([int]((Number $s 'panButtonY')+(Number $s 'panButtonH')/2))
-    $s=Wait-State {param($v) $v.panPopover -eq '1'} '惯性开关测试弹层未打开'
-    Click $window ([int]((Number $s 'inertiaToggleX')+(Number $s 'inertiaToggleW')/2)) ([int]((Number $s 'inertiaToggleY')+(Number $s 'inertiaToggleH')/2))
-    $s=Wait-State {param($v) $v.inertiaEnabled -eq '1'} '工具栏惯性开关未开启'
-    Assert-True ($s.inertiaEnabled -eq '1') '工具栏可直接开启惯性，与设置页共用开关'
-    Message $window 0x0100 0x1B
-    Write-Host ("二十档滑杆真实窗口回归通过：$script:passed 项")
+    } finally {[ViewingRegressionNative]::mouse_event(0x0010,0,0,0,[UIntPtr]::Zero)}
+    $expected=$beforeZoom*[Math]::Exp(80*96/[double]$s.dpi*(0.0025+0.0006*9))
+    # 两逻辑像素的滞回允许最后采样点落在终点之前，但不能累计偏移或回到旧倍率。
+    $s=Wait-State {param($v) [uint64]$v.rightZoomReleases -gt $releaseBefore -and $v.rightZoomHeld -eq '0'} '快速右拖松键未由生产探针确认'
+    Assert-True ([Math]::Abs([double]$s.zoomRaw-$expected)/$expected -lt 0.02) '连续80次快速右拖最终倍率匹配绝对起点，未积累抖动'
+    $s=Set-Option 24 ([int]$initial.pref266) 266
+    $s=Set-Option 25 ([int]$initial.pref267) 267
+    Write-Host ("右键拖动缩放真实窗口回归通过：$script:passed 项")
 }
 
 function Test-RapidPan {
     $s=Set-Option 12 0 323
     $s=Set-Option 22 0 333
-    $s=Set-Pan 4
     $s=Read-State; $x=[int]((Number $s 'width')/2); $y=[int]((Number $s 'height')/2)
     $before=Number $s 'slideY'
     $origin=New-Object ViewingRegressionNative+POINT
@@ -754,96 +1027,30 @@ function Test-RapidPan {
         Start-Sleep -Milliseconds 50
     }
     Start-Sleep -Milliseconds 150; $s=Read-State
-    Assert-True ($s.shape -eq '0' -and [Math]::Abs((Number $s 'slideY')-$before+100) -le 1) `
+    # 快拖会自动加速、松手可能带惯性，所以只要求两次都生效（至少 100 像素）且没被当成双击。
+    $s=Wait-State {param($v) $v.inertiaActive -eq '0'} '快速连续拖动后的惯性未结束'
+    Assert-True ($s.shape -eq '0' -and (Number $s 'slideY')-$before -le -99) `
         ("TB-24 快速连续拖动不会误触双击或改变窗口形态：形态=$($s.shape)，位移=$((Number $s 'slideY')-$before)，次数=$($s.panMoves)")
-}
-
-function Test-PanVisual {
-    $s=Set-Option 12 0 323
-    foreach($width in @(340,1000)) {
-        [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,20,20,$width,700,0x0014)
-        Start-Sleep -Milliseconds 250
-        $s=Set-Pan 11
-        $x=[int]((Number $s 'panButtonX')+(Number $s 'panButtonW')/2)
-        $y=[int]((Number $s 'panButtonY')+(Number $s 'panButtonH')/2)
-        Click $window $x $y
-        $s=Wait-State {param($v) $v.panPopover -eq '1'} '窄窗倍率浮层未打开'
-        Assert-True ((Number $s 'panPanelX') -ge 0 -and (Number $s 'panPanelY') -ge 0 -and
-            (Number $s 'panPanelX')+(Number $s 'panPanelW') -le (Number $s 'width') -and
-            (Number $s 'panPanelY')+(Number $s 'panPanelH') -le (Number $s 'height')) `
-            ("TB-21 宽 $width 像素的靠边窗口浮层不裁剪，9× 可点击")
-        Start-Sleep -Milliseconds 100
-        Save-ClientEvidence $window ("拖拽浮层-$width.png")
-        if ($width -eq 1000) {
-            $bitmap=[Drawing.Bitmap]::new((Join-Path $evidence "拖拽浮层-$width.png"))
-            try {
-                $columns=0
-                for($ix=[int](Number $s 'panButtonX')+2;$ix -lt [int](Number $s 'panButtonX')+30;$ix++) {
-                    $ink=$false
-                    for($iy=[int](Number $s 'panButtonY')+3;$iy -lt [int](Number $s 'panButtonY')+[int](Number $s 'panButtonH')-3;$iy++) {
-                        $color=$bitmap.GetPixel($ix,$iy)
-                        if($color.R -gt 190 -and $color.G -gt 190 -and $color.B -gt 190) {$ink=$true;break}
-                    }
-                    if($ink){$columns++}
-                }
-                # 24 格 viewBox 中手掌约占 16 格；20px 图标扣除抗锯齿边缘应至少占 11 列。
-                # 旧的二次缩小只剩约 8px 图标，其手掌最多约 6 列，无法满足此下限。
-                Assert-True ($columns -ge 11) ("TB-01 手掌图标使用与现有按钮一致的可读尺寸，不重复缩小：$columns 个着色列")
-            } finally {$bitmap.Dispose()}
-        }
-        Message $window 0x0100 0x1B
-    }
-    Stop-Viewer
 }
 
 function Test-Pan {
     $s=Set-Option 12 0 323
     $s=Set-Option 22 0 333
     $s=Set-Option 14 0 322
-    $initialMode=$s.panMode; $initialFixed=$s.panFixed; $initialWidth=$s.width; $initialHeight=$s.height
-    $s=Open-PanPopover
-    Assert-True ($s.panMode -eq $initialMode -and $s.panFixed -eq $initialFixed -and
-        $s.width -eq $initialWidth -and $s.height -eq $initialHeight) 'TB-01/02 打开手掌浮层不改变模式、固定档位或窗口大小'
-    Assert-True ((Number $s 'panPanelX') -ge 0 -and (Number $s 'panPanelY') -ge 0 -and
-        (Number $s 'panPanelX')+(Number $s 'panPanelW') -le (Number $s 'width')) 'TB-21 当前显示器倍率浮层完整位于窗口内'
-    Message $window 0x0100 0x1B
-    $factors=@(.1,.25,.5,.75,1,1.25,1.5,2,3,5,7,9)
-    for($level=0;$level -lt 12;$level++) {
-        $s=Set-Pan 4
-        Message $window 0x0100 0x31
-        Start-Sleep -Milliseconds 300
-        # 精度测试先回到图像中部，避免正反向动作被边界截断。
-        $s=Read-State
-        $s=Pan-Drag 0 (-[int](Number $s 'slideY'))
-        $s=Set-Pan $level
-        $s=Read-State; $before=Number $s 'slideY'
-        $s=Pan-Drag 100 -100
-        Assert-True ([Math]::Abs((Number $s 'slideY')-$before+100*$factors[$level]) -le 1 -and $s.slideX -eq '0') `
-            ("TB-03/15 固定 $($factors[$level])× 移动准确，未溢出水平轴锁定；Y=$before→$($s.slideY)，移动=$($s.panMoves)，分支=$($s.pressRoute)，按下=$($s.pressX),$($s.pressY)，真鼠标=$($s.actualMouseX),$($s.actualMouseY)，原浮层=$($s.pressHadPopover)")
-        $before=Number $s 'slideY'
-        $s=Pan-Drag 0 100 5
-        Assert-True ([Math]::Abs((Number $s 'slideY')-$before-25) -le 1 -and [int]$s.panFixed -eq $level) `
-            ("TB-10 固定 $($factors[$level])× 的 Shift 临时倍率是 0.25×，原设置不变")
-    }
-    Test-ResidualPan
-    $s=Set-Pan 8
-    $before=Number $s 'slideY'; $s=Pan-Drag 0 100 1 10 50
-    $slow=(Number $s 'slideY')-$before
-    $before=Number $s 'slideY'; $s=Pan-Drag 0 -100 1 10 5
-    Assert-True ([Math]::Abs($slow-300) -le 1 -and [Math]::Abs((Number $s 'slideY')-$before+300) -le 1) `
-        'TB-05 固定倍率不随拖动速度改变，不叠加自动加速'
-    $s=Set-Option 24 0 356
-    $before=Number $s 'slideY'; $s=Pan-Drag 0 -50
-    Assert-True ([Math]::Abs((Number $s 'slideY')-$before+150) -le 1) 'TB-19 调整自动灵敏度不影响固定 3× 的实际位移'
-    $s=Set-Pan -1
-    $s=Set-Option 24 8 356
-    $before=Number $s 'slideY'; $s=Pan-Drag 0 -400 1 400 20
-    Assert-True ([Math]::Abs((Number $s 'slideY')-$before+400) -le 1) 'TB-06/08 自动最高灵敏度慢速长距离仍严格 1:1'
+    Assert-True (-not $s.ContainsKey('panPopover') -and -not $s.ContainsKey('panButtonX') -and -not $s.ContainsKey('panMode')) `
+        'TB-01 工具栏不再有手掌按钮、拖动弹层和倍率状态'
     Message $window 0x0100 0x31; Start-Sleep -Milliseconds 300
-    $s=Read-State; $before=Number $s 'slideY'; $s=Pan-Drag 0 -200 1 10 15
-    Assert-True ((Number $s 'slideY')-$before -lt -250) 'TB-07 自动快速拖动产生平滑加速'
+    $s=Move-SlideY 0
+    # 300×6000 的长图在 100% 下远超窗口高度，正是需要加速的情形；慢拖仍必须严格跟手。
+    $before=Number $s 'slideY'
+    $s=Slow-Drag 0 -200
+    Assert-True ([Math]::Abs((Number $s 'slideY')-$before+200) -le 1 -and $s.slideX -eq '0') `
+        ("TB-06 慢拖严格 1:1 跟手，未溢出的水平轴锁定：$before → $($s.slideY)")
     $before=Number $s 'slideY'; $s=Pan-Drag 0 100 5
-    Assert-True ([Math]::Abs((Number $s 'slideY')-$before-25) -le 1 -and $s.panMode -eq '0') 'TB-10 自动模式也被 Shift 临时 0.25× 覆盖，保存模式不变'
+    Assert-True ([Math]::Abs((Number $s 'slideY')-$before-25) -le 1) 'TB-10 Shift 拖动固定 0.25× 精细移动，不受自动加速影响'
+    $before=Number $s 'slideY'; $s=Pan-Drag 0 -200 1 10 15
+    Assert-True ((Number $s 'slideY')-$before -lt -250) ("TB-07 快速连续拖动按图片超出窗口的程度自动加速：位移 $((Number $s 'slideY')-$before)")
+    $s=Move-SlideY 0
     $s=Read-State; $x=[int]((Number $s 'width')/2); $y=[int]((Number $s 'height')/2)
     Message $window 0x0200 0 (($x -band 65535) -bor ($y -shl 16)); Start-Sleep -Milliseconds 330
     Message $window 0x0201 1 (($x -band 65535) -bor ($y -shl 16))
@@ -854,71 +1061,67 @@ function Test-Pan {
     Start-Sleep -Milliseconds 20
     Message $window 0x0200 1 (($x -band 65535) -bor (($y-150) -shl 16))
     Start-Sleep -Milliseconds 60; $s=Read-State
-    Assert-True ([int]$s.panDeltaY -ge 9 -and [int]$s.panDeltaY -le 11) 'TB-09 自动加速手势中反向立即回落到跟手位移'
+    Assert-True ([int]$s.panDeltaY -ge 9 -and [int]$s.panDeltaY -le 11) 'TB-09 加速手势中反向立即回落到跟手位移'
     Start-Sleep -Milliseconds 200
     Message $window 0x0200 1 (($x -band 65535) -bor (($y-149) -shl 16))
     Start-Sleep -Milliseconds 60; $s=Read-State
-    Assert-True ([int]$s.panDeltaY -ge 0 -and [int]$s.panDeltaY -le 2) ("TB-09 自动加速手势中减速恢复 1:1：deltaY=$($s.panDeltaY)，moves=$($s.panMoves)，前台=$([ViewingRegressionNative]::GetForegroundWindow())，主窗=$window")
+    Assert-True ([int]$s.panDeltaY -ge 0 -and [int]$s.panDeltaY -le 2) ("TB-09 加速手势中减速恢复 1:1：deltaY=$($s.panDeltaY)")
+    Start-Sleep -Milliseconds 150
     Message $window 0x0202 0 (($x -band 65535) -bor (($y-149) -shl 16))
-    $s=Set-Pan 4
-    $s=Pan-Drag 0 (-[int](Number $s 'slideY'))
+    $released=Number (Read-State) 'slideY'; Start-Sleep -Milliseconds 350; $s=Read-State
+    Assert-True ((Number $s 'slideY') -eq $released -and $s.inertiaActive -eq '0') 'TB-09 拖完停住再松手不滑行、不漂移'
+    # 手势中途按下 Shift：只有按住那一段是 0.25×，前后两段照常，不跳变。
+    $s=Move-SlideY 0
     $s=Read-State; $x=[int]((Number $s 'width')/2); $y=[int]((Number $s 'height')/2)
-    $before=Number $s 'slideY'; Start-Sleep -Milliseconds 330
-    Message $window 0x0200 0 (($x -band 65535) -bor ($y -shl 16))
+    Message $window 0x0200 0 (($x -band 65535) -bor ($y -shl 16)); Start-Sleep -Milliseconds 330
     Message $window 0x0201 1 (($x -band 65535) -bor ($y -shl 16))
+    $marks=@()
     foreach($part in @(@(100,1),@(200,5),@(300,1))) {
+        $marks+=Number (Read-State) 'slideY'
         Message $window 0x0200 $part[1] (($x -band 65535) -bor ((($y-$part[0]) -band 65535) -shl 16))
         Start-Sleep -Milliseconds 60
     }
+    $marks+=Number (Read-State) 'slideY'
+    Start-Sleep -Milliseconds 150
     Message $window 0x0202 0 (($x -band 65535) -bor ((($y-300) -band 65535) -shl 16))
-    Start-Sleep -Milliseconds 100; $s=Read-State
-    Assert-True ([Math]::Abs((Number $s 'slideY')-$before+225) -le 1) 'TB-11/12 手势中按下和松开 Shift 只影响后续增量，无位置跳变'
-    $before=Number $s 'slideY'; Start-Sleep -Milliseconds 350; $s=Read-State
-    Assert-True ((Number $s 'slideY') -eq $before) 'TB-09 松手后没有新增惯性或漂移'
+    Assert-True ([Math]::Abs($marks[2]-$marks[1]+25) -le 1 -and $marks[1]-$marks[0] -le -99 -and $marks[3]-$marks[2] -le -99) `
+        ("TB-11/12 手势中按下和松开 Shift 只影响那一段增量，无位置跳变：$($marks -join ' → ')")
     # 在同一图片放大到双轴均溢出，不能继续无条件锁死长图 X。
     $s=Set-Option 13 1 324
     for($i=0;$i -lt 16;$i++) {Message $window 0x0100 0x26; Message $window 0x0101 0x26; Start-Sleep -Milliseconds 40}
     Start-Sleep -Milliseconds 350; $s=Read-State
     $beforeX=Number $s 'slideX'; $beforeY=Number $s 'slideY'
-    $s=Pan-Drag 30 -30
+    $s=Slow-Drag 30 -30
     Assert-True ((Number $s 'right')-(Number $s 'left') -gt (Number $s 'width') -and
         [Math]::Abs((Number $s 'slideX')-$beforeX-30) -le 1 -and [Math]::Abs((Number $s 'slideY')-$beforeY+30) -le 1) `
         'TB-16 长图放大到双轴溢出后两轴均可拖动'
     $s=Pan-Drag 10000 10000
     Assert-True ((Number $s 'left') -le 1 -and (Number $s 'top') -le 1) 'TB-17 拖到边界后图片仍覆盖视口，不露出越界空白'
-    # 缩回 100% 后，水平轴不再溢出，应立即居中，而不是等下一次拖动才纠正。
     Message $window 0x0100 0x31; Start-Sleep -Milliseconds 350; $s=Read-State
     Assert-True ($s.zoom -eq '100' -and $s.slideX -eq '0') 'TB-18 缩放变化立即重算轴锁与边界'
     Message $window 0x0100 0x51
     $s=Wait-State {param($v) $v.rotation -eq '1' -and $v.viewSettled -eq '1'} '左旋动画没有稳定完成'
     $beforeX=Number $s 'slideX'; $dx=if($beforeX -lt 0){30}else{-30}
-    $s=Pan-Drag $dx 100
-    Assert-True ($s.rotation -eq '1' -and $s.slideY -eq '0' -and
-        [Math]::Abs((Number $s 'slideX')-$beforeX-$dx) -le 1 -and $s.panFixed -eq '4') `
-        'TB-18 旋转后变成横向长图，垂直轴立即锁定，倍率不变'
+    $s=Slow-Drag $dx 100
+    Assert-True ($s.rotation -eq '1' -and $s.slideY -eq '0' -and [Math]::Abs((Number $s 'slideX')-$beforeX-$dx) -le 1) `
+        'TB-18 旋转后变成横向长图，垂直轴立即锁定'
     Message $window 0x0100 0x45
     $s=Wait-State {param($v) $v.rotation -eq '0' -and $v.viewSettled -eq '1'} '右旋动画没有稳定完成'
     Test-RapidPan
-    # 打开浮层和滑块捕获后经过生产失焦消息，关闭浮层、释放手势并刷新。
-    $s=Open-PanPopover
-    $x=[int](Number $s 'panTrackX'); $y=[int]((Number $s 'panTrackY')+(Number $s 'panTrackH')/2)
+    # 按下后失焦：释放手势，之后的移动不再拖图片。
+    $s=Read-State; $x=[int]((Number $s 'width')/2); $y=[int]((Number $s 'height')/2)
     Message $window 0x0201 1 (($x -band 65535) -bor ($y -shl 16))
     Message $window 0x0008 0
-    $s=Wait-State {param($v) $v.panPopover -eq '0' -and $v.imageDragging -eq '0'} '失焦后浮层或拖拽状态未释放'
+    $s=Wait-State {param($v) $v.imageDragging -eq '0'} '失焦后拖拽状态未释放'
     $before=Number $s 'slideY'
     Message $window 0x0200 1 (($x -band 65535) -bor (($y-100) -shl 16))
     Start-Sleep -Milliseconds 100; $s=Read-State
-    Assert-True ((Number $s 'slideY') -eq $before -and $s.panPopover -eq '0') 'TB-23 失焦后刷新浮层并释放捕获，无残留拖拽'
-    $s=Set-Pan 11; $s=Set-Option 24 2 356
-    Stop-Viewer; $s=Start-Viewer $tall
-    Assert-True ($s.panMode -eq '1' -and $s.panFixed -eq '11' -and $s.panSensitivity -eq '2') `
-        'TB-20 模式、十二档倍率与独立灵敏度跨进程保存，Shift 临时状态不保存'
+    Assert-True ((Number $s 'slideY') -eq $before) 'TB-23 失焦后释放捕获，无残留拖拽'
     $s=Set-Option 19 1 330
-    $s=Set-Pan 7
     Start-Sleep -Milliseconds 300
     $s=Read-State
-    $before=Number $s 'readerOffset'; $s=Pan-Drag 0 -50
-    Assert-True ([Math]::Abs((Number $s 'readerOffset')-$before-100) -le 2) ("连续阅读也使用同一套固定拖拽倍率：$before → $($s.readerOffset)")
+    $before=Number $s 'readerOffset'; $s=Slow-Drag 0 -50
+    Assert-True ([Math]::Abs((Number $s 'readerOffset')-$before-50) -le 2) ("连续阅读慢拖同样严格 1:1：$before → $($s.readerOffset)")
     Stop-Viewer
     Write-Host ("拖拽真实窗口回归通过：$script:passed 项")
 }
@@ -940,7 +1143,7 @@ function Inertia-Flick([int]$Flags=1,[int]$Step=20,[int]$Delay=20,[int]$Pause=0,
         if($CaptureBeforeRelease -and $i -eq 6) {
             # GDI 读屏可能超过松手采样的 80ms 间隔，提前采样后再继续两步真实拖动。
             $pixelTimer=[Diagnostics.Stopwatch]::StartNew()
-            $script:beforeReleasePixel=Screen-Pixel $x 180 $true
+            $script:beforeReleaseRedBottom=Screen-RedBottom $x $true
             $pixelTimer.Stop(); Write-Host ("读屏耗时 $($pixelTimer.ElapsedMilliseconds) ms，随后继续两步拖动再释放")
         }
         if($MidShift -and $i -eq 5) {
@@ -961,59 +1164,43 @@ function Inertia-Flick([int]$Flags=1,[int]$Step=20,[int]$Delay=20,[int]$Pause=0,
 }
 
 function Test-Inertia {
-    $s=Read-State
-    Assert-True ($s.ContainsKey('inertiaEnabled') -and $s.inertiaEnabled -eq '0' -and $s.inertiaSensitivity -eq '4') `
-        '惯性默认关闭且灵敏度为第五档，旧拖拽功能不变'
     $s=Set-Option 12 0 323
     $s=Set-Option 22 0 333
-    $s=Set-Pan 4
-    $beforeY=Number $s 'slideY'; $s=Inertia-Flick 1 20 20 0 20
-    Assert-True ([Math]::Abs((Number $s 'inertiaReleaseY')-$beforeY+180) -le 1) '松手坐标补齐最后合并增量，不丢失最后位置'
-    $release=Number $s 'inertiaReleaseY'; Start-Sleep -Milliseconds 400; $s=Read-State
-    Assert-True ($s.inertiaActive -eq '0' -and (Number $s 'slideY') -eq $release) '默认关闭时快拖松手即停，不改变旧行为'
-    $s=Set-Option 25 1 362
-    $results=[Collections.Generic.List[object]]::new()
-    for($level=0;$level -lt 20;$level++) {
-        $s=Set-Option 26 $level 363
-        $s=Set-Option 22 0 333
-        $starts=[int]$s.inertiaStarts
-        $s=Inertia-Flick
-        Assert-True ([int]$s.inertiaStarts -gt $starts -and $s.slideX -eq '0') ("惯性第 $($level+1) 档快拖后实际启动，未溢出的 X 轴仍锁定")
-        $s=Wait-State {param($v) $v.inertiaActive -eq '0'} '惯性没有在有限时间内停止'
-        $distance=(Number $s 'inertiaReleaseY')-(Number $s 'slideY')
-        $seconds=(Number $s 'inertiaDuration')
-        $velocity=-(Number $s 'inertiaVY')
-        Assert-True ($distance -gt 20 -and [Math]::Abs($distance-$velocity*$seconds/3) -le 2) `
-            ("惯性第 $($level+1) 档终点符合减速曲线，松手后额外移动 $distance px，不重复乘拖拽倍率")
-        $results.Add([pscustomobject]@{档位=$level+1;时长=$seconds;松手速度=$velocity;滑行距离=$distance})
-    }
-    $results | Export-Csv -LiteralPath (Join-Path $evidence '惯性二十档实际位移.csv') -NoTypeInformation -Encoding utf8BOM
-    foreach($mode in @(-1,8)) {
-        $s=Set-Pan $mode
-        $s=Set-Option 22 0 333
-        $starts=[int]$s.inertiaStarts; $s=Inertia-Flick
-        Assert-True ([int]$s.inertiaStarts -gt $starts) ("拖拽模式 $mode 与松手惯性可独立配合")
-        $s=Wait-State {param($v) $v.inertiaActive -eq '0'} '独立拖拽模式惯性未停止'
-        $distance=(Number $s 'inertiaReleaseY')-(Number $s 'slideY')
-        Assert-True ([Math]::Abs($distance+(Number $s 'inertiaVY')*(Number $s 'inertiaDuration')/3) -le 2) `
-            ("拖拽模式 $mode 的松手距离不重复叠乘倍率")
-    }
-    $s=Set-Pan 11
-    $starts=[int]$s.inertiaStarts; $s=Inertia-Flick 1 1 40
-    Assert-True ([int]$s.inertiaStarts -eq $starts) '固定 9× 的慢拖不会被图片速度误判成甩动'
-    $s=Set-Pan 4
+    $s=Move-SlideY 0
+    $beforeY=Number $s 'slideY'; $starts=[int]$s.inertiaStarts; $s=Inertia-Flick 1 20 20 0 20
+    Assert-True ($beforeY-(Number $s 'inertiaReleaseY') -ge 179) '松手坐标补齐最后合并增量，快拖自动加速不丢位移'
+    Assert-True ([int]$s.inertiaStarts -gt $starts -and $s.slideX -eq '0') '无需任何设置，快速甩一下松手即滑行；未溢出的 X 轴仍锁定'
+    $s=Wait-State {param($v) $v.inertiaActive -eq '0'} '惯性没有在有限时间内停止'
+    $distance=(Number $s 'inertiaReleaseY')-(Number $s 'slideY')
+    $seconds=(Number $s 'inertiaDuration')
+    $velocity=-(Number $s 'inertiaVY')
+    Assert-True ($distance -gt 0 -and $velocity*96/[double]$s.dpi -ge 240 -and
+        [Math]::Abs($seconds-0.78) -lt 0.00001 -and [Math]::Abs($distance-$velocity*$seconds/3) -le 2) `
+        ("惯性终点符合减速曲线，固定时长 0.78s：位移=$distance px，速度=$velocity px/s，时长=$seconds s")
     $s=Set-Option 22 0 333
     $starts=[int]$s.inertiaStarts; $s=Inertia-Flick 1 1 40 0 0 20
     Assert-True ([int]$s.inertiaStarts -eq $starts) '长图锁定 X 轴的快速横移不会让慢速 Y 轴误触惯性'
     $s=Set-Option 22 0 333
+    # 从顶端起甩。自动加速下快甩一次就能拖过好几百像素，所以惯性专项的长图红带做到 1500 行高，
+    # 保证松手前还读得到红带下沿，才能核验「惯性真画出来了」。
+    # slideY=0 是图片垂直居中，不是顶端；顶端对齐是 +(显示高-视口高)/2。
+    $s=Read-State
+    $topSlide=[int][Math]::Floor(((Number $s 'bottom')-(Number $s 'top')-(Number $s 'height'))/2)
+    $s=Move-SlideY $topSlide
     $starts=[int]$s.inertiaStarts
     $s=Inertia-Flick 1 20 20 0 0 0 $false $false $true
     Assert-True ([int]$s.inertiaStarts -gt $starts) '像素核验手势松手后确实启动惯性，读屏不替代拖动采样'
+    $releaseSlideY=Number $s 'inertiaReleaseY'
     $s=Wait-State {param($v) $v.inertiaActive -eq '0'} '像素核验前惯性未结束'
-    $afterPixel=Screen-Pixel ([int]((Number $s 'width')/2)) 180
-    Assert-True ($script:beforeReleasePixel.R -gt 220 -and $script:beforeReleasePixel.G -lt 30 -and
-        [Math]::Abs($afterPixel.R-$afterPixel.G) -lt 5 -and $afterPixel.G -gt 150) `
-        ("真实屏幕像素从红色标记变为灰色，验证松手惯性确实绘制而非只更新状态：$($script:beforeReleasePixel) → $afterPixel")
+    $afterRedBottom=Screen-RedBottom ([int]((Number $s 'width')/2))
+    # 惯性停下后按状态算红带下沿应在哪（图片顶 + 红带行数 × 缩放），和真实屏幕对比：
+    # 惯性若只改了状态没画出来，屏幕上的下沿会停在旧位置，对不上。
+    $inertiaPixels=$releaseSlideY-(Number $s 'slideY')
+    $expectedRedBottom=[int][Math]::Round((Number $s 'top')+1500*(Number $s 'zoomExact'))-1
+    Assert-True ($script:beforeReleaseRedBottom -ge 0 -and $inertiaPixels -gt 20 -and
+        $afterRedBottom -ge 0 -and $afterRedBottom -lt (Number $s 'height')-2 -and
+        [Math]::Abs($afterRedBottom-$expectedRedBottom) -le 3) `
+        ("真实屏幕上红带下沿落在惯性终点算出的位置，验证松手惯性确实绘制而非只更新状态：松手前 $($script:beforeReleaseRedBottom)，停下后 $afterRedBottom（应为 $expectedRedBottom），惯性滑行 $inertiaPixels px")
     Save-ClientEvidence $window '惯性停止后实际画面.png'
     foreach($kind in @('slow','pause','precision','midShift','finalSlow')) {
         $s=Set-Option 22 0 333
@@ -1067,10 +1254,8 @@ function Test-Inertia {
     }
     # 在底边前 200px 开始快拖，释放后仍有约40px可走，应触边即停且不回弹。
     $s=Set-Option 22 0 333
-    $s=Set-Option 25 0 362
     $limit=[Math]::Floor(((Number $s 'bottom')-(Number $s 'top')-(Number $s 'height'))/2)
-    $s=Pan-Drag 0 ([int](-$limit+200-(Number $s 'slideY')))
-    $s=Set-Option 25 1 362
+    $s=Move-SlideY ([int](-$limit+200))
     $s=Inertia-Flick
     $s=Wait-State {param($v) $v.inertiaActive -eq '0'} '触边后惯性没有停止'
     Assert-True ([Math]::Abs((Number $s 'bottom')-(Number $s 'height')) -le 1 -and $s.slideX -eq '0') '惯性到图像底边立即停止，不露空、不越界'
@@ -1078,14 +1263,10 @@ function Test-Inertia {
     Assert-True ((Number $s 'slideY') -eq $edge) '惯性触边后不回弹、不抖动'
     $starts=[int]$s.inertiaStarts; $s=Inertia-Flick
     Assert-True ([int]$s.inertiaStarts -eq $starts) '已经触边的持续拖动不会产生虚假释放速度'
-    $s=Set-Option 26 6 363
     Stop-Viewer; $s=Start-Viewer $tall
-    Assert-True ($s.inertiaEnabled -eq '1' -and $s.inertiaSensitivity -eq '6' -and $s.inertiaActive -eq '0') `
-        '惯性开关与独立灵敏度跨进程保留，运行中动画不持久化'
     $s=Set-Option 12 0 323
     $s=Set-Option 22 0 333
     $s=Set-Option 19 1 330
-    $s=Set-Pan 4
     $starts=[int]$s.inertiaStarts; $s=Inertia-Flick
     Assert-True ([int]$s.inertiaStarts -gt $starts) '连续阅读也能启动相同惯性策略'
     $s=Wait-State {param($v) $v.inertiaActive -eq '0'} '连续阅读惯性未结束'
@@ -1098,11 +1279,10 @@ function Test-ReaderPan {
     $s=Set-Option 12 0 323
     $s=Set-Option 13 1 324
     $s=Set-Option 19 1 330
-    $s=Set-Pan 7
     Start-Sleep -Milliseconds 300
     $s=Read-State; $before=Number $s 'readerOffset'
-    $s=Pan-Drag 0 -50
-    Assert-True ([Math]::Abs((Number $s 'readerOffset')-$before-100) -le 2) `
+    $s=Slow-Drag 0 -50
+    Assert-True ([Math]::Abs((Number $s 'readerOffset')-$before-50) -le 2) `
         ("阅读拖拽：$before → $($s.readerOffset)，增量 $($s.panDeltaY)，调用 $($s.panMoves)，锚点 $($s.readerAnchor)，脏 $($s.readerDirty)")
     Stop-Viewer
 }
@@ -1130,10 +1310,63 @@ function Open-ShortcutSettings {
     $settings=[IntPtr]::Zero; $deadline=[DateTime]::UtcNow.AddSeconds(5)
     do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
     while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
-    if($settings -eq [IntPtr]::Zero) {throw '快捷键审计窗口未打开'}
+    if($settings -eq [IntPtr]::Zero) {
+        # 偶发（全量闸门里约百分之一）：先把现场记下来，再多等 10 秒区分「晚开」和「根本没开」，结论仍然判失败。
+        $windows=[ViewingRegressionNative]::ListWindows([uint32]$process.Id)
+        $late=[Diagnostics.Stopwatch]::StartNew()
+        do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
+        while($settings -eq [IntPtr]::Zero -and $late.ElapsedMilliseconds -lt 10000)
+        $state=Read-State
+        $detail="超时时进程窗口：$windows；状态 loading=$($state.loading) openAnimating=$($state.openAnimating) viewSettled=$($state.viewSettled)；设置路径 请求=$($state.settingRequests) 新开=$($state.settingLaunches) 激活旧窗=$($state.settingActivations) 线程=$($state.settingThreads) 运行中=$($state.settingWorking) 有窗口=$($state.settingHwnd)"
+        if($settings -ne [IntPtr]::Zero) {throw "快捷键审计窗口晚开：超时 5 秒后又过 $($late.ElapsedMilliseconds) ms 才出现。$detail"}
+        throw "快捷键审计窗口未打开（再等 10 秒也没有）。$detail"
+    }
     $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
     Click $settings ([int](387*$scale)) ([int](26*$scale))
     return $settings
+}
+
+# 工具栏悬停提示：0.5 秒后才出现、5 秒自动消失、按下就收起（维护者反馈「一直存在不消失」）。
+# 只发 WM_MOUSEMOVE / 按键消息给本窗口，不动真实鼠标。
+function Test-ToolbarTooltip {
+    function Hover([int]$X,[int]$Y) { Message $window 0x0200 0 (($X -band 65535) -bor ($Y -shl 16)) }
+    $s=Read-State; $x=[int]$s.rotateLeftX; $y=[int]$s.rotateLeftY
+    Hover 20 20; Start-Sleep -Milliseconds 800          # 先离开工具栏，清掉「紧接着」的快速重现
+    $clock=[Diagnostics.Stopwatch]::StartNew(); Hover $x $y
+    Start-Sleep -Milliseconds 200; $early=Read-State
+    Assert-True ($early.tooltipVisible -eq '0') ("悬停 $($clock.ElapsedMilliseconds) ms 时提示还不出现")
+    $shown=Wait-State {param($v) $v.tooltipVisible -eq '1'} '悬停后提示没有出现'
+    $appearMs=$clock.ElapsedMilliseconds
+    Assert-True ($appearMs -ge 450 -and $appearMs -lt 1500) ("悬停约半秒后出现提示：$appearMs ms")
+    $deadline=[DateTime]::UtcNow.AddSeconds(8)
+    do { Start-Sleep -Milliseconds 100; $v=Read-State } while($v.tooltipVisible -eq '1' -and [DateTime]::UtcNow -lt $deadline)
+    $hideMs=$clock.ElapsedMilliseconds
+    Assert-True ($v.tooltipVisible -eq '0' -and $hideMs -ge 5000 -and $hideMs -lt 7000) ("提示显示约 5 秒后自动消失：$hideMs ms")
+    Hover 20 20; Start-Sleep -Milliseconds 800; Hover $x $y
+    $null=Wait-State {param($v) $v.tooltipVisible -eq '1'} '重新悬停后提示没有出现'
+    Message $window 0x0201 1 (($x -band 65535) -bor ($y -shl 16))
+    Message $window 0x0202 0 (($x -band 65535) -bor ($y -shl 16))
+    Start-Sleep -Milliseconds 150; Hover $x $y; Start-Sleep -Milliseconds 700
+    $after=Read-State
+    Assert-True ($after.tooltipVisible -eq '0') '点了按钮之后提示立即收起，光标不离开就不再出现'
+    Hover 20 20
+}
+
+# 关掉设置马上再开：窗口销毁后设置线程还要写设置文件，这段时间里 isWorking 仍为真，
+# 旧版本会去「激活」已经不存在的窗口，请求直接丢掉（全量闸门里偶发、单独跑抓不到）。
+function Test-SettingsReopen {
+    for($round=0;$round -lt 10;$round++) {
+        $settings=Open-ShortcutSettings
+        Message $settings 0x0010
+        Command 1010   # 不等，立刻再开
+        $deadline=[DateTime]::UtcNow.AddSeconds(5); $again=[IntPtr]::Zero
+        do {$again=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); if($again -ne [IntPtr]::Zero -and $again -ne $settings){break}; Start-Sleep -Milliseconds 50}
+        while([DateTime]::UtcNow -lt $deadline)
+        $st=Read-State
+        Assert-True ($again -ne [IntPtr]::Zero -and $again -ne $settings) ("关掉设置立刻再开第 $round 次仍能打开（延后重开 $($st['settingDeferred']) 次）")
+        Message $again 0x0010
+        $done=Wait-State {param($v) $v['settingWorking'] -ne '1'} '设置线程未在关闭后收尾'
+    }
 }
 
 function Test-ShortcutAudit {
@@ -1148,11 +1381,11 @@ function Test-ShortcutAudit {
         if($name -and $name -ne 'Count') {$actionNumbers[$name]=$number; $number++}
     }
     $rows=@([regex]::Matches($settingSource,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
-    Assert-True ($rows.Count -eq 35 -and $actionNumbers.Count -eq 35 -and (@($rows | Select-Object -Unique).Count -eq 35)) '快捷键审计清单覆盖全部生产界面动作且无重复'
+    Assert-True ($rows.Count -eq 37 -and $actionNumbers.Count -eq 37 -and (@($rows | Select-Object -Unique).Count -eq 37)) '快捷键审计清单覆盖全部生产界面动作且无重复'
     for($bindingIndex=0;$bindingIndex -lt $rows.Count;$bindingIndex++) {
         $settings=Open-ShortcutSettings
         $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-        $natural=52+288+40*$bindingIndex+20
+        $natural=52+330+40*$bindingIndex+20
         $steps=[Math]::Max(0,[int][Math]::Ceiling(($natural-500)/72.0))
         for($step=0;$step -lt $steps;$step++) {Message $settings 0x020A 4287102976}
         $cy=[int](($natural-$steps*72)*$scale)
@@ -1176,12 +1409,11 @@ function Test-ShortcutAudit {
     # 恢复默认必须重新提供 F1/F3 等入口；后续使用固定菜单命令不依赖改绑。
     $settings=Open-ShortcutSettings
     $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](494*$scale)) ([int](274*$scale))
+    Click $settings ([int](494*$scale)) ([int](316*$scale))
     Message $settings 0x0010; Start-Sleep -Milliseconds 200
     $s=Read-State
     Assert-True ($s.binding27 -eq '114' -and $s.wheel0 -eq '0' -and $s.wheel1 -eq '1' -and $s.wheel2 -eq '2') '快捷键页恢复默认同时还原键盘与滚轮'
-    $s=Set-Pan 11
-    for($modifier=0;$modifier -lt 3;$modifier++) {
+    for($modifier=0;$modifier -lt 4;$modifier++) {
         for($wheelChoice=0;$wheelChoice -lt 4;$wheelChoice++) {
             $settings=Open-ShortcutSettings
             $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
@@ -1198,8 +1430,8 @@ function Test-ShortcutAudit {
             $before=$s
             $x=[int]((Number $s 'width')/2); $y=[int]((Number $s 'height')/2)
             Message $window 0x0200 0 (($x -band 65535) -bor ($y -shl 16))
-            $flags=@(0,8,4)[$modifier]
-            Message $window 0x020A (7864320 -bor $flags)
+            $flags=@(0,8,4,0)[$modifier]
+            if($modifier -eq 3){Invoke-AltWheel 120}else{Message $window 0x020A (7864320 -bor $flags)}
             Start-Sleep -Milliseconds 350; $s=Read-State
             $panStep=[Math]::Floor(((Number $before 'width')+(Number $before 'height'))/16)
             $worked=switch($wheelChoice) {
@@ -1208,8 +1440,8 @@ function Test-ShortcutAudit {
                 2 {[Math]::Abs((Number $s 'slideX')-(Number $before 'slideX')-$panStep) -le 2}
                 3 {$s.image -ne $before.image}
             }
-            Assert-True ([bool]$worked -and $s.panMode -eq '1' -and $s.panFixed -eq '11') `
-                ("TB-13/14/22 滚轮组合 $modifier 的动作 $wheelChoice 实际生效，不受 9× 拖拽或 Shift 精细模式影响")
+            Assert-True ([bool]$worked) `
+                ("TB-13/14/22 滚轮组合 $modifier 的动作 $wheelChoice 实际生效，不受拖动加速或 Shift 精细模式影响")
             $report.Add([pscustomobject]@{类型='滚轮';项目=$modifier;选项=$wheelChoice;改绑重启='通过';清空重启='不适用';行为='通过'})
         }
     }
@@ -1218,12 +1450,120 @@ function Test-ShortcutAudit {
     Write-Host ("快捷键／滚轮设置审计通过：$script:passed 项断言；动作行为由单独用例验证。")
 }
 
+
+function Move-SettingPointer([IntPtr]$Target,[double]$Scale,[int]$X,[int]$Y) {
+    $p=New-Object ViewingRegressionNative+POINT
+    $p.X=[int]($X*$Scale);$p.Y=[int]($Y*$Scale)
+    [void][ViewingRegressionNative]::ClientToScreen($Target,[ref]$p)
+    [void][ViewingRegressionNative]::SetCursorPos($p.X,$p.Y)
+    Start-Sleep -Milliseconds 100
+}
+function Read-ScrollPixels([IntPtr]$Target) {
+    $r=New-Object ViewingRegressionNative+RECT;$o=New-Object ViewingRegressionNative+POINT
+    [void][ViewingRegressionNative]::GetClientRect($Target,[ref]$r)
+    [void][ViewingRegressionNative]::ClientToScreen($Target,[ref]$o)
+    $scale=$r.Right/620.0
+    $b=[Drawing.Bitmap]::new($r.Right,$r.Bottom);$g=[Drawing.Graphics]::FromImage($b)
+    try {
+        $g.CopyFromScreen($o.X,$o.Y,0,0,$b.Size)
+        $ys=@();$color=0
+        # 仅沿实际滑块中心扫描，覆盖修复前后的浅/深色三态；不靠探针自报成功。
+        for($y=[int](58*$scale);$y -lt [int](614*$scale);$y++) {
+            $c=$b.GetPixel([int](612*$scale),$y);$rgb=$c.ToArgb() -band 0xffffff
+            if($rgb -in @(0x777777,0x555555,0x333333,0x999999,0xbbbbbb,0xdddddd,0x006aa4,0x4cc2ff)){$ys+=,$y;$color=$rgb}
+        }
+        return @{Top=if($ys.Count){$ys[0]/$scale}else{-1};Bottom=if($ys.Count){($ys[-1]+1)/$scale}else{-1};Color=$color;Scale=$scale;
+            Background=($b.GetPixel([int](10*$scale),[int](100*$scale)).ToArgb() -band 0xffffff);
+            Card=($b.GetPixel([int](24*$scale),[int](100*$scale)).ToArgb() -band 0xffffff)}
+    } finally {$g.Dispose();$b.Dispose()}
+}
+function Test-SettingsScroll {
+    Message $window 0x0100 0x70
+    $deadline=[DateTime]::UtcNow.AddSeconds(5)
+    do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd');Start-Sleep -Milliseconds 50}
+    while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
+    Assert-True ($settings -ne [IntPtr]::Zero) '设置滚动专项打开真实窗口'
+    [ViewingRegressionNative]::Activate($settings)
+    try {
+        foreach($mode in @(1,2)) {foreach($language in @(0,1,2)) {
+            $p=Read-ScrollPixels $settings;$scale=$p.Scale
+            Click $settings ([int](77*$scale)) ([int](26*$scale))
+            for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
+            Click $settings ([int]((176+135*($mode+0.5))*$scale)) ([int](335*$scale))
+            Click $settings ([int]((176+135*($language+0.5))*$scale)) ([int](383*$scale))
+            foreach($tab in @(0,2)) {
+                Click $settings ([int]((77+155*$tab)*$scale)) ([int](26*$scale))
+                for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
+                Move-SettingPointer $settings $scale 580 100
+                $start=Read-ScrollPixels $settings
+                Assert-True ($start.Top -ge 58 -and $start.Top -le 60) "主题$mode/语言$language/页$tab 滑块在轨道顶部"
+                $grip=[int](($start.Top+$start.Bottom)/2)
+                Move-SettingPointer $settings $scale 612 $grip
+                $hover=Read-ScrollPixels $settings
+                [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                try {
+                    Start-Sleep -Milliseconds 100
+                    $down=Read-ScrollPixels $settings
+                    Assert-True ([Math]::Abs($down.Top-$start.Top) -le 1) '按住滑块不跳动'
+                    Move-SettingPointer $settings $scale 612 ($grip+90)
+                    $moved=Read-ScrollPixels $settings
+                    Assert-True ($moved.Top -gt $start.Top+75) '按住移动立即滚动，无需等松键'
+                    Assert-True ($start.Color -ne $hover.Color -and $hover.Color -ne $down.Color) '滚动条普通/悬停/按下三态真实像素不同'
+                    Move-SettingPointer $settings $scale 580 ($grip+90)
+                    $side=Read-ScrollPixels $settings
+                    Assert-True ([Math]::Abs($side.Top-$moved.Top) -le 1) '横向拖离滚动条仍保持捕获且不跳动'
+                } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+                Move-SettingPointer $settings $scale 580 100
+                $released=Read-ScrollPixels $settings
+                Assert-True ([Math]::Abs($released.Top-$moved.Top) -le 1) '松键后移动不再滚动'
+                $expectedBg=if($mode -eq 1){0xededed}else{0x1c1c1c}
+                Assert-True ($released.Background -eq $expectedBg) '设置页实际绘制中性浅/深色背景'
+                # 回到顶部后，点远端轨道只翻一页，不跳到点击位置。
+                for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
+                Click $settings ([int](612*$scale)) ([int](610*$scale));Start-Sleep -Milliseconds 100
+                $page=Read-ScrollPixels $settings
+                Assert-True ($page.Top -gt 58 -and $page.Bottom -lt 612) '点击轨道按页前进'
+                Save-ClientEvidence $settings ("设置滚动-主题$mode-语言$language-页$tab.png")
+                $grip=[int](($page.Top+$page.Bottom)/2)
+                Move-SettingPointer $settings $scale 612 $grip
+                [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                try {
+                    Message $settings 0x001F # WM_CANCELMODE，检验捕获取消及随后的松键隔离。
+                    Move-SettingPointer $settings $scale 612 ($grip+70)
+                    $cancel=Read-ScrollPixels $settings
+                    Assert-True ([Math]::Abs($cancel.Top-$page.Top) -le 1) '取消捕获后继续移动不改滚动位置'
+                } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+                if($mode -eq 1 -and $language -eq 0) {
+                    Move-SettingPointer $settings $scale 612 $grip
+                    [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                    try {
+                        Move-SettingPointer $settings $scale 660 640
+                        $end=Read-ScrollPixels $settings
+                        Assert-True ($end.Bottom -ge 612 -and $end.Bottom -le 614) '捕获拖出窗口右下仍能到达底部'
+                        Move-SettingPointer $settings $scale -10 0
+                        $top=Read-ScrollPixels $settings
+                        Assert-True ($top.Top -ge 58 -and $top.Top -le 60) '捕获拖出窗口左上仍能回到顶部'
+                    } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+                }
+            }
+        }}
+        Click $settings ([int](542*$scale)) ([int](26*$scale));Move-SettingPointer $settings $scale 612 100
+        $about=Read-ScrollPixels $settings
+        Assert-True ($about.Top -eq -1) '无溢出的关于页不绘制滚动条'
+        Write-Host "设置滚动与主题专项通过：$script:passed 项"
+    } finally {Message $settings 0x0010}
+}
+
 function Test-SettingsAudit {
-    $counts=@(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,20,2,20)
+    Command 1505
+    $s=Wait-State {param($v) $v.slideshowSeconds -eq '15'} '幻灯片15秒选项未生效'
+    Stop-Viewer;$s=Start-Viewer $paths[0]
+    Assert-True ($s.slideshowSeconds -eq '15') '幻灯片间隔退出重启后保留'
+    $counts=@(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,3,20,2,2,2,3)
     $fields=@('settingSwitchAnimation','settingTheme','settingLanguage','settingRightClick',
         'pref325','pref259','pref258','pref261','pref263','pref262','pref264','pref265',
         'pref323','pref324','pref322','pref326','pref327','pref328','pref329','pref330',
-        'pref331','pref332','pref333','pref334','pref356','pref362','pref363')
+        'pref331','pref332','pref333','pref334','pref266','pref267','pref268','pref269','pref336','pref337')
     $checks=@('settingRotateAnimation','settingZoomAnimation','settingDeleteConfirm','settingColor',
         'settingActualPreferred','settingRememberMonitor')
     $report=[Collections.Generic.List[object]]::new()
@@ -1398,7 +1738,7 @@ try {
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     try {
         $graphics.Clear([Drawing.Color]::Silver)
-        $graphics.FillRectangle([Drawing.Brushes]::Red,0,0,300,$(if($InertiaOnly){400}else{200}))
+        $graphics.FillRectangle([Drawing.Brushes]::Red,0,0,300,$(if($InertiaOnly){1500}else{200}))
         $graphics.FillRectangle([Drawing.Brushes]::Blue,0,5800,300,200)
         $bitmap.Save($tall,[Drawing.Imaging.ImageFormat]::Png)
     } finally { $graphics.Dispose(); $bitmap.Dispose() }
@@ -1414,8 +1754,12 @@ try {
     if ($SettingsDpiOnly) {$env:YEIMAGEVIEWER_TEST_REGISTRY_SANDBOX=$registrySandbox}
 
     $s = Start-Viewer $paths[0]
+    if ($FeedbackWindowOnly) {Test-FeedbackWindow;return}
+    if ($FeedbackInputOnly) {Test-FeedbackInput;return}
+    if ($ViewPolicyOnly) {Test-ViewPolicy;return}
     if ($PsdDockOnly -or $PsdDockDataOnly) {Test-PsdDock;return}
     if ($SettingsDpiOnly) {Test-AssociationDpi; return}
+    if ($SettingsScrollOnly) {Test-SettingsScroll; return}
     if ($PanOnly) {Stop-Viewer; $s=Start-Viewer $tall; Test-Pan; return}
     if ($KeyboardPanOnly -or $KeyboardSmoothOnly -or $DefaultWheelOnly) {
         Stop-Viewer
@@ -1430,36 +1774,30 @@ try {
     if ($ReaderWheelOnly) {Test-ReaderWheel; return}
     if ($ReaderPanOnly) {Stop-Viewer; $s=Start-Viewer $tall; Test-ReaderPan; return}
     if ($RapidPanOnly) {Stop-Viewer; $s=Start-Viewer $tall; Test-RapidPan; return}
-    if ($ResidualPanOnly) {
-        Stop-Viewer; $s=Start-Viewer $tall
-        $s=Set-Option 12 0 323; $s=Set-Option 22 0 333
-        $s=Set-Pan 4; $s=Pan-Drag 0 (-[int](Number $s 'slideY'))
-        Test-ResidualPan; return
-    }
-    if ($PanVisualOnly) {Stop-Viewer; $s=Start-Viewer $tall; Test-PanVisual; return}
     if ($InertiaOnly) {Stop-Viewer; $s=Start-Viewer $tall; Test-Inertia; return}
     if ($InertiaAxesOnly) {
         Stop-Viewer; $s=Start-Viewer $tall
-        $s=Set-Option 12 0 323; $s=Set-Option 22 0 333; $s=Set-Pan 4; $s=Set-Option 25 1 362
+        $s=Set-Option 12 0 323; $s=Set-Option 22 0 333
         $starts=[int]$s.inertiaStarts; $s=Inertia-Flick 1 1 40 0 0 20
         Assert-True ([int]$s.inertiaStarts -eq $starts) '锁定轴横移不贡献慢速纵向的甩动速度'
         return
     }
     if ($InertiaDecelerationOnly) {
         Stop-Viewer; $s=Start-Viewer $tall
-        $s=Set-Option 12 0 323; $s=Set-Option 22 0 333; $s=Set-Pan 4; $s=Set-Option 25 1 362
+        $s=Set-Option 12 0 323; $s=Set-Option 22 0 333
         $starts=[int]$s.inertiaStarts; $s=Inertia-Flick 1 60 20 0 0 0 $false $true
         Assert-True ([int]$s.inertiaStarts -eq $starts) '最后明确减速的手势不被之前的快速历史误判为甩动'
         return
     }
     if ($InertiaPrecisionOnly) {
         Stop-Viewer; $s=Start-Viewer $tall
-        $s=Set-Option 12 0 323; $s=Set-Option 22 0 333; $s=Set-Pan 4; $s=Set-Option 25 1 362
+        $s=Set-Option 12 0 323; $s=Set-Option 22 0 333
         $starts=[int]$s.inertiaStarts; $s=Inertia-Flick 1 20 20 0 0 0 $true
         Assert-True ([int]$s.inertiaStarts -eq $starts) '中途按键不能使已使用 Shift 的精细手势误触惯性'
         return
     }
-    if ($ShortcutAuditOnly) {Test-ShortcutAudit; return}
+    if ($ShortcutAuditOnly) {Test-SettingsReopen; Test-ShortcutAudit; return}
+    if ($TooltipOnly) {Test-ToolbarTooltip; return}
     if ($ActualSizeOnly) {
         Stop-Viewer
         $bigFolder=Join-Path $testRoot 'big-pages'
@@ -1479,7 +1817,7 @@ try {
     $s = Set-Option 14 1 322
     Message $window 0x0100 0x27
     $s = Wait-State {param($v) $v.image -eq '2' -and $v.loading -eq '0' -and $v.viewSettled -eq '1'} '锁定后的下一张未加载或观看动画未完成'
-    $expected = Expected-FitPercent (Number $s 'width') (Number $s 'height') 800 1200
+    $expected = Expected-FitPercent (Number $s 'width') (Number $s 'height') 800 1200 -Immersive
     Assert-True ($s.shape -eq '1' -and [Math]::Abs((Number $s 'zoom')-$expected) -le 1) '切图保持沉浸和适应窗口，按新分辨率计算比例'
     Message $window 0x0100 0x26
     Message $window 0x0101 0x26
@@ -1488,7 +1826,7 @@ try {
     Assert-True ((Number $larger 'zoom') -gt $expected) '手动放大当前图片可用'
     Message $window 0x0100 0x27
     $s = Wait-State {param($v) $v.image -eq '3' -and $v.loading -eq '0' -and $v.viewSettled -eq '1'} '切图未恢复锁定规则或观看动画未完成'
-    $expected = Expected-FitPercent (Number $s 'width') (Number $s 'height') 1200 900
+    $expected = Expected-FitPercent (Number $s 'width') (Number $s 'height') 1200 900 -Immersive
     Assert-True ([Math]::Abs((Number $s 'zoom')-$expected) -le 1) '临时缩放不会污染下一张的锁定规则'
     $s = Set-Option 12 2 323
     # 设置线程先写配置；主渲染线程随后才消费形态变更，不能把配置值当成窗口完成。
@@ -1520,25 +1858,18 @@ try {
     $s = Start-Viewer $tall
     $s = Set-Option 22 0 333
     $s = Set-Option 23 1 334
-    $s = Set-Pan 8
-    Assert-True ($s.long -eq '1' -and $s.zoom -eq '100' -and [Math]::Abs((Number $s 'top')) -le 1) '长图原始比例 100% 从顶部开始，不按窗口宽度拉伸'
     $s = Read-State
+    Assert-True ($s.long -eq '1' -and $s.zoom -eq '100' -and [Math]::Abs((Number $s 'top')) -le 1) '长图原始比例 100% 从顶部开始，不按窗口宽度拉伸'
     $beforeTop = Number $s 'top'
-    Drag ([int]((Number $s 'width')/2)) ([int]((Number $s 'height')/2)) 30 -40
-    $after = Read-State
-    Assert-True ($after.slideX -eq '0' -and [Math]::Abs((Number $after 'top')-$beforeTop+120) -le 3) '长图斜向拖动保持水平居中，3 倍加速只增加纵向位移'
-    $s = Set-Pan 4
-    $beforeTop = Number $s 'top'
-    Drag ([int]((Number $s 'width')/2)) ([int]((Number $s 'height')/2)) 20 -40
-    $after = Read-State
-    Assert-True ($after.slideX -eq '0' -and [Math]::Abs((Number $after 'top')-$beforeTop+40) -le 3) '1 倍拖拽恢复 1:1，修改加速选项不重置当前取景'
-    $s = Set-Pan 7
-    $beforeTop = Number $s 'top'
-    Drag ([int]((Number $s 'width')/2)) ([int]((Number $s 'height')/2)) 20 -40
-    $after = Read-State
-    Assert-True ($after.slideX -eq '0' -and [Math]::Abs((Number $after 'top')-$beforeTop+80) -le 3) '2 倍拖拽产生双倍位移'
+    $after = Slow-Drag 30 -40
+    Assert-True ($after.slideX -eq '0' -and [Math]::Abs((Number $after 'top')-$beforeTop+40) -le 3) '长图斜向慢拖保持水平居中，纵向严格 1:1'
     $beforeTop = Number $after 'top'
-    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,0,0,[int]$after.width,[int]$after.height-100,0x0016)
+    # “记住上次大小”修复后可能恢复到最小窗口，不能再假定总能缩小100像素。
+    # SetWindowPos 接收外框尺寸；小窗口改为增高，保持同一取景不变量。
+    $outer=New-Object ViewingRegressionNative+RECT
+    [void][ViewingRegressionNative]::GetWindowRect($window,[ref]$outer)
+    $targetHeight=($outer.Bottom-$outer.Top)+$(if(($outer.Bottom-$outer.Top) -gt 450){-100}else{100})
+    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr]::Zero,0,0,$outer.Right-$outer.Left,$targetHeight,0x0016)
     $s = Wait-State {param($v) $v.height -ne $after.height} '长图调整窗口尺寸未生效'
     Assert-True ([Math]::Abs((Number $s 'top')-$beforeTop) -le 2 -and $s.zoom -eq '100') '窗口变高或变矮保留长图取景和原始比例，不跳回顶部'
     Message $window 0x0100 0x26

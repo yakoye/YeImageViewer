@@ -16,7 +16,14 @@ inline const std::vector<Entry>& entries(){
     static const auto all=[] {std::vector<Entry> result;std::istringstream file(COLOR_CATALOG_TSV);std::string line;
         while(std::getline(file,line)){if(line.empty()||line[0]=='#')continue;std::istringstream row(line);std::array<std::string,5> part;for(auto& p:part)std::getline(row,p,'\t');
             const auto color=ColorValue::parse(ColorLibrary::wide(part[3]));if(!color)throw std::runtime_error("catalog");
-            result.push_back({ColorLibrary::wide(part[1]),ColorLibrary::wide(part[2]),ColorLibrary::wide(part[4]),*color,part[0]=="traditional"});}return result;}();return all;
+            result.push_back({ColorLibrary::wide(part[1]),ColorLibrary::wide(part[2]),ColorLibrary::wide(part[4]),*color,part[0]=="traditional"});}
+        // 同名系列可能来自多份数据；保留组首次出现顺序及组内顺序，不删任何色卡。
+        std::vector<Entry> grouped;grouped.reserve(result.size());
+        for(const auto& entry:result){
+            if(std::any_of(grouped.begin(),grouped.end(),[&](const Entry& e){return e.traditional==entry.traditional&&e.group==entry.group;}))continue;
+            for(const auto& e:result)if(e.traditional==entry.traditional&&e.group==entry.group)grouped.push_back(e);
+        }
+        return grouped;}();return all;
 }
 inline bool contains(std::wstring haystack,std::wstring query){for(auto& c:haystack)c=towlower(c);for(auto& c:query)c=towlower(c);return haystack.find(query)!=std::wstring::npos;}
 inline std::vector<Entry> filter(bool traditional,std::wstring group,std::wstring query){std::vector<Entry> result;for(const auto& e:entries())if(e.traditional==traditional&&(group.empty()||e.group==group)&&contains(e.name+L" "+e.group+L" "+e.keywords+L" "+ColorValue::hex(e.color),query))result.push_back(e);return result;}

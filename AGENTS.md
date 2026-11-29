@@ -27,6 +27,31 @@ YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查�
 
 每次修改后必须运行 `runTests.ps1`，保证 Release x64 编译和全部已登记回归用例通过；行为变更还需手动冒烟验证受影响流程。每个已修复缺陷都必须新增能在修复前失败、修复后通过的自动化测试，并把真实复现素材保存在 `test/`（素材过大或涉及隐私时需改为最小化夹具）。
 
+## 版本号与交付流程（维护者定的规则，以后都照这个做）
+
+- **版本号用正式版本号**，例如 `1.39.1`，不再用 `-rc1`、`-rc7` 这类候选后缀。同一个版本号下反复修改、
+  编译、归档时版本号不变，靠「提交号 + 编译时间」区分每一次构建。
+- **关于页的版本号位置显示三样**：`v版本号 · 提交号前7位 · 编译时间(UTC+8)`，例如
+  `v1.39.1 · b528687 · 2026-11-28 23:30`。由 `buildRelease.ps1` 每次构建写进
+  `include/BuildStamp.generated.h`（不进仓库，只有 `src/BuildInfo.cpp` 包含它）和
+  `x64/<Configuration>/BUILDINFO.txt`，不要手改。提交号只显示前 7 位，不加任何后缀。
+- 改版本号要一起改五处（`check-source-invariants.ps1` 第七项盯着）：`main.cpp` 的
+  `appVersion`/`appVersionCode`、`.rc` 的 FileVersion/ProductVersion、两份 README 的「当前版本」、
+  `test/README.md`，以及 `runTests.ps1` 的期望值和 `verify-source-invariant-checks.ps1` 里的 Old 串。
+- **每一轮按这个顺序：修改 → 提交 → 编译 → 归档 → 测试**，测出问题就修改，再走一遍：
+  1. 修改并跑能跑的自动测试，`git commit`（归档必须能对回一次提交）。
+  2. `./buildRelease.ps1`，输出的 `Build stamp` 里的提交号应是刚才那次提交。
+  3. `./packageRelease.ps1` 打包并自动归档到本地和 NAS 两处（`scripts/archive-release.ps1`），
+     每次构建一个目录，逐文件核对大小和 SHA-256；工作区不干净或构建的提交号不是 HEAD 时拒绝打包归档：
+     - 本地 `C:\Users\color\Downloads\yakoye-release\YeImageViewer\v<版本>\v<版本>_<提交号>_<yyyyMMdd-HHmm>\`
+     - NAS `\\192.168.7.100\Downloads\yakoye-release\YeImageViewer\v<版本>\v<版本>_<提交号>_<yyyyMMdd-HHmm>\`
+  4. 归档后维护者先手动测试那份包；同时继续跑 `./run-release-tests.ps1` 等自动测试。
+  5. 每轮交付时告诉维护者：归档目录、本轮新功能该怎么手动试、测试素材放在哪里。
+- 推送到 GitHub、建 Release、回复论坛仍然要维护者明确同意后才做。
+- 真窗口测试开始前和发真实键鼠前都调 `Wait-YeViewerDesktopTestSlot`（`scripts/Wait-DesktopTestSlot.ps1`）：
+  发现别的项目的自动化测试进程，或检查那 2 秒里还有键鼠输入（有人在手测），就暂停，每 60 秒再查一次，
+  一直等到空闲再继续，不关闭也不干扰别的进程。新增会发真实输入的测试脚本也要先调它。
+
 ## 构建前提
 
 - 项目文件是 `YeImageViewer/YeImageViewer.vcxproj`，工具集为 `v145`，语言标准为 C++23，目标平台为 x64；需要安装支持 v145 工具集的 Visual Studio/Build Tools。

@@ -2,11 +2,16 @@
 #include "PickerInputPolicy.h"
 #include "PickerCore.h"
 #include "PickerPreferences.h"
+#include "PickerCoordinates.h"
 #include "CurrentColor.h"
 #include "PsdCapability.h"
 #include "ColorCatalog.h"
 
 inline void expectPickerCore() {
+    passOrFail("窗口坐标使用客户区原点且保持物理像素",PickerCoordinates::relative(470,330,400,300)==PickerCoordinates::Point{70,30});
+    passOrFail("负坐标显示器与跨屏窗口原点正确",PickerCoordinates::relative(-1820,-950,-1900,-1000)==PickerCoordinates::Point{80,50});
+    passOrFail("窗口外采样保留负相对坐标",PickerCoordinates::relative(200,150,400,300)==PickerCoordinates::Point{-200,-150});
+    passOrFail("坐标相减先扩展为64位避免溢出",PickerCoordinates::relative(INT_MAX,INT_MIN,INT_MIN,INT_MAX)==PickerCoordinates::Point{4294967295LL,-4294967295LL});
     PickerInput::State input;
     for(uint32_t key:{0x10u,0xA0u,0xA1u,uint32_t('P'),uint32_t('C'),uint32_t('E'),0x0Du,0x1Bu,0x20u,0x71u,0x74u,0x25u,0x26u,0x27u,0x28u}) {
         const auto first=input.route(key,true,true,false,false),repeat=input.route(key,true,true,false,false),up=input.route(key,false,true,false,false);
@@ -40,6 +45,16 @@ inline void expectPickerCore() {
         passOrFail("仅折叠嵌套组，后续兄弟与根层保留",collapsed.size()==5&&collapsed[3].index==6&&collapsed[4].index==8);
         if(!visibility.empty())visibility[0]=0;const auto hidden=PsdTree::rows(doc,{},visibility);
         passOrFail("父组隐藏不改子层自身标记，但有效显隐继承",hidden.size()==7&&!hidden[3].effective&&visibility[3]==1&&hidden.back().effective);
+        const auto keys=PsdTree::identities(doc);auto renamed=doc;
+        for(auto& layer:renamed.layers)if(layer.sectionType==3)layer.name=L"backend closing marker";else if(layer.group)layer.sectionType=layer.sectionType==1?2:1;
+        passOrFail("图层身份不受虚拟结束记录名称及分组展开状态影响",keys==PsdTree::identities(renamed));
+        auto duplicate=doc;for(auto& layer:duplicate.layers)if(layer.sectionType!=3)layer.name=L"相同名称/:0";
+        const auto duplicateKeys=PsdTree::identities(duplicate);std::set<std::wstring> unique;
+        for(const auto& k:duplicateKeys)if(!k.empty())unique.insert(k);
+        passOrFail("同名兄弟及不同父组的同名层身份不冲突",unique.size()==all.size());
+        auto inserted=doc;PsdLayers::Layer extra;extra.name=L"unrelated";inserted.layers.insert(inserted.layers.begin(),extra);
+        const auto shifted=PsdTree::identities(inserted);
+        passOrFail("导入增加无关根层不把显隐意图套到错误行号",std::equal(keys.begin(),keys.end(),shifted.begin()+1));
         for(int width:{200,300,520})for(int depth:{0,1,2,6,20}){
             const auto group=PsdTree::geometry(width,116,depth,true),leaf=PsdTree::geometry(width,116,depth,false);
             passOrFail("文件夹三角、缩略图、名字互不覆盖且眼睛固定列",group.disclosure.x+group.disclosure.width<=group.thumbnail.x&&group.thumbnail.x+group.thumbnail.width<group.name.x&&group.eye.x==3&&leaf.eye.x==3&&group.name.x+group.name.width<=group.type.x&&group.eye.height==34&&group.thumbnail.width==24);
@@ -75,7 +90,7 @@ inline void expectPickerCore() {
     old[ShortcutConfig::BINDING_BASE_INDEX]=ShortcutConfig::binding('X',ShortcutConfig::MODIFIER_ALT);
     old[ShortcutConfig::BINDING_BASE_INDEX+34]=0xFFFFFFFF;
     ShortcutConfig::initialize(old.data(),old.size());
-    passOrFail("v5升级保留用户快捷键及阅读滚轮，仅补无绑定取色动作",old[ShortcutConfig::VERSION_INDEX]==6 &&
+    passOrFail("v5升级保留用户快捷键及阅读滚轮，补齐新增动作",old[ShortcutConfig::VERSION_INDEX]==ShortcutConfig::STORAGE_VERSION &&
         old[ShortcutConfig::READER_WHEEL_BASE_INDEX]==static_cast<uint32_t>(ShortcutConfig::WheelAction::PanHorizontal) &&
         old[ShortcutConfig::BINDING_BASE_INDEX]==ShortcutConfig::binding('X',ShortcutConfig::MODIFIER_ALT) && old[ShortcutConfig::BINDING_BASE_INDEX+34]==0);
     passOrFail("快取格式 HEX 六位大写", format({18,171,239},Format::Hex)==L"#12ABEF");
@@ -212,6 +227,15 @@ inline void expectPickerCore() {
     {std::ofstream file(path,std::ios::trunc);file<<"YeImageViewer.ColorPicker 3\n6 21 16 1 0 0 0 extra\n";}
     passOrFail("v3拒绝额外数据",PickerPreferences::load(path)==Settings{});
     passOrFail("有效v3可恢复写入",PickerPreferences::save(path,settings)&&PickerPreferences::load(path)==settings);
+    settings.relativeSource=1;
+    passOrFail("显示器参考原点跨偏好重载保留",PickerPreferences::save(path,settings)&&PickerPreferences::load(path)==settings);
+    auto invalidOrigin=settings;invalidOrigin.relativeSource=2;
+    passOrFail("非法相对原点拒绝覆盖旧配置",!PickerPreferences::save(path,invalidOrigin)&&PickerPreferences::load(path)==settings);
+    {std::ofstream file(path,std::ios::trunc);file<<"YeImageViewer.ColorPicker 3\n6 21 16 1 0 0 0\n";}
+    passOrFail("v3迁移保留七字段并默认窗口客户区原点",PickerPreferences::load(path)==Settings{6,21,16,1,0,0,0,0});
+    {std::ofstream file(path,std::ios::trunc);file<<"YeImageViewer.ColorPicker 4\n6 21 16 1 0 0 0\n";}
+    passOrFail("v4缺少原点字段拒绝截断数据",PickerPreferences::load(path)==Settings{});
+    passOrFail("v4可恢复保存全部字段",PickerPreferences::save(path,settings)&&PickerPreferences::load(path)==settings);
     Settings invalid=settings;invalid.zoom=-1;
     passOrFail("非法保存保留原偏好",!PickerPreferences::save(path,invalid) && PickerPreferences::load(path)==settings);
     {
@@ -227,12 +251,11 @@ inline void expectPickerCore() {
     for(int width:{300,800,3840}) for(int dpi:{96,192,288}) {
         const auto rect=OverlayLayout::screenPickerRect(width,2160,dpi);
         const auto flip=OverlayLayout::flipVerticalRect(width,2160,dpi);
-        const auto hand=OverlayLayout::panMultiplierRect(width,2160,dpi);
-        passOrFail("吸管严格位于上下镜像与手掌之间，不在工具栏尾部",flip.x+flip.width<=rect.x && rect.x+rect.width<=hand.x);
+        passOrFail("吸管紧跟上下镜像，不在工具栏尾部",flip.x+flip.width<=rect.x);
         const auto toolbar=OverlayLayout::toolbarRect(width,2160,dpi);
         const auto previous=OverlayLayout::toolbarPreviousRect(width,2160,dpi);
         const int separator=toolbar.x+OverlayLayout::scaled(OverlayLayout::BASE_TOOLBAR_PADDING+OverlayLayout::TOOLBAR_SEPARATORS[1],OverlayLayout::toolbarScale(width,dpi));
-        passOrFail("手掌与导航之间的分隔线不穿过倍率按钮",separator>=hand.x+hand.width && separator<previous.x);
+        passOrFail("吸管与导航之间的分隔线不穿过按钮",separator>=rect.x+rect.width && separator<previous.x);
         passOrFail("吸管按钮绘制与命中使用同一几何",OverlayLayout::hitTest(width,2160,rect.x+rect.width/2,rect.y+rect.height/2,dpi)==OverlayLayout::Hit::ScreenPicker &&
             ToolbarCommand::resolve(OverlayLayout::Hit::ScreenPicker)==ToolbarCommand::Command::ScreenPicker);
     }

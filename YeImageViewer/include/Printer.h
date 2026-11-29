@@ -16,12 +16,17 @@ struct PrintParams {
     uint32_t contrast = 100;        // 对比度调整 (0 ~ 200)
     uint32_t colorMode = 1;         // 颜色模式 0:彩色  1:黑白  2:黑白文档 3:黑白抖动(二值像素)
     bool invertColors = false;      // 是否反相
+    int rotation = 0;               // 打印时再额外顺时针转几个 90°（只对这一次）
+    PrintLayout::FitMode fitMode = PrintLayout::FitMode::Fit;
+    int percent = PrintLayout::DEFAULT_PERCENT;   // 自定义尺寸：以「适应页面」为 100%
+    PrintLayout::Orientation orientation = PrintLayout::Orientation::Auto;
 
     bool confirmed = false;       // 用户点击确认
     bool saveToFile = false;      // 保存到文件
     bool mousePressing = false;   // 鼠标左键是否按住状态
     bool mousePressingBrightnessBar = false;
     bool mousePressingContrastBar = false;
+    bool mousePressingPercentBar = false;
     cv::Mat previewImage;         // 预览图像
 
 };
@@ -35,13 +40,38 @@ private:
 
     PrintParams params{};
     TextDrawer textDrawer;
+    TextDrawer smallText;
+
+    // 新增的两行选项（旋转/纸张、尺寸）和预览区。绘制与命中共用这些矩形。
+    static constexpr int OPTION_TOP = 150;
+    static constexpr int PREVIEW_TOP = 250;
+    static inline const cv::Rect rotateLabelRect{ 0, 150, 90, 50 };
+    static inline const cv::Rect rotateLeftRect{ 90, 155, 110, 40 };
+    static inline const cv::Rect rotateRightRect{ 205, 155, 110, 40 };
+    static inline const cv::Rect rotateValueRect{ 318, 150, 72, 50 };
+    static inline const cv::Rect paperLabelRect{ 392, 150, 86, 50 };
+    static inline const cv::Rect orientationRects[3]{
+        { 480, 155, 104, 40 }, { 587, 155, 104, 40 }, { 694, 155, 104, 40 } };
+    static inline const cv::Rect sizeLabelRect{ 0, 200, 90, 50 };
+    static inline const cv::Rect fitModeRects[3]{
+        { 90, 205, 120, 40 }, { 213, 205, 120, 40 }, { 336, 205, 100, 40 } };
+    static inline const cv::Rect percentBarRect{ 452, 212, 236, 26 };
+    static inline const cv::Rect percentValueRect{ 696, 200, 102, 50 };
+
+    // 默认打印机的纸张（0.1 mm），预览按它的比例画页面。取不到就当 A4。
+    int paperWidthTenthMm = 2100;
+    int paperHeightTenthMm = 2970;
+    HGLOBAL m_devMode = nullptr;
+    HGLOBAL m_devNames = nullptr;
     cv::Mat printerRes, buttonPrint, buttonNormal, buttonInvert, trackbarBg;
     cv::Mat m_inputBgrMat;  // 输入的图像
     cv::Mat m_uiCanvas;     // UI 画布
     std::vector<cv::Mat> buttonColorMode;
+    explicit Printer(std::nullptr_t){Init();}
 
     void Init() {
         textDrawer.setSize(24);
+        smallText.setSize(20);
 
         rcFileInfo rc;
         rc = jarkUtils::GetResource(IDB_PNG_PRINTER_RES, L"PNG");
@@ -82,9 +112,213 @@ private:
         if (params.brightness > 200) params.brightness = 100;
         if (params.contrast > 200) params.contrast = 100;
         if (params.colorMode > 3) params.colorMode = 1;
+
+        const uint32_t* options = GlobalVar::settingParameter.reserve;
+        params.fitMode = static_cast<PrintLayout::FitMode>(std::min<uint32_t>(
+            options[PrintOptions::FIT_MODE], static_cast<uint32_t>(PrintLayout::FitMode::Custom)));
+        params.percent = PrintLayout::clampPercent(static_cast<int>(
+            std::min<uint32_t>(options[PrintOptions::PERCENT], 100000u)));
+        params.orientation = static_cast<PrintLayout::Orientation>(std::min<uint32_t>(
+            options[PrintOptions::ORIENTATION], static_cast<uint32_t>(PrintLayout::Orientation::Landscape)));
+    }
+
+    static cv::Mat rotateQuarter(const cv::Mat& image, int quarterTurns) {
+        switch (((quarterTurns % 4) + 4) % 4) {
+        case 1: { cv::Mat out; cv::rotate(image, out, cv::ROTATE_90_CLOCKWISE); return out; }
+        case 2: { cv::Mat out; cv::rotate(image, out, cv::ROTATE_180); return out; }
+        case 3: { cv::Mat out; cv::rotate(image, out, cv::ROTATE_90_COUNTERCLOCKWISE); return out; }
+        default: return image;
+        }
+    }
+
+    // 常见纸张的尺寸（0.1 mm）。认不出的按 A4。
+    static bool paperSizeTenthMm(short paper, int& width, int& height) {
+        switch (paper) {
+        case DMPAPER_LETTER: width = 2159; height = 2794; return true;
+        case DMPAPER_LEGAL: width = 2159; height = 3556; return true;
+        case DMPAPER_A3: width = 2970; height = 4200; return true;
+        case DMPAPER_A4: width = 2100; height = 2970; return true;
+        case DMPAPER_A5: width = 1480; height = 2100; return true;
+        case DMPAPER_B4: width = 2500; height = 3540; return true;
+        case DMPAPER_B5: width = 1820; height = 2570; return true;
+        default: return false;
+        }
+    }
+
+    // 取默认打印机的设置：预览要纸张比例，正式打印时再把纸张方向写进去交给打印对话框。
+    void loadDefaultPrinter() {
+        PRINTDLGW pd{};
+        pd.lStructSize = sizeof(pd);
+        pd.Flags = PD_RETURNDEFAULT;
+        if (!PrintDlgW(&pd))
+            return;
+        m_devMode = pd.hDevMode;
+        m_devNames = pd.hDevNames;
+        if (auto* mode = m_devMode ? static_cast<DEVMODEW*>(GlobalLock(m_devMode)) : nullptr) {
+            int width = 0, height = 0;
+            if ((mode->dmFields & DM_PAPERWIDTH) && (mode->dmFields & DM_PAPERLENGTH) &&
+                mode->dmPaperWidth > 0 && mode->dmPaperLength > 0) {
+                width = mode->dmPaperWidth;
+                height = mode->dmPaperLength;
+            }
+            else if (mode->dmFields & DM_PAPERSIZE) {
+                paperSizeTenthMm(mode->dmPaperSize, width, height);
+            }
+            if (width > 0 && height > 0) {
+                paperWidthTenthMm = std::min(width, height);
+                paperHeightTenthMm = std::max(width, height);
+            }
+            GlobalUnlock(m_devMode);
+        }
+    }
+
+    void releasePrinterHandles() {
+        if (m_devMode) GlobalFree(m_devMode);
+        if (m_devNames) GlobalFree(m_devNames);
+        m_devMode = m_devNames = nullptr;
+    }
+
+    // 旋转之后这次打印要不要横放纸张。
+    bool wantsLandscape(int imageWidth, int imageHeight) const {
+        int width = 0, height = 0;
+        PrintLayout::rotatedSize(imageWidth, imageHeight, params.rotation, width, height);
+        return PrintLayout::landscapePage(params.orientation, width, height);
+    }
+
+    // 预览区里的「纸」：按纸张比例和方向缩进预览区，四周留 16 像素。
+    cv::Rect previewPageRect(int imageWidth, int imageHeight) const {
+        const bool landscape = wantsLandscape(imageWidth, imageHeight);
+        const double paperW = landscape ? paperHeightTenthMm : paperWidthTenthMm;
+        const double paperH = landscape ? paperWidthTenthMm : paperHeightTenthMm;
+        const int areaW = winWidth - 32, areaH = winHeight - PREVIEW_TOP - 32;
+        const double scale = std::min(areaW / paperW, areaH / paperH);
+        const int w = std::max(1, static_cast<int>(std::lround(paperW * scale)));
+        const int h = std::max(1, static_cast<int>(std::lround(paperH * scale)));
+        return { (winWidth - w) / 2, PREVIEW_TOP + (winHeight - PREVIEW_TOP - h) / 2, w, h };
+    }
+
+    // 预览里图片画在画布的哪里。离屏测试也用它核对像素。
+    cv::Rect previewImageRect() const {
+        if (params.previewImage.empty()) return {};
+        int width = 0, height = 0;
+        PrintLayout::rotatedSize(params.previewImage.cols, params.previewImage.rows, params.rotation, width, height);
+        const auto page = previewPageRect(params.previewImage.cols, params.previewImage.rows);
+        const auto layout = PrintLayout::layoutOnPage(width, height, page.width, page.height,
+            params.fitMode, params.percent);
+        if (!layout.valid) return {};
+        return { page.x + layout.destX, page.y + layout.destY, layout.destWidth, layout.destHeight };
+    }
+
+    static int percentFromX(int x) {
+        const double t = std::clamp(static_cast<double>(x - percentBarRect.x) / percentBarRect.width, 0.0, 1.0);
+        return PrintLayout::clampPercent(static_cast<int>(std::lround(
+            PrintLayout::MIN_PERCENT + t * (PrintLayout::MAX_PERCENT - PrintLayout::MIN_PERCENT))));
+    }
+
+    void drawOptionButton(const cv::Rect& rect, const char* text, bool selected) {
+        const auto fill = selected ? GlobalVar::currentTheme.CHECK : GlobalVar::currentTheme.BG_BTN;
+        cv::rectangle(m_uiCanvas, rect, jarkUtils::to_cv_scalar(fill), -1);
+        smallText.putAlignCenter(m_uiCanvas, rect, text, GlobalVar::currentTheme.FG);
+    }
+
+    void drawOptionRows() {
+        cv::rectangle(m_uiCanvas, cv::Rect(0, OPTION_TOP, winWidth, PREVIEW_TOP - OPTION_TOP),
+            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG), -1);
+        const auto fg = GlobalVar::currentTheme.FG;
+        smallText.putAlignCenter(m_uiCanvas, rotateLabelRect, tr("旋转", "Rotate", "旋轉"), fg);
+        drawOptionButton(rotateLeftRect, tr("左转 90°", "Left 90°", "左轉 90°"), false);
+        drawOptionButton(rotateRightRect, tr("右转 90°", "Right 90°", "右轉 90°"), false);
+        smallText.putAlignCenter(m_uiCanvas, rotateValueRect,
+            std::format("{}°", (((params.rotation % 4) + 4) % 4) * 90).c_str(), fg);
+
+        smallText.putAlignCenter(m_uiCanvas, paperLabelRect, tr("纸张", "Paper", "紙張"), fg);
+        const char* orientationNames[3]{ tr("自动", "Auto", "自動"),
+            tr("纵向", "Portrait", "縱向"), tr("横向", "Landscape", "橫向") };
+        for (int i = 0; i < 3; ++i)
+            drawOptionButton(orientationRects[i], orientationNames[i],
+                static_cast<int>(params.orientation) == i);
+
+        smallText.putAlignCenter(m_uiCanvas, sizeLabelRect, tr("尺寸", "Size", "尺寸"), fg);
+        const char* fitNames[3]{ tr("适应页面", "Fit page", "適應頁面"),
+            tr("铺满页面", "Fill page", "鋪滿頁面"), tr("自定义", "Custom", "自訂") };
+        for (int i = 0; i < 3; ++i)
+            drawOptionButton(fitModeRects[i], fitNames[i], static_cast<int>(params.fitMode) == i);
+
+        drawProgressBar(m_uiCanvas, percentBarRect, static_cast<double>(params.percent - PrintLayout::MIN_PERCENT) /
+            (PrintLayout::MAX_PERCENT - PrintLayout::MIN_PERCENT));
+        smallText.putAlignCenter(m_uiCanvas, percentValueRect, std::format("{} %", params.percent).c_str(),
+            params.fitMode == PrintLayout::FitMode::Custom ? fg : GlobalVar::currentTheme.FG_LIGHT);
+    }
+
+    void drawPreview(const cv::Mat& adjustedBgra) {
+        cv::rectangle(m_uiCanvas, cv::Rect(0, PREVIEW_TOP, winWidth, winHeight - PREVIEW_TOP),
+            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG), -1);
+        const auto page = previewPageRect(adjustedBgra.cols, adjustedBgra.rows);
+        // 纸永远是白的，深色界面也一样，不然看不出留白
+        cv::rectangle(m_uiCanvas, page, cv::Scalar(255, 255, 255, 255), -1);
+        cv::rectangle(m_uiCanvas, cv::Rect(page.x - 1, page.y - 1, page.width + 2, page.height + 2),
+            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.FG_LIGHT), 1);
+
+        const cv::Mat rotated = rotateQuarter(adjustedBgra, params.rotation);
+        const auto layout = PrintLayout::layoutOnPage(rotated.cols, rotated.rows, page.width, page.height,
+            params.fitMode, params.percent);
+        if (!layout.valid) return;
+        cv::Mat placed;
+        cv::resize(rotated(cv::Rect(layout.srcX, layout.srcY, layout.srcWidth, layout.srcHeight)), placed,
+            cv::Size(layout.destWidth, layout.destHeight), 0, 0, cv::INTER_AREA);
+        placed.copyTo(m_uiCanvas(cv::Rect(page.x + layout.destX, page.y + layout.destY,
+            layout.destWidth, layout.destHeight)));
     }
 
 public:
+    static bool offscreenPreviewTest(){
+        const auto language=GlobalVar::settingParameter.UI_LANG;const bool dark=GlobalVar::isCurrentUIDarkMode;bool okay=true;
+        for(uint32_t lang=0;lang<3;++lang)for(bool theme:{false,true}){
+            GlobalVar::settingParameter.UI_LANG=lang;GlobalVar::isCurrentUIDarkMode=theme;
+            Printer printer(nullptr);printer.params.colorMode=0;printer.params.brightness=printer.params.contrast=100;printer.params.invertColors=false;
+            printer.params.previewImage=cv::Mat(800,800,CV_8UC3,cv::Scalar(60,100,140));printer.drawingUI();
+            const cv::Rect placed=printer.previewImageRect();
+            okay &= placed.width>0 && placed.y>=PREVIEW_TOP && placed.br().y<=printer.winHeight;
+            if(placed.width>0){cv::Mat expected(placed.height,placed.width,CV_8UC4,cv::Scalar(60,100,140,255));
+            okay &= cv::norm(printer.m_uiCanvas(placed),expected,cv::NORM_INF)==0;}
+        }
+        GlobalVar::settingParameter.UI_LANG=language;GlobalVar::isCurrentUIDarkMode=dark;return okay;
+    }
+
+    // 打印选项（论坛 121 楼）：旋转方向、纸张方向、铺满、自定义比例在预览里真的生效。
+    // 预览和出纸共用 rotateQuarter / layoutOnPage，这里盯住预览这一侧的像素。
+    static bool offscreenOptionsTest(){
+        Printer printer(nullptr);printer.params.colorMode=0;printer.params.brightness=printer.params.contrast=100;printer.params.invertColors=false;
+        printer.params.fitMode=PrintLayout::FitMode::Fit;printer.params.orientation=PrintLayout::Orientation::Auto;printer.params.percent=100;
+        // 左红右蓝的横图。右转 90° 之后红在上、蓝在下，纸张自动转成纵向。
+        cv::Mat image(200,400,CV_8UC3,cv::Scalar(0,0,255));image(cv::Rect(200,0,200,200)).setTo(cv::Scalar(255,0,0));
+        printer.params.previewImage=image;bool okay=true;
+        printer.params.rotation=1;printer.drawingUI();
+        const cv::Rect placed=printer.previewImageRect();
+        okay &= placed.width>0 && placed.height>placed.width;
+        if(placed.width>0){
+            const auto top=printer.m_uiCanvas.at<cv::Vec4b>(placed.y+placed.height/4,placed.x+placed.width/2);
+            const auto bottom=printer.m_uiCanvas.at<cv::Vec4b>(placed.y+placed.height*3/4,placed.x+placed.width/2);
+            okay &= top[2]>200 && top[0]<50 && bottom[0]>200 && bottom[2]<50;
+        }
+        auto page=[&]{return printer.previewPageRect(image.cols,image.rows);};
+        okay &= page().height>page().width;
+        // 不转：纸张自动横放
+        printer.params.rotation=0;okay &= page().width>page().height;
+        // 指定纵向则不跟着图片转
+        printer.params.orientation=PrintLayout::Orientation::Portrait;okay &= page().height>page().width;
+        // 铺满：图片盖满整张纸
+        printer.params.fitMode=PrintLayout::FitMode::Fill;printer.drawingUI();
+        okay &= printer.previewImageRect()==page();
+        // 自定义 50%：边长约为适应页面的一半
+        printer.params.fitMode=PrintLayout::FitMode::Fit;const int fitWidth=printer.previewImageRect().width;
+        printer.params.fitMode=PrintLayout::FitMode::Custom;printer.params.percent=50;printer.drawingUI();
+        okay &= std::abs(printer.previewImageRect().width*2-fitWidth)<=2;
+        // 滑杆两端
+        okay &= percentFromX(percentBarRect.x-50)==PrintLayout::MIN_PERCENT &&
+            percentFromX(percentBarRect.br().x+50)==PrintLayout::MAX_PERCENT;
+        return okay;
+    }
     static inline volatile bool isWorking = false;
     static inline volatile HWND hwnd = nullptr;
 
@@ -98,13 +332,17 @@ public:
         GlobalVar::settingParameter.printerContrast = params.contrast;
         GlobalVar::settingParameter.printercolorMode = params.colorMode;
         GlobalVar::settingParameter.printerInvertColors = params.invertColors;
+        GlobalVar::settingParameter.reserve[PrintOptions::FIT_MODE] = static_cast<uint32_t>(params.fitMode);
+        GlobalVar::settingParameter.reserve[PrintOptions::PERCENT] = static_cast<uint32_t>(params.percent);
+        GlobalVar::settingParameter.reserve[PrintOptions::ORIENTATION] = static_cast<uint32_t>(params.orientation);
+        releasePrinterHandles();
 
         requestExitFlag = false;
         isWorking = false;
         hwnd = nullptr;
     }
 
-    ~Printer() { }
+    ~Printer() { releasePrinterHandles(); }
 
     static void requestExit() {
         if (hwnd)
@@ -373,6 +611,34 @@ public:
             }
         }
 
+        const cv::Point point(m_x, m_y);
+        if (rotateLeftRect.contains(point)) {
+            params.rotation = (params.rotation + 3) % 4;
+            isNeedRefreshUI = true;
+        }
+        if (rotateRightRect.contains(point)) {
+            params.rotation = (params.rotation + 1) % 4;
+            isNeedRefreshUI = true;
+        }
+        for (int i = 0; i < 3; ++i) {
+            if (orientationRects[i].contains(point)) {
+                params.orientation = static_cast<PrintLayout::Orientation>(i);
+                isNeedRefreshUI = true;
+            }
+            if (fitModeRects[i].contains(point)) {
+                params.fitMode = static_cast<PrintLayout::FitMode>(i);
+                isNeedRefreshUI = true;
+            }
+        }
+        // 滑杆热区上下各放宽几像素，拖动它就是选了「自定义」
+        if (cv::Rect(percentBarRect.x - 6, percentBarRect.y - 8, percentBarRect.width + 12,
+                percentBarRect.height + 16).contains(point)) {
+            params.mousePressingPercentBar = true;
+            params.fitMode = PrintLayout::FitMode::Custom;
+            params.percent = percentFromX(m_x);
+            isNeedRefreshUI = true;
+        }
+
         if ((400 < m_x) && (m_x < 500) && (m_y < 50)) { // 正色
             if (params.invertColors) {
                 params.invertColors = false;
@@ -391,6 +657,7 @@ public:
         params.mousePressing = false;
         params.mousePressingBrightnessBar = false;
         params.mousePressingContrastBar = false;
+        params.mousePressingPercentBar = false;
 
         if ((600 < m_x) && (m_x < 700) && (m_y < 50)) { //另存为
             params.saveToFile = true;
@@ -417,6 +684,10 @@ public:
                 params.contrast = m_x < 250 ? 0 : (m_x > 750 ? 200 : ((m_x - 250) * 200 / 500));
                 isNeedRefreshUI = true;
             }
+            else if (params.mousePressingPercentBar) {
+                params.percent = percentFromX(m_x);
+                isNeedRefreshUI = true;
+            }
         }
     }
 
@@ -433,6 +704,12 @@ public:
             if (params.contrast > INT_MAX) params.contrast = 0;
             if (params.contrast > 200) params.contrast = 200;
         }
+        else if (cv::Rect(percentBarRect.x - 6, 200, percentValueRect.br().x - percentBarRect.x + 6, 50)
+                .contains(cv::Point(m_x, m_y))) {
+            params.fitMode = PrintLayout::FitMode::Custom;
+            params.percent = PrintLayout::clampPercent(params.percent + ((delta > 0) ? 5 : -5));
+            isNeedRefreshUI = true;
+        }
     }
 
     void onKeyDown(WPARAM key) override {
@@ -446,14 +723,9 @@ public:
         ApplyImageAdjustments(adjusted, params.brightness, params.contrast, params.colorMode, params.invertColors);
         cv::cvtColor(adjusted, adjusted, cv::COLOR_BGR2BGRA);
 
-        // 扩展为正方形画布
-        int outputSize = std::max(adjusted.rows, adjusted.cols);
-        int x = (outputSize - adjusted.cols) / 2;
-        int y = (outputSize - adjusted.rows) / 2;
-
-        // 画布高度+150 放置三行底栏：两行拖动条，一行按钮
-        cv::Mat roi = m_uiCanvas(cv::Rect(x, y + 150, adjusted.cols, adjusted.rows));
-        adjusted.copyTo(roi);
+        // 上面 150 是原有的按钮和两条拖动条，接着两行打印选项，下面是按纸张比例画的预览页
+        drawPreview(adjusted);
+        drawOptionRows();
         
         if (GlobalVar::isCurrentUIDarkMode) {
             jarkUtils::overlayImg(m_uiCanvas, toInvertedMat(buttonColorMode[params.colorMode]), 0, 0);
@@ -467,8 +739,8 @@ public:
             jarkUtils::overlayImg(m_uiCanvas, buttonPrint, 600, 0);
             jarkUtils::overlayImg(m_uiCanvas, trackbarBg, 0, 50);
         }
-        textDrawer.putAlignLeft(m_uiCanvas, { 120, 60, 200, 900 }, std::format("{:3} %", params.brightness).c_str(), GlobalVar::currentTheme.FG);
-        textDrawer.putAlignLeft(m_uiCanvas, { 120, 110, 200, 900 }, std::format("{:3} %", params.contrast).c_str(), GlobalVar::currentTheme.FG);
+        textDrawer.putAlignLeft(m_uiCanvas, { 120, 60, 120, 30 }, std::format("{:3} %", params.brightness).c_str(), GlobalVar::currentTheme.FG);
+        textDrawer.putAlignLeft(m_uiCanvas, { 120, 110, 120, 30 }, std::format("{:3} %", params.contrast).c_str(), GlobalVar::currentTheme.FG);
 
         drawProgressBar(m_uiCanvas, { 250, 60, 500, 30 }, params.brightness / 200.0);
         drawProgressBar(m_uiCanvas, { 250, 110, 500, 30 }, params.contrast / 200.0);
@@ -517,6 +789,8 @@ public:
             return false;
         }
 
+        loadDefaultPrinter();
+
         // 创建UI窗口
         if (!createWindow(winWidth, winHeight, windowsClassName, getUIStringW(40)))
             return false;
@@ -554,8 +828,22 @@ public:
         pd.lStructSize = sizeof(pd);
         pd.Flags = PD_RETURNDC | PD_NOPAGENUMS | PD_NOSELECTION;
 
+        // 把这里选的纸张方向带进系统打印对话框，用户在那边还能再改。
+        if (auto* mode = m_devMode ? static_cast<DEVMODEW*>(GlobalLock(m_devMode)) : nullptr) {
+            mode->dmFields |= DM_ORIENTATION;
+            mode->dmOrientation = wantsLandscape(m_inputBgrMat.cols, m_inputBgrMat.rows) ?
+                DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT;
+            GlobalUnlock(m_devMode);
+        }
+        pd.hDevMode = m_devMode;
+        pd.hDevNames = m_devNames;
+
         // 显示打印对话框
-        if (!PrintDlgW(&pd))
+        const BOOL accepted = PrintDlgW(&pd);
+        // 对话框可能换了一块新的句柄回来，以返回的为准，析构时统一释放
+        m_devMode = pd.hDevMode;
+        m_devNames = pd.hDevNames;
+        if (!accepted)
             return;
         if (!pd.hDC) {
             MessageBoxW(nullptr, L"无法获得打印机参数", getUIStringW(14), MB_OK | MB_ICONERROR);
@@ -586,10 +874,11 @@ public:
         int pageWidth = GetDeviceCaps(pd.hDC, HORZRES);
         int pageHeight = GetDeviceCaps(pd.hDC, VERTRES);
 
-        // 0.9 留 5% 边距。边长和居中偏移都由 PrintLayout 算，它保证至少 1 像素
-        // 且整块完整落在页内——直接拿来建 ROI 不会越界。
-        const auto placement = PrintLayout::pagePlacement(
-            m_inputBgrMat.cols, m_inputBgrMat.rows, pageWidth, pageHeight, 0.9);
+        // 旋转、尺寸模式与预览同一套算法。边长和偏移都由 PrintLayout 算，它保证至少
+        // 1 像素、源矩形在图内、目标矩形整块落在页内——直接拿来建 ROI 不会越界。
+        const cv::Mat rotated = rotateQuarter(m_inputBgrMat, params.rotation);
+        const auto placement = PrintLayout::layoutOnPage(
+            rotated.cols, rotated.rows, pageWidth, pageHeight, params.fitMode, params.percent);
         if (!placement.valid) {
             EndPage(pd.hDC);
             EndDoc(pd.hDC);
@@ -600,13 +889,16 @@ public:
 
         // 缩放图像
         cv::Mat resized;
-        cv::resize(m_inputBgrMat, resized, cv::Size(placement.width, placement.height));
+        const cv::Mat source = rotated(cv::Rect(placement.srcX, placement.srcY,
+            placement.srcWidth, placement.srcHeight));
+        cv::resize(source, resized, cv::Size(placement.destWidth, placement.destHeight), 0, 0,
+            placement.destWidth < source.cols ? cv::INTER_AREA : cv::INTER_LINEAR);
         // 使用之前调整的参数处理图像
         ApplyImageAdjustments(resized, params.brightness, params.contrast, params.colorMode, params.invertColors);
 
         cv::Mat output(pageHeight, pageWidth, m_inputBgrMat.type(), cv::Scalar(255, 255, 255));
-        cv::Mat roi(output, cv::Rect(placement.offsetX, placement.offsetY,
-            placement.width, placement.height));
+        cv::Mat roi(output, cv::Rect(placement.destX, placement.destY,
+            placement.destWidth, placement.destHeight));
         resized.copyTo(roi);
 
         HBITMAP hBitmap = MatToHBITMAP(output);

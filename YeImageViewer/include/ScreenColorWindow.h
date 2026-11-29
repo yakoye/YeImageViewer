@@ -398,13 +398,42 @@ class ScreenColorWindow {
             if(useDark){SendMessageW(window,WM_COMMAND,412,0);const HWND list=GetDlgItem(window,424);InvalidateRect(list,nullptr,TRUE);UpdateWindow(list);const HDC dc=GetDC(list);RECT bounds{};GetClientRect(list,&bounds);const auto pixel=GetPixel(dc,8,bounds.bottom-8);ReleaseDC(list,dc);check("dark-library-no-white-blank",pixel!=CLR_INVALID&&pixel!=RGB(255,255,255));SendMessageW(window,WM_COMMAND,410,0);}
             GlobalVar::isCurrentUIDarkMode=old;}
         SetWindowPos(window,nullptr,60,60,s(1000),s(720),SWP_NOZORDER);position();theme();change({18,171,239});
-        ShowWindow(window,SW_SHOWNOACTIVATE);SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);UpdateWindow(window);GdiFlush();Sleep(80);
-        POINT point{s(geometry.current.x+8),s(geometry.current.y+8)};ClientToScreen(window,&point);const HDC screen=GetDC(nullptr);const auto pixel=GetPixel(screen,point.x,point.y);ReleaseDC(nullptr,screen);check("known-swatch",pixel==RGB(18,171,239));
+        const DWORD foregroundThread=GetWindowThreadProcessId(GetForegroundWindow(),nullptr),currentThread=GetCurrentThreadId();
+        const bool attached=foregroundThread&&foregroundThread!=currentThread&&AttachThreadInput(currentThread,foregroundThread,TRUE);
+        ShowWindow(window,SW_SHOW);SetForegroundWindow(window);SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE);SetFocus(window);
+        if(attached)AttachThreadInput(currentThread,foregroundThread,FALSE);
+        check("swatch-window-foreground",GetForegroundWindow()==window);
+        // 自检在窗口线程内连续改色；只更新父窗口不会消费子按钮的待绘消息。
+        RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);GdiFlush();DwmFlush();
+        POINT point{s(8),s(8)};ClientToScreen(GetDlgItem(window,Current),&point);const HDC screen=GetDC(nullptr);const auto pixel=GetPixel(screen,point.x,point.y);ReleaseDC(nullptr,screen);
+        testDiagnostics+="swatch-pixel="+std::to_string(pixel)+",swatch-x="+std::to_string(point.x)+",swatch-y="+std::to_string(point.y)+",";
+        const HWND swatch=GetDlgItem(window,Current);const HDC swatchDc=GetDC(swatch);const auto childPixel=GetPixel(swatchDc,s(8),s(8));ReleaseDC(swatch,swatchDc);
+        RECT outer{},childRect{};GetWindowRect(window,&outer);GetWindowRect(swatch,&childRect);
+        testDiagnostics+="swatch-child-pixel="+std::to_string(childPixel)+",visible="+std::to_string(IsWindowVisible(swatch))+",hit="+std::to_string(WindowFromPoint(point)==swatch)+",outer-bottom="+std::to_string(outer.bottom)+",child-bottom="+std::to_string(childRect.bottom)+",";
+        const auto hit=WindowFromPoint(point);char hitClass[128]{};GetClassNameA(hit,hitClass,128);DWORD hitPid{};GetWindowThreadProcessId(hit,&hitPid);
+        testDiagnostics+="hit-class="+std::string(hitClass)+",hit-pid="+std::to_string(hitPid)+",self-pid="+std::to_string(GetCurrentProcessId())+",";
+        check("known-swatch",pixel==RGB(18,171,239));
         return okay;
     }
     bool testOffscreen(){
         bool okay=true;int passed=0;const auto check=[&](const char* name,bool value){testDiagnostics+=std::string(value?"PASS ":"FAIL ")+name+"\n";okay&=value;if(value)++passed;};
         check("parent always hidden",!IsWindowVisible(window));
+        {ColorLibrary::Store store(ColorLibrary::defaultPath());const auto prefs=store.preferences();auto enabled=prefs;enabled.recordCopies=true;store.preferences(enabled);
+            const auto pickerPath=std::filesystem::path(GlobalVar::settingPath).parent_path()/L"YeImageViewer.color-picker.ini";
+            const auto oldPicker=PickerPreferences::load(pickerPath);auto rgbPicker=oldPicker;rgbPicker.format=int(PickerCore::Format::Rgb);
+            check("history RGB preference written",PickerPreferences::save(pickerPath,rgbPicker));
+            store.record({33,66,99},"screen",ColorLibrary::eventKey());const auto count=store.count(false);SendMessageW(window,WM_COMMAND,411,0);
+            check("history shows and copies selected RGB format",library.testHistoryFormat({33,66,99},PickerCore::Format::Rgb));
+            check("history preference restored",PickerPreferences::save(pickerPath,oldPicker));
+            const auto flow=GetDlgItem(window,424);const LPARAM pos=MAKELPARAM(s(75),s(45));
+            SendMessageW(flow,WM_LBUTTONDOWN,MK_LBUTTON,pos);SendMessageW(flow,WM_LBUTTONUP,0,pos);SendMessageW(flow,WM_LBUTTONDBLCLK,MK_LBUTTON,pos);SendMessageW(flow,WM_LBUTTONUP,0,pos);
+            MSG message{};while(PeekMessageW(&message,window,ColorFlowView::MESSAGE,ColorFlowView::MESSAGE,PM_REMOVE))DispatchMessageW(&message);
+            check("history double click edits without copying or adding record",library.page()==0&&history.current()==ColorValue::Rgb{33,66,99}&&store.count(false)==count);
+            store.preferences(prefs);
+        }
+        check("color panel uses application icon",GetClassLongPtrW(window,GCLP_HICON)==reinterpret_cast<LONG_PTR>(LoadIconW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(IDI_YEIMAGEVIEWER))));
+        {ColorFlowView flow;flow.create(window,999);flow.place(0,0,300,240,96,font,false,true);check("dark group heading resets ink after white swatch",flow.testHeadingContrast());}
+        {std::vector<std::wstring> seen;std::wstring previous;bool contiguous=true;for(const auto& e:ColorCatalog::entries())if(e.traditional){if(e.group!=previous){contiguous&=std::find(seen.begin(),seen.end(),e.group)==seen.end();seen.push_back(e.group);previous=e.group;}}check("traditional series is contiguous without losing entries",contiguous);}
         history.reset({12,34,56});change({77,88,99});SendMessageW(window,WM_COMMAND,Original,0);
         check("original button restores current session source",history.current()==ColorValue::Rgb{12,34,56}&&CurrentColor::get()==history.current());
         check("original/current tooltips show real values",tooltips[Original].find(L"#0C2238")!=std::wstring::npos&&tooltips[Current].find(L"#0C2238")!=std::wstring::npos);
@@ -463,7 +492,7 @@ class ScreenColorWindow {
         check("tests never showed the parent",!IsWindowVisible(window));testDiagnostics+="passed="+std::to_string(passed)+"\n";return okay;
     }
     void run(){
-        WNDCLASSW cls{};cls.lpfnWndProc=proc;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=L"YeImageViewer.ColorPicker";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);RegisterClassW(&cls);
+        WNDCLASSW cls{};cls.lpfnWndProc=proc;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=L"YeImageViewer.ColorPicker";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hIcon=LoadIconW(cls.hInstance,MAKEINTRESOURCEW(IDI_YEIMAGEVIEWER));RegisterClassW(&cls);
         dpi=density=GetDpiForSystem();const DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_CLIPCHILDREN,extended=standalone?WS_EX_APPWINDOW:WS_EX_TOOLWINDOW;
         RECT bounds{0,0,s(ColorPanel::WINDOW_WIDTH),s(ColorPanel::WINDOW_HEIGHT)};AdjustWindowRectExForDpi(&bounds,style,FALSE,extended,dpi);
         RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);

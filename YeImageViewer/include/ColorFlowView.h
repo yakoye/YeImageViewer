@@ -11,11 +11,11 @@ public:
     static constexpr UINT MESSAGE=WM_APP+75;
     static constexpr UINT QUERY=WM_APP+76;
     enum Query {Count=0,Offset=1,Maximum=2,Selection=3,SelectedRgb=4,Hover=5};
-    enum Action {Copy=0,Favorite=1,Context=2,More=3};
+    enum Action {Copy=0,Favorite=1,Context=2,More=3,Edit=4};
 private:
     HWND window_=nullptr;int id_=0,dpi_=96,selection_=-1;bool dark_=false,list_=false,dragging_=false,more_=false;
     int dragY=0;double dragOffset=0,offset_=0;
-    int hover_=-1,pressed_=-1;bool hoverStar_=false,pressedStar_=false,hoverBar_=false;
+    int hover_=-1,pressed_=-1,pendingCopy_=-1;bool hoverStar_=false,pressedStar_=false,hoverBar_=false;
     HFONT font_=nullptr;ColorFlow::Layout layout_;std::vector<ColorFlow::Item> items_;
     int s(int n)const{return MulDiv(n,dpi_,96);}
     RECT client()const{RECT r{};GetClientRect(window_,&r);return r;}
@@ -58,7 +58,7 @@ private:
         const auto& elements=layout_.elements();const int offset=int(std::round(offset_));
         for(size_t n=layout_.firstVisible(offset);n<elements.size()&&elements[n].rect.y<offset+logicalHeight();++n) {
             const auto& e=elements[n];RECT r{s(e.rect.x),s(e.rect.y-offset),s(e.rect.x+e.rect.width),s(e.rect.y+e.rect.height-offset)};
-            if(e.item<0){r.left+=s(2);DrawTextW(dc,e.heading.c_str(),-1,&r,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);continue;}
+            if(e.item<0){SetTextColor(dc,ink());r.left+=s(2);DrawTextW(dc,e.heading.c_str(),-1,&r,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);continue;}
             const auto& item=items_[e.item];const COLORREF color=RGB(item.color.r,item.color.g,item.color.b);
             if(list_) {
                 fill(dc,r,ControlFeedback::background(dark_,e.item==selection_,e.item==hover_,e.item==pressed_&&e.item==hover_,false));
@@ -110,9 +110,13 @@ private:
             if(index>=0){self->selection_=index;self->pressed_=index;self->pressedStar_=self->starAt(index,x,y);self->hoverAt(x,y);SetCapture(window);InvalidateRect(window,nullptr,FALSE);}return 0;}
         case WM_MOUSEMOVE:{self->hoverAt(GET_X_LPARAM(l),GET_Y_LPARAM(l));TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,window,0};TrackMouseEvent(&track);if(self->dragging_){const auto thumb=self->thumb();const int space=self->client().bottom-(thumb.bottom-thumb.top);if(space>0)self->scrollTo(self->dragOffset+double(GET_Y_LPARAM(l)-self->dragY)*self->layout_.maximum(self->logicalHeight())/space);}return 0;}
         case WM_MOUSELEAVE:self->hover_=-1;self->hoverStar_=self->hoverBar_=false;InvalidateRect(window,nullptr,FALSE);return 0;
-        case WM_LBUTTONUP:{self->hoverAt(GET_X_LPARAM(l),GET_Y_LPARAM(l));const int pressed=self->pressed_;const bool star=self->pressedStar_;self->pressed_=-1;self->dragging_=false;if(GetCapture()==window)ReleaseCapture();if(pressed>=0&&pressed==self->hover_&&star==self->hoverStar_)self->notify(star?Favorite:Copy,pressed);InvalidateRect(window,nullptr,FALSE);return 0;}
+        case WM_LBUTTONDBLCLK:{KillTimer(window,1);self->pendingCopy_=-1;self->hoverAt(GET_X_LPARAM(l),GET_Y_LPARAM(l));self->pressed_=-1;if(self->hover_>=0&&!self->hoverStar_)self->notify(Edit,self->hover_);return 0;}
+        case WM_TIMER:if(w==1){KillTimer(window,1);const int index=self->pendingCopy_;self->pendingCopy_=-1;if(index>=0)self->notify(Copy,index);}return 0;
+        case WM_LBUTTONUP:{self->hoverAt(GET_X_LPARAM(l),GET_Y_LPARAM(l));const int pressed=self->pressed_;const bool star=self->pressedStar_;self->pressed_=-1;self->dragging_=false;if(GetCapture()==window)ReleaseCapture();if(pressed>=0&&pressed==self->hover_&&star==self->hoverStar_){
+            if(self->list_&&!star){if(self->pendingCopy_>=0)self->notify(Copy,self->pendingCopy_);self->pendingCopy_=pressed;SetTimer(window,1,GetDoubleClickTime(),nullptr);}else self->notify(star?Favorite:Copy,pressed);
+        }InvalidateRect(window,nullptr,FALSE);return 0;}
         case WM_CANCELMODE:case WM_CAPTURECHANGED:self->dragging_=false;self->pressed_=-1;InvalidateRect(window,nullptr,FALSE);return 0;
-        case WM_SHOWWINDOW:if(!w){self->hover_=-1;self->pressed_=-1;self->hoverBar_=self->hoverStar_=false;self->dragging_=false;}break;
+        case WM_SHOWWINDOW:if(!w){KillTimer(window,1);self->pendingCopy_=-1;self->hover_=-1;self->pressed_=-1;self->hoverBar_=self->hoverStar_=false;self->dragging_=false;}break;
         case WM_CONTEXTMENU:{POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};int index=self->selection_;if(point.x!=-1){ScreenToClient(window,&point);index=self->layout_.at(MulDiv(point.x,96,self->dpi_),MulDiv(point.y,96,self->dpi_),int(self->offset_));}
             if(index>=0){self->selection_=index;self->notify(Context,index);}return 0;}
         case WM_KEYDOWN:{if(self->items_.empty())return 0;if(w==VK_RETURN&&self->selection_>=0){self->notify(Copy,self->selection_);return 0;}
@@ -123,12 +127,25 @@ private:
         return DefWindowProcW(window,message,w,l);
     }
 public:
+    bool testHeadingContrast(){
+        const bool saved=dark_;const auto savedItems=items_;const bool savedList=list_;
+        dark_=true;ColorFlow::Item first;first.group=L"first";first.title=L"white";first.color={255,255,255};
+        ColorFlow::Item second=first;second.group=L"Japan";set({first,second});
+        const auto bounds=client();const HDC dc=CreateCompatibleDC(nullptr);BITMAPINFO info{};
+        info.bmiHeader={sizeof(BITMAPINFOHEADER),bounds.right,-bounds.bottom,1,32,BI_RGB};uint32_t* pixels=nullptr;
+        const auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,reinterpret_cast<void**>(&pixels),nullptr,0);const auto old=SelectObject(dc,bitmap);
+        paint(dc);GdiFlush();bool bright=false;
+        for(const auto& e:layout_.elements())if(e.item<0&&e.heading==L"Japan")
+            for(int y=s(e.rect.y);y<std::min<int>(bounds.bottom,s(e.rect.y+e.rect.height));++y)
+                for(int x=0;x<std::min<int>(bounds.right,s(80));++x){const auto p=pixels[y*bounds.right+x];bright|=(p&255)>180&&((p>>8)&255)>180&&((p>>16)&255)>180;}
+        SelectObject(dc,old);DeleteObject(bitmap);DeleteDC(dc);dark_=saved;set(savedItems,savedList);return bright;
+    }
     ~ColorFlowView(){if(window_)DestroyWindow(window_);}
-    void create(HWND owner,int id){id_=id;WNDCLASSW cls{};cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=L"YeImageViewer.ColorFlow";cls.lpfnWndProc=procedure;cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);RegisterClassW(&cls);
+    void create(HWND owner,int id){id_=id;WNDCLASSW cls{};cls.style=CS_DBLCLKS;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=L"YeImageViewer.ColorFlow";cls.lpfnWndProc=procedure;cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);RegisterClassW(&cls);
         window_=CreateWindowExW(0,cls.lpszClassName,L"",WS_CHILD|WS_TABSTOP,0,0,1,1,owner,reinterpret_cast<HMENU>(INT_PTR(id)),cls.hInstance,this);}
     void place(int x,int y,int width,int height,int dpi,HFONT font,bool show,bool dark){dpi_=dpi;font_=font;dark_=dark;MoveWindow(window_,s(x),s(y),s(width),s(height),TRUE);ShowWindow(window_,show?SW_SHOW:SW_HIDE);relayout();}
-    void set(std::vector<ColorFlow::Item> items,bool list=false,bool more=false,bool preserve=false){const int old=int(offset_);items_=std::move(items);list_=list;more_=more;selection_=pressed_=-1;hoverStar_=hoverBar_=false;layout_.rebuild(items_,logicalWidth(),list_);scrollTo(preserve?old:0);}
-    void show(bool show){ShowWindow(window_,show?SW_SHOW:SW_HIDE);}
+    void set(std::vector<ColorFlow::Item> items,bool list=false,bool more=false,bool preserve=false){KillTimer(window_,1);pendingCopy_=-1;const int old=int(offset_);items_=std::move(items);list_=list;more_=more;selection_=pressed_=-1;hoverStar_=hoverBar_=false;layout_.rebuild(items_,logicalWidth(),list_);scrollTo(preserve?old:0);}
+    void show(bool show){if(!show){KillTimer(window_,1);pendingCopy_=-1;}ShowWindow(window_,show?SW_SHOW:SW_HIDE);}
     void wheel(short delta){scrollTo(offset_-delta/120.*160);}
     void restoreScroll(int offset){scrollTo(offset);}
     void theme(bool dark){dark_=dark;InvalidateRect(window_,nullptr,FALSE);}

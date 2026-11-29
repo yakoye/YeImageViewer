@@ -29,7 +29,14 @@ if($content -notmatch 'picker=1' -or $content -notmatch 'layers=1'){throw '取�
 Write-Host 'PASS 取色真实 HEX/RGB 输入控件双向同步、无效输入、实际客户区布局、桌面快照已知色块及 PSD 双图层选择/预览自检。'
 $visibility=Join-Path $runtime.Directory 'visibility-stack.psd'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../test/image-tools/visibility-stack.psd') -Destination $visibility
+$groupFixture=Join-Path $PSScriptRoot '../test/image-tools/group-visibility.psd'
+$groupCopy=Join-Path $runtime.Directory 'group-visibility.psd'
+$groupHash=(Get-FileHash -LiteralPath $groupFixture).Hash
+Copy-Item -LiteralPath $groupFixture -Destination $groupCopy
+if((Get-FileHash -LiteralPath $groupCopy).Hash -ne $groupHash){throw '嵌套图层夹具隔离复制失败'}
 Invoke-Probe @('--psd-dock-selftest',$visibility,(Join-Path $runtime.Directory 'psd-dock-offscreen'))
+if((Get-FileHash -LiteralPath $groupFixture).Hash -ne $groupHash -or
+    (Get-FileHash -LiteralPath $groupCopy).Hash -ne $groupHash){throw '图层自检改写了嵌套图层夹具'}
 Write-Host 'PASS 主窗口PSD停靠组件离屏生产路径：多层开关、透明度、恢复、显示通道及96/192/288 DPI浅深色布局；非真实屏幕截图。'
 $assertions=0
 foreach($rotation in 0..3){foreach($horizontal in 0..1){foreach($vertical in 0..1){

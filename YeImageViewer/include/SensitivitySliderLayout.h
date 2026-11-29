@@ -4,7 +4,8 @@
 #include <cmath>
 
 namespace SensitivitySliderLayout {
-constexpr bool isSlider(int index) { return index == 24 || index == 26 || index == 28; }
+// 拖动加速、惯性两条滑杆已随拖动全自动去掉，只剩右键拖动缩放灵敏度这一条。
+constexpr bool isSlider(int index) { return index == 25; }
 constexpr SettingLayout::Rect track(const SettingLayout::Rect& row) {
     return {row.x + 150, row.y + row.height / 2 - 2, row.width - 228, 4};
 }

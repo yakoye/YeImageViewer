@@ -11,7 +11,7 @@
 namespace ShortcutConfig {
 
 inline constexpr uint32_t STORAGE_MAGIC = 0x594B4559u; // "YKEY"
-inline constexpr uint32_t STORAGE_VERSION = 6;
+inline constexpr uint32_t STORAGE_VERSION = 8;
 
 // 各历史版本的动作数量。新动作只能追加在 Action 末尾：动作的枚举值就是它在存储里的
 // 下标，中间插入会让其后所有已保存的自定义绑定整体错位。升级时要按「存的是哪一版」
@@ -68,6 +68,8 @@ enum class Action : uint32_t {
     CopyToTarget,
     MoveToTarget,
     ScreenPicker,
+    ColorPanel,
+    ToggleReader,
     Count,
 };
 
@@ -122,6 +124,8 @@ inline constexpr std::array<uint32_t, static_cast<std::size_t>(Action::Count)> D
     0,                         // CopyToTarget
     0,                         // MoveToTarget
     0,                         // ScreenPicker: 不抢占用户已绑定的快捷键
+    binding('P', MODIFIER_CONTROL | MODIFIER_SHIFT), // 颜色面板；迁移遇到冲突则留空
+    binding('R', MODIFIER_CONTROL), // 连续阅读开关；保留用户已有冲突绑定
 };
 
 static_assert(DEFAULT_BINDINGS.size() == static_cast<std::size_t>(Action::Count));
@@ -136,20 +140,26 @@ constexpr std::size_t bindingCountForVersion(uint32_t version) {
     case 2: return VERSION2_BINDING_COUNT;
     case 3: return VERSION3_BINDING_COUNT;
     case 4: case 5: return VERSION5_BINDING_COUNT;
+    case 6: return 35;
+    case 7: return 36;
     default: return DEFAULT_BINDINGS.size();
     }
 }
 
-inline constexpr std::array<WheelAction, 3> DEFAULT_WHEEL_ACTIONS{
+inline constexpr std::array<WheelAction, 4> DEFAULT_WHEEL_ACTIONS{
     WheelAction::Zoom,
     WheelAction::PanVertical,
     WheelAction::PanHorizontal,
+    WheelAction::SwitchImage,
 };
 // 连续阅读中两个平移动作分别表示沿阅读轴、沿另一轴，不是固定屏幕方向。
-inline constexpr std::array<WheelAction, 3> DEFAULT_READER_WHEEL_ACTIONS{
-    WheelAction::PanVertical, WheelAction::Zoom, WheelAction::PanHorizontal,
+inline constexpr std::array<WheelAction, 4> DEFAULT_READER_WHEEL_ACTIONS{
+    WheelAction::PanVertical, WheelAction::Zoom, WheelAction::PanHorizontal, WheelAction::SwitchImage,
 };
-static_assert(READER_WHEEL_BASE_INDEX + DEFAULT_READER_WHEEL_ACTIONS.size() <= BINDING_BASE_INDEX);
+// 旧槽 2/3/4 和 5/6/7 永远不移动；Alt 使用空闲的 8/9，避免覆盖另一套滚轮方案。
+inline constexpr std::array<std::size_t,4> WHEEL_SLOTS{2,3,4,8};
+inline constexpr std::array<std::size_t,4> READER_WHEEL_SLOTS{5,6,7,9};
+static_assert(READER_WHEEL_SLOTS.back() < BINDING_BASE_INDEX);
 
 constexpr std::size_t actionIndex(Action action) {
     return static_cast<std::size_t>(action);
@@ -173,9 +183,9 @@ inline void reset(uint32_t* storage, std::size_t count) {
     storage[MAGIC_INDEX] = STORAGE_MAGIC;
     storage[VERSION_INDEX] = STORAGE_VERSION;
     for (std::size_t index = 0; index < DEFAULT_WHEEL_ACTIONS.size(); ++index)
-        storage[WHEEL_BASE_INDEX + index] = static_cast<uint32_t>(DEFAULT_WHEEL_ACTIONS[index]);
+        storage[WHEEL_SLOTS[index]] = static_cast<uint32_t>(DEFAULT_WHEEL_ACTIONS[index]);
     for (std::size_t index = 0; index < DEFAULT_READER_WHEEL_ACTIONS.size(); ++index)
-        storage[READER_WHEEL_BASE_INDEX + index] = static_cast<uint32_t>(DEFAULT_READER_WHEEL_ACTIONS[index]);
+        storage[READER_WHEEL_SLOTS[index]] = static_cast<uint32_t>(DEFAULT_READER_WHEEL_ACTIONS[index]);
     for (std::size_t index = 0; index < DEFAULT_BINDINGS.size(); ++index)
         storage[BINDING_BASE_INDEX + index] = DEFAULT_BINDINGS[index];
 }
@@ -211,25 +221,29 @@ inline uint32_t initialize(uint32_t* storage, std::size_t count) {
     if (storedVersion < STORAGE_VERSION) {
         if (storedVersion < 5) {
             for (std::size_t index = 0; index < DEFAULT_READER_WHEEL_ACTIONS.size(); ++index)
-                storage[READER_WHEEL_BASE_INDEX + index] = static_cast<uint32_t>(DEFAULT_READER_WHEEL_ACTIONS[index]);
+                storage[READER_WHEEL_SLOTS[index]] = static_cast<uint32_t>(DEFAULT_READER_WHEEL_ACTIONS[index]);
             // v1～v4 使用另一套默认值，只迁移旧默认方案。v5 自定义滚轮绝不重置。
             if (storage[WHEEL_BASE_INDEX] == static_cast<uint32_t>(WheelAction::PanVertical) &&
                 storage[WHEEL_BASE_INDEX + 1] == static_cast<uint32_t>(WheelAction::Zoom) &&
                 storage[WHEEL_BASE_INDEX + 2] == static_cast<uint32_t>(WheelAction::PanHorizontal)) {
                 for (std::size_t index = 0; index < DEFAULT_WHEEL_ACTIONS.size(); ++index)
-                    storage[WHEEL_BASE_INDEX + index] = static_cast<uint32_t>(DEFAULT_WHEEL_ACTIONS[index]);
+                    storage[WHEEL_SLOTS[index]] = static_cast<uint32_t>(DEFAULT_WHEEL_ACTIONS[index]);
             }
+        }
+        if (storedVersion < 8) {
+            storage[WHEEL_SLOTS[3]] = static_cast<uint32_t>(DEFAULT_WHEEL_ACTIONS[3]);
+            storage[READER_WHEEL_SLOTS[3]] = static_cast<uint32_t>(DEFAULT_READER_WHEEL_ACTIONS[3]);
         }
         migrate(storage, bindingCountForVersion(storedVersion));
         storage[VERSION_INDEX] = STORAGE_VERSION;
     }
     for (std::size_t index = 0; index < DEFAULT_WHEEL_ACTIONS.size(); ++index) {
-        if (storage[WHEEL_BASE_INDEX + index] >= static_cast<uint32_t>(WheelAction::Count))
-            storage[WHEEL_BASE_INDEX + index] = static_cast<uint32_t>(DEFAULT_WHEEL_ACTIONS[index]);
+        if (storage[WHEEL_SLOTS[index]] >= static_cast<uint32_t>(WheelAction::Count))
+            storage[WHEEL_SLOTS[index]] = static_cast<uint32_t>(DEFAULT_WHEEL_ACTIONS[index]);
     }
     for (std::size_t index = 0; index < DEFAULT_READER_WHEEL_ACTIONS.size(); ++index) {
-        if (storage[READER_WHEEL_BASE_INDEX + index] >= static_cast<uint32_t>(WheelAction::Count))
-            storage[READER_WHEEL_BASE_INDEX + index] = static_cast<uint32_t>(DEFAULT_READER_WHEEL_ACTIONS[index]);
+        if (storage[READER_WHEEL_SLOTS[index]] >= static_cast<uint32_t>(WheelAction::Count))
+            storage[READER_WHEEL_SLOTS[index]] = static_cast<uint32_t>(DEFAULT_READER_WHEEL_ACTIONS[index]);
     }
     for (std::size_t index = 0; index < DEFAULT_BINDINGS.size(); ++index) {
         if (!isStoredBindingValid(storage[BINDING_BASE_INDEX + index]))
@@ -258,25 +272,25 @@ inline void setBinding(uint32_t* storage, Action action, uint32_t value) {
 inline WheelAction getWheelAction(const uint32_t* storage, std::size_t modifierIndex) {
     if (modifierIndex >= DEFAULT_WHEEL_ACTIONS.size())
         return WheelAction::PanVertical;
-    const uint32_t value = storage[WHEEL_BASE_INDEX + modifierIndex];
+    const uint32_t value = storage[WHEEL_SLOTS[modifierIndex]];
     return value < static_cast<uint32_t>(WheelAction::Count) ?
         static_cast<WheelAction>(value) : DEFAULT_WHEEL_ACTIONS[modifierIndex];
 }
 
 inline void setWheelAction(uint32_t* storage, std::size_t modifierIndex, WheelAction action) {
     if (modifierIndex < DEFAULT_WHEEL_ACTIONS.size() && action < WheelAction::Count)
-        storage[WHEEL_BASE_INDEX + modifierIndex] = static_cast<uint32_t>(action);
+        storage[WHEEL_SLOTS[modifierIndex]] = static_cast<uint32_t>(action);
 }
 
 inline WheelAction getReaderWheelAction(const uint32_t* storage, std::size_t modifierIndex) {
     if (modifierIndex >= DEFAULT_READER_WHEEL_ACTIONS.size()) return WheelAction::PanVertical;
-    const auto value = storage[READER_WHEEL_BASE_INDEX + modifierIndex];
+    const auto value = storage[READER_WHEEL_SLOTS[modifierIndex]];
     return value < static_cast<uint32_t>(WheelAction::Count) ?
         static_cast<WheelAction>(value) : DEFAULT_READER_WHEEL_ACTIONS[modifierIndex];
 }
 inline void setReaderWheelAction(uint32_t* storage, std::size_t modifierIndex, WheelAction action) {
     if (modifierIndex < DEFAULT_READER_WHEEL_ACTIONS.size() && action < WheelAction::Count)
-        storage[READER_WHEEL_BASE_INDEX + modifierIndex] = static_cast<uint32_t>(action);
+        storage[READER_WHEEL_SLOTS[modifierIndex]] = static_cast<uint32_t>(action);
 }
 
 constexpr bool matches(uint32_t storedBinding, uint32_t virtualKey, uint32_t modifiers) {

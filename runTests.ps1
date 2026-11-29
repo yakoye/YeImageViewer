@@ -1,4 +1,4 @@
-﻿param(
+param(
     [switch]$SkipBuild,
     [switch]$CoreOnly
 )
@@ -93,7 +93,7 @@ $viewer = $suiteRuntime.Viewer
 Assert-IsolatedViewerRuntime -Viewer $viewer
 Write-Host "隔离回归运行目录：$($suiteRuntime.Directory)"
 
-$expectedFileVersion = "1.39.0.0"
+$expectedFileVersion = "1.39.1.0"
 $actualFileVersion = (Get-Item -LiteralPath $viewer).VersionInfo.FileVersion
 if ($actualFileVersion -ne $expectedFileVersion) {
     throw "Viewer file version mismatch: expected $expectedFileVersion, got $actualFileVersion."
@@ -101,7 +101,7 @@ if ($actualFileVersion -ne $expectedFileVersion) {
 Write-Host "PASS viewer file version is $expectedFileVersion."
 
 # 预发布版的后缀（-rc1 这类）写在 ProductVersion 字符串里，打包脚本据此给安装包命名
-$expectedProductVersion = "1.39.0"
+$expectedProductVersion = "1.39.1"
 $actualProductVersion = (Get-Item -LiteralPath $viewer).VersionInfo.ProductVersion
 if ($actualProductVersion -ne $expectedProductVersion) {
     throw "Viewer product version mismatch: expected $expectedProductVersion, got $actualProductVersion."
@@ -313,7 +313,7 @@ finally {
 }
 Write-Host "PASS viewer embeds the new transparent flower-frame application icon."
 
-$expectedCommitId = (& git -C $repoRoot rev-parse --short=12 HEAD).Trim()
+$expectedCommitId = (& git -C $repoRoot rev-parse --short=7 HEAD).Trim()
 $viewerAscii = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($viewer))
 if (-not $viewerAscii.Contains($expectedCommitId)) {
     throw "Viewer build metadata does not contain current commit ID $expectedCommitId."
@@ -431,7 +431,11 @@ if ($LASTEXITCODE -ne 0) {
 
 & (Join-Path $repoRoot 'scripts/test-thumbnail-scaling.ps1') -Tests $unitTests -Provider $thumbnailProviderDll
 & (Join-Path $repoRoot 'scripts/test-transform-offscreen.ps1') -Viewer $viewer
+& (Join-Path $repoRoot 'scripts/test-settings-layout.ps1') -Viewer $viewer
+# 真窗口环节开始前：别的项目在跑桌面测试或有人在用键鼠时，每分钟查一次，空闲了再继续。
+. (Join-Path $repoRoot 'scripts/Wait-DesktopTestSlot.ps1')
 if($CoreOnly){Write-Host '核心/源码护栏/缩略图检查完成；未执行格式主程序及真实窗口矩阵，不代表完整回归通过。';return}
+Wait-YeViewerDesktopTestSlot
 
 Write-Host "Running real format decode corpus..."
 $formatCases = @(Import-Csv -LiteralPath $formatManifest -Delimiter "`t")
@@ -1039,6 +1043,7 @@ try {
     if($dockProbe.ExitCode -ne 0){throw 'PSD停靠组件离屏自检失败'}
 } finally {$dockProbe.Dispose()}
 Write-Host 'PASS PSD停靠组件异步可见性、显示通道、96/192/288 DPI浅深色离屏布局；不代替真实窗口截图。'
+& (Join-Path $repoRoot 'scripts/test-psd-visibility.ps1') -Viewer $viewer
 
 & (Join-Path $repoRoot 'scripts/test-picker-layout.ps1') -Viewer $viewer -OutputDirectory (Join-Path $suiteRuntime.Directory 'picker-layout')
 
@@ -1961,10 +1966,20 @@ finally {
 }
 
 Write-Host "Checking installed Paint and RIOT through configured editor commands..."
+# Store 更新后旧包目录可能仍存在，但该 EXE 已不能作为当前画图启动。
+# 使用本用户实际登记的包；Windows 10 的经典版则保留系统目录回退。
+$installedPaintPath = Join-Path $env:SystemRoot 'System32/mspaint.exe'
+if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+    $paintPackage = Get-AppxPackage -Name Microsoft.Paint -ErrorAction SilentlyContinue |
+        Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1
+    if ($paintPackage -and $paintPackage.InstallLocation) {
+        $installedPaintPath = Join-Path $paintPackage.InstallLocation 'PaintApp/mspaint.exe'
+    }
+}
 $installedEditorDefinitions = @(
     @{
         Name = "画图"
-        Path = "C:\Program Files\WindowsApps\Microsoft.Paint_11.2605.81.0_x64__8wekyb3d8bbwe\PaintApp\mspaint.exe"
+        Path = $installedPaintPath
         ProcessName = "mspaint"
     },
     @{
@@ -2015,6 +2030,7 @@ else {
 
         for ($index = 0; $index -lt $availableInstalledEditors.Count; $index++) {
             $definition = $availableInstalledEditors[$index]
+            Write-Host "Installed editor: $($definition.Name) — $($definition.Path)"
             $existingIds = @(Get-Process -Name $definition.ProcessName -ErrorAction SilentlyContinue |
                 ForEach-Object Id)
             if ($existingIds.Count -gt 0) {
@@ -2140,10 +2156,10 @@ try {
     [void][YeImageViewerTestNativeV1365]::GetClientRect($escapeSettingWindow, [ref]$escapeSettingRect)
     $escapeSettingWidth = $escapeSettingRect.Right - $escapeSettingRect.Left
     if ($escapeSettingWidth -le 0) { $escapeSettingWidth = 620 }
-    # 「关闭图片」是键盘快捷键里的第 5 行（下标 4）：行 y = 288 + 4*40，x 见 SettingLayout 的
+    # 「关闭图片」是键盘快捷键里的第 5 行（下标 4）：行 y = 330 + 4*40，x 见 SettingLayout 的
     # SHORTCUT_CLEAR_X；再加上标签页高度 52 换算成窗口坐标。
     $clearX = [int][Math]::Round((36 + 512 + 15) * $escapeSettingWidth / 620.0)
-    $clearY = [int][Math]::Round((52 + 288 + 4 * 40 + 20) * $escapeSettingWidth / 620.0)
+    $clearY = [int][Math]::Round((52 + 330 + 4 * 40 + 20) * $escapeSettingWidth / 620.0)
     $clearPosition = [IntPtr](($clearY -shl 16) -bor ($clearX -band 0xFFFF))
     [void][YeImageViewerTestNativeV1365]::SendMessage(
         $escapeSettingWindow, 0x0201, [UIntPtr]1, $clearPosition)
@@ -2613,7 +2629,7 @@ function Set-CloseImageShortcut {
     [void][YeImageViewerTestNativeV1365]::GetClientRect($settingWindow, [ref]$rect)
     $width = $rect.Right - $rect.Left
     if ($width -le 0) { $width = 620 }
-    $rowCenterY = 52 + 288 + 4 * 40 + 20
+    $rowCenterY = 52 + 330 + 4 * 40 + 20
     $targetX = if ($Assign) { 36 + 256 + 125 } else { 36 + 512 + 15 }
     $x = [int][Math]::Round($targetX * $width / 620.0)
     $y = [int][Math]::Round($rowCenterY * $width / 620.0)
@@ -2624,6 +2640,7 @@ function Set-CloseImageShortcut {
         # GetKeyState 来自目标线程输入队列，SendMessage(KEYDOWN) 不等于真实按键。
         # 在前台发送配对输入，并明确同步已释放的修饰键，避免误录 Ctrl+Esc。
         Start-Sleep -Milliseconds 150
+        Wait-YeViewerDesktopTestSlot
         [YeImageViewerTestNativeV1365]::ActivateForKeyboard($settingWindow)
         if ([YeImageViewerTestNativeV1365]::GetForegroundWindow() -ne $settingWindow) {
             throw '快捷键录制测试未取得前台，不能安全发送真实输入'
@@ -3266,7 +3283,7 @@ try {
     $targetKeyboardCountMatch = [regex]::Match($targetLayoutSource, 'SHORTCUT_KEYBOARD_ROW_COUNT\s*=\s*(\d+)')
     if (-not $targetKeyboardCountMatch.Success) { throw '无法读取快捷键生产布局行数' }
     $targetKeyboardCount = [int]$targetKeyboardCountMatch.Groups[1].Value
-    $targetRowY = 288 + $targetKeyboardCount * 40 + 16 + 36
+    $targetRowY = 330 + $targetKeyboardCount * 40 + 16 + 36
     $targetContentHeight = $targetRowY + 2 * 46 + 10 + 20
     $targetScrollOffset = $targetContentHeight - (620 - 52)
     for ($operation = 0; $operation -lt 2; $operation++) {
@@ -3301,7 +3318,7 @@ try {
         Start-Sleep -Milliseconds 200
 
         $bindingX = [int][Math]::Round(417 * $targetSettingsScale)
-        $bindingY = [int][Math]::Round((52 + 288 + (32 + $operation) * 40 + 20 -
+        $bindingY = [int][Math]::Round((52 + 330 + (32 + $operation) * 40 + 20 -
             $targetScrollOffset) * $targetSettingsScale)
         $bindingPosition = [IntPtr](($bindingY -shl 16) -bor $bindingX)
         [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0201,
@@ -4511,6 +4528,12 @@ foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
 }
 
 & (Join-Path $repoRoot 'scripts/test-menu-monitor-regressions.ps1') -Viewer $viewer -Fixture $commonPngFixture
+# 沉浸关闭键不能把双击/手抖的第二下漏给背后最大化窗口的关闭键（维护者实际遇到过把别的软件关掉）。
+& (Join-Path $repoRoot 'scripts/test-close-click-through.ps1') -Viewer $viewer -Image $commonPngFixture
+& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -FeedbackWindowOnly
+& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -FeedbackInputOnly
+& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -ViewPolicyOnly
+& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -SettingsScrollOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -PanOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -KeyboardPanOnly
@@ -4519,11 +4542,11 @@ foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -ReaderWheelOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -SensitivitySlidersOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -InertiaOnly
-& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -PanVisualOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -SettingsDpiOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -ActualSizeOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -SettingsAuditOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -ShortcutAuditOnly
+& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -TooltipOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -PsdDockOnly
 & (Join-Path $repoRoot 'scripts/test-release-archive.ps1') -Viewer $viewer
 & (Join-Path $repoRoot 'scripts/test-image-tools.ps1') -Viewer $viewer

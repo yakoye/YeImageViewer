@@ -200,7 +200,10 @@ inline int runPickerWindowProbe(const std::filesystem::path& viewer,const std::f
         for(int i=0;i<200 && !overlay;++i){overlay=find(L"YeImageViewer.QuickScreenPicker");Sleep(10);}
         check("direct screen command opens HUD repeatedly",overlay!=nullptr);
         if(!overlay) break;
-        const auto active=readWindowProbe(probe);const DWORD worker=active.contains("screenPickerWorker")?DWORD(active.at("screenPickerWorker")):0;if(!cycle)persistentWorker=worker;
+        // 覆盖层已真实创建，直接核对其窗口线程；不要读取主窗口异步刷新的探针文件，
+        // 后者可能尚未写完当前帧，从而把存在的工作线程误报为 0。
+        const DWORD worker=GetWindowThreadProcessId(overlay,nullptr);if(!cycle)persistentWorker=worker;
+        std::cout<<"picker worker diagnostic: cycle="<<cycle<<" expected="<<persistentWorker<<" actual="<<worker<<"\n";
         check("sessions reuse one worker without retaining overlay windows",worker&&worker==persistentWorker);
         check("picker never adds or removes system keyboard layouts",keyboardLayouts()==initialLayouts);
         check("priority keyboard hook is active only during picker",SendMessageW(overlay,WM_APP+70,4,0)==1);
@@ -255,10 +258,25 @@ inline int runPickerWindowProbe(const std::filesystem::path& viewer,const std::f
             break;
         }
         const auto sequence=GetClipboardSequenceNumber();
-        if(cycle%2) SendMessageW(overlay,WM_RBUTTONDOWN,0,0);
+        if(cycle%2) {
+            SendMessageW(overlay,WM_RBUTTONDOWN,0,0);
+            check("right button down keeps overlay until release",IsWindow(overlay));
+            SendMessageW(overlay,WM_RBUTTONUP,0,0);
+        }
         else if(cycle==2)physicalKey(VK_ESCAPE);else SendMessageW(overlay,WM_KEYDOWN,VK_ESCAPE,0);
         for(int i=0;i<200 && IsWindow(overlay);++i) Sleep(10);
-        check("cancel removes overlay without clipboard write",!IsWindow(overlay) && sequence==GetClipboardSequenceNumber());
+        const bool overlayClosed=!IsWindow(overlay);
+        const auto afterCancelSequence=GetClipboardSequenceNumber();
+        if(!overlayClosed || sequence!=afterCancelSequence) {
+            const HWND clipboardOwner=GetClipboardOwner();DWORD clipboardOwnerPid{};
+            if(clipboardOwner)GetWindowThreadProcessId(clipboardOwner,&clipboardOwnerPid);
+            std::cout<<"DIAG cancel cycle="<<cycle<<" overlayClosed="<<overlayClosed
+                <<" clipboardSequence="<<sequence<<"->"<<afterCancelSequence
+                <<" clipboardOwner="<<clipboardOwner<<" ownerPid="<<clipboardOwnerPid
+                <<" viewerPid="<<process.dwProcessId<<" foreground="<<GetForegroundWindow()<<"\n";
+        }
+        check("cancel removes overlay without clipboard write",overlayClosed && sequence==afterCancelSequence);
+        check("cancel does not open viewer context menu",!find(L"#32768"));
         // 窗口销毁先于创建线程释放全部GDI；必须等待真实会话结束，不能抢在析构中测量。
         bool workerIdle=false;
         for(int i=0;i<300&&!workerIdle;++i){const auto state=readWindowProbe(probe);workerIdle=state.contains("screenPickerBusy")&&state.at("screenPickerBusy")==0;if(!workerIdle)Sleep(10);}

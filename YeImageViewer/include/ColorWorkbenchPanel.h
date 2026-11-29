@@ -1,6 +1,7 @@
 #pragma once
 #include "jarkUtils.h"
 #include "ColorFlowView.h"
+#include "PickerPreferences.h"
 #include <commdlg.h>
 #include <thread>
 #include <mutex>
@@ -34,10 +35,12 @@ class ColorWorkbenchPanel {
     static ColorCatalog::Gradient gradientOf(const ColorFlow::Item& item){ColorCatalog::Gradient gradient;gradient.colors=item.stops;gradient.angle=item.angle;gradient.radial=item.radial;return gradient;}
     static ColorFlow::Item assetItem(const ColorLibrary::Asset& asset,int destination){ColorFlow::Item item;item.key=L"asset/"+std::to_wstring(asset.id);item.group=asset.group;item.title=asset.name;item.color=asset.colors.front();item.stops=asset.colors;item.favorite=asset.favorite;item.destination=destination;item.angle=asset.angle;item.radial=asset.radial;item.copy=gradientOf(item).css();item.detail=std::to_wstring(asset.colors.size())+trW(L" 色渐变",L" color gradient",L" 色漸層");return item;}
     void appendRecords(std::vector<ColorFlow::Item>& out,ColorLibrary::Store& store,bool favorites,const std::wstring& query={}){
+        const auto format=static_cast<PickerCore::Format>(PickerPreferences::load(std::filesystem::path(GlobalVar::settingPath).parent_path()/L"YeImageViewer.color-picker.ini").format);
         ColorLibrary::Query filter;filter.text=query;filter.limit=5000;
         if(!favorites&&query.empty()){const auto source=SendDlgItemMessageW(owner,Source,CB_GETCURSEL,0,0);if(source==1)filter.source="screen";if(source==2)filter.source="editor";filter.fromDate=ColorLibrary::utf8(text(From));filter.toDate=ColorLibrary::utf8(text(To));}
         for(filter.offset=0;;filter.offset+=filter.limit){const auto part=store.list(favorites,filter);
             for(const auto& record:part){ColorFlow::Item item;item.key=(favorites?L"favorite/":L"history/")+std::to_wstring(record.id);item.group=favorites?trW(L"收藏颜色",L"Favorite colors",L"收藏色彩"):ColorLibrary::wide(record.utc.substr(0,10));item.color=record.color;item.title=ColorValue::hex(record.color)+(record.name.empty()?L"":L"  "+ColorLibrary::wide(record.name));item.detail=ColorLibrary::wide(favorites?record.tags:record.utc);item.copy=ColorValue::hex(record.color);item.favorite=favorites;item.destination=favorites?2:1;out.push_back(std::move(item));}
+            if(!favorites)for(size_t i=out.size()-part.size();i<out.size();++i){out[i].title=PickerCore::display(out[i].color,format);out[i].copy=PickerCore::format(out[i].color,format);}
             if(part.size()<size_t(filter.limit))break;}
     }
     void appendCatalog(std::vector<ColorFlow::Item>& out,int page,const std::wstring& query={}){
@@ -88,6 +91,9 @@ public:
     long long parent=0;
     ~ColorWorkbenchPanel(){if(searchWorker.joinable()){{std::lock_guard lock(searchMutex);searchWorker.request_stop();}searchWake.notify_all();searchWorker.join();}if(imageWorker.joinable()){imageWorker.request_stop();imageWorker.join();}}
     int page()const{return searching?7:page_;}
+    bool testHistoryFormat(ColorValue::Rgb color,PickerCore::Format format)const{
+        return page_==1&&!rows.empty()&&rows[0].color==color&&rows[0].title==PickerCore::display(color,format)&&rows[0].copy==PickerCore::format(color,format);
+    }
     static int navigationPage(int id){return id>=NavPalette&&id<=NavImage?id-NavPalette+3:id>=NavColor&&id<=NavFavorites?id-NavColor:-1;}
     bool activeNavigation(int id)const{return !searching&&navigationPage(id)==page_;}
     void create(HWND window,bool testMode=false){owner=window;path_=ColorLibrary::defaultPath();
@@ -160,7 +166,7 @@ public:
         if(selected->key.starts_with(L"asset/")){try{ColorLibrary::Asset asset;asset.id=suffix(selected->key);asset.kind=1;asset.name=selected->title;asset.group=selected->group;asset.favorite=selected->favorite;asset.angle=value.angle;asset.radial=value.radial;asset.colors=value.colors;ColorLibrary::Store(path_).asset(asset);}catch(...){failure();return;}}
         editedGradient=value;selected->stops=value.colors;selected->angle=value.angle;selected->radial=value.radial;selected->color=value.colors.front();selected->copy=value.css();for(auto& row:rows)if(row.key==selected->key)row=*selected;view.set(rows,false,false,true);choose(*selected,false);status(trW(L"渐变已更新；点击色块复制CSS，星标保存收藏",L"Gradient updated; click copies CSS, star saves favorite",L"漸層已更新；點擊色塊複製CSS，星標儲存收藏"));}
     bool flow(WPARAM key,LPARAM index){const auto id=LOWORD(key),action=HIWORD(key);if(id!=Flow&&id!=Results)return false;const auto* row=(id==Results?results:view).item(int(index));if(!row)return true;const auto item=*row;selected=item;
-        try{if(action==ColorFlowView::Copy){choose(item,true);return true;}if(action==ColorFlowView::Favorite){favorite(item);return true;}if(action!=ColorFlowView::Context)return true;
+        try{if(action==ColorFlowView::Edit)return perform(Edit,item);if(action==ColorFlowView::Copy){choose(item,true);return true;}if(action==ColorFlowView::Favorite){favorite(item);return true;}if(action!=ColorFlowView::Context)return true;
             const HMENU menu=CreatePopupMenu();if(id==Results)AppendMenuW(menu,MF_STRING,Jump,trW(L"跳到来源",L"Go to source",L"跳到來源"));
             AppendMenuW(menu,MF_STRING,Edit,trW(L"编辑",L"Edit",L"編輯"));
             if(item.key.starts_with(L"history/")||item.key.starts_with(L"favorite/")||item.key.starts_with(L"asset/"))AppendMenuW(menu,MF_STRING,Delete,trW(L"删除",L"Delete",L"刪除"));

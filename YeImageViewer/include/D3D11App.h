@@ -50,6 +50,14 @@ protected:
     bool IsCompatibilityBlurActive() const {return m_compatibilityBlurActive;}
     bool IsBackgroundRemoteSession() const {return m_backgroundRemoteSession;}
 
+    // 关闭淡出期间吞掉所有鼠标、键盘和右键菜单消息：窗口已经看不见了，但还要替背后的窗口挡住点击。
+    void SetInputSuspended(bool suspended) { m_inputSuspended = suspended; }
+    void SetWindowTransitionsDisabled(bool disabled) {
+        if (!m_hWnd) return;
+        const BOOL value = disabled ? TRUE : FALSE;
+        DwmSetWindowAttribute(m_hWnd, DWMWA_TRANSITIONS_FORCEDISABLED, &value, sizeof(value));
+    }
+
     // CPU 画布数据呈现到屏幕
     void PresentCanvas(const uint8_t* data, int width, int height, int stride);
 
@@ -61,6 +69,10 @@ protected:
     // 窗口句柄已经有了、D3D 设备还没开始建的时刻。
     // 建设备要七十毫秒，这段时间业务层可以先把图片解码派出去，两件事并行跑。
     virtual void onWindowCreated() {}
+    // 沉浸显示和全屏会把窗口撑满显示器，这时 GetWindowPlacement 的
+    // rcNormalPosition 已经是显示器尺寸。业务层在这两种形态下交回进入前的
+    // 普通窗口位置，保存时用它，否则「在沉浸/全屏里关闭」会把满屏当成普通窗口记下来。
+    virtual bool framedPlacementForSave(WINDOWPLACEMENT&) const { return false; }
     void saveSettings() const;
 
 protected:
@@ -93,6 +105,7 @@ protected:
     bool m_compatibilityBlurActive=false,m_backgroundRemoteSession=false;
     bool m_presentationBackdropRequested = false;
     bool m_compositionAlphaActive = false;
+    bool m_inputSuspended = false;
     UINT m_swapChainBufferCount = 1;
     IDCompositionDevice* m_pCompositionDevice = nullptr;
     IDCompositionTarget* m_pCompositionTarget = nullptr;
