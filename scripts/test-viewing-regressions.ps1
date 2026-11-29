@@ -209,7 +209,7 @@ function Set-Option([int]$Row,[int]$Option,[int]$Slot,[string]$Field='') {
         if ($settings -ne [IntPtr]::Zero) { break }
         Start-Sleep -Milliseconds 50
     } while ([DateTime]::UtcNow -lt $deadline)
-    if ($settings -eq [IntPtr]::Zero) { throw '设置窗口未打开' }
+    if ($settings -eq [IntPtr]::Zero) { $st=Read-State; throw ("设置窗口未打开。进程窗口："+[ViewingRegressionNative]::ListWindows([uint32]$process.Id)+"；设置路径 请求=$($st.settingRequests) 新开=$($st.settingLaunches) 激活旧窗=$($st.settingActivations) 线程=$($st.settingThreads) 运行中=$($st.settingWorking) 有窗口=$($st.settingHwnd)") }
     $counts = @(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,3,20,2,2,2,3)
     $naturalY = 52 + 216 + $Row*48 + 19
     $steps = [Math]::Max(0,[int][Math]::Ceiling(($naturalY-500)/72.0))
@@ -1316,7 +1316,7 @@ function Open-ShortcutSettings {
         do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
         while($settings -eq [IntPtr]::Zero -and $late.ElapsedMilliseconds -lt 10000)
         $state=Read-State
-        $detail="超时时进程窗口：$windows；状态 loading=$($state.loading) openAnimating=$($state.openAnimating) viewSettled=$($state.viewSettled)"
+        $detail="超时时进程窗口：$windows；状态 loading=$($state.loading) openAnimating=$($state.openAnimating) viewSettled=$($state.viewSettled)；设置路径 请求=$($state.settingRequests) 新开=$($state.settingLaunches) 激活旧窗=$($state.settingActivations) 线程=$($state.settingThreads) 运行中=$($state.settingWorking) 有窗口=$($state.settingHwnd)"
         if($settings -ne [IntPtr]::Zero) {throw "快捷键审计窗口晚开：超时 5 秒后又过 $($late.ElapsedMilliseconds) ms 才出现。$detail"}
         throw "快捷键审计窗口未打开（再等 10 秒也没有）。$detail"
     }

@@ -361,6 +361,10 @@ public:
     ~ExtraUIRes() {}
 };
 
+// 「打开设置」路径的诊断计数（交互探针输出）：请求、分支、线程是否起来。
+static std::atomic<int> probeSettingRequests{0}, probeSettingLaunches{0},
+    probeSettingActivations{0}, probeSettingThreads{0};
+
 class YeImageViewerApp : public D3D11App {
 public:
     static inline bool isLowZoom = false;
@@ -593,7 +597,7 @@ public:
         std::error_code error;
         if (editor.path.empty() ||
             !std::filesystem::is_regular_file(editor.path, error)) {
-            operateQueue.push({ ActionENUM::setting, 0 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 });
             return false;
         }
 
@@ -2533,7 +2537,7 @@ public:
                 break;
             case ToolbarCommand::Command::ZoomActual: operateQueue.push({ ActionENUM::zoomActual }); break;
             case ToolbarCommand::Command::Fullscreen: operateQueue.push({ ActionENUM::toggleFullScreen }); break;
-            case ToolbarCommand::Command::Settings: operateQueue.push({ ActionENUM::setting, 0 }); break;
+            case ToolbarCommand::Command::Settings: ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 }); break;
             case ToolbarCommand::Command::ZoomOut: operateQueue.push({ ActionENUM::zoomOut }); break;
             case ToolbarCommand::Command::ZoomIn: operateQueue.push({ ActionENUM::zoomIn }); break;
             case ToolbarCommand::Command::ScreenPicker: openScreenPicker(); break;
@@ -3296,16 +3300,16 @@ public:
             operateQueue.push({ ActionENUM::toggleExif });
             break;
         case ShortcutConfig::Action::OpenSettings:
-            operateQueue.push({ ActionENUM::setting, 0 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 });
             break;
         case ShortcutConfig::Action::RenameImage:
             renameCurrentImage();
             break;
         case ShortcutConfig::Action::OpenShortcuts:
-            operateQueue.push({ ActionENUM::setting, 2 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 2 });
             break;
         case ShortcutConfig::Action::OpenAbout:
-            operateQueue.push({ ActionENUM::setting, 3 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 3 });
             break;
         case ShortcutConfig::Action::DeleteImage:
             operateQueue.push({ ActionENUM::deleteImg });
@@ -3613,7 +3617,7 @@ public:
             }break;
 
             case VK_F1: {
-                operateQueue.push({ ActionENUM::setting, 0 });
+                ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 });
             }break;
 
             case VK_F2: {
@@ -3621,11 +3625,11 @@ public:
             }break;
 
             case VK_F3: {
-                operateQueue.push({ ActionENUM::setting, 2 });
+                ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 2 });
             }break;
 
             case VK_F4: {
-                operateQueue.push({ ActionENUM::setting, 3 });
+                ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 3 });
             }break;
 
             case VK_DELETE: { //DELETE
@@ -4031,15 +4035,15 @@ public:
         }break;
 
         case ContextMenu::openSetting: {
-            operateQueue.push({ ActionENUM::setting, 0 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 });
         }break;
 
         case ContextMenu::openHelp: {
-            operateQueue.push({ ActionENUM::setting, 2 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 2 });
         }break;
 
         case ContextMenu::aboutSoftware: {
-            operateQueue.push({ ActionENUM::setting, 3 });
+            ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 3 });
         }break;
 
         case ContextMenu::exitSoftware: {
@@ -5993,7 +5997,9 @@ public:
         put("readerAnchor",readerAnchor); put("readerDirty",readerDirty ? 1 : 0);
         put("toolbarVisible", extraUIFlag == ShowExtraUI::bottomToolbar ? 1 : 0);
         put("slideshowSeconds", GlobalVar::settingParameter.pptTimeout);
-        put("openAnimating", openAnimating ? 1 : 0); put("inertiaActive", kineticMotion.active() ? 1 : 0); put("inertiaStarts", kineticStarts);
+        put("openAnimating", openAnimating ? 1 : 0); put("settingRequests", probeSettingRequests.load()); put("settingLaunches", probeSettingLaunches.load());
+        put("settingActivations", probeSettingActivations.load()); put("settingThreads", probeSettingThreads.load());
+        put("settingWorking", Setting::isWorking ? 1 : 0); put("settingHwnd", Setting::hwnd ? 1 : 0); put("inertiaActive", kineticMotion.active() ? 1 : 0); put("inertiaStarts", kineticStarts);
         put("inertiaStartX", kineticImageAnchor.x); put("inertiaStartY", kineticImageAnchor.y);
         put("inertiaVX", kineticLastVelocity.x); put("inertiaVY", kineticLastVelocity.y);
         put("inertiaDuration", kineticMotion.duration());
@@ -6552,13 +6558,17 @@ public:
         }
 
         if (operateAction.action == ActionENUM::setting) {
+            // 计数器给窗口测试的超时诊断用：请求到了没有、走的哪条分支、线程起没起来。
             if (Setting::isWorking) {
+                ++probeSettingActivations;
                 Setting::curTabIdx = operateAction.value1;
                 PostMessageW(Setting::hwnd, MatWindow::WM_MATWINDOW_DRAW_REQUEST, 0, 0);
                 jarkUtils::activateWindow(Setting::hwnd);
             }
             else {
+                ++probeSettingLaunches;
                 std::thread settingThread([](int tabIdx, HWND placementWindow) {
+                    ++probeSettingThreads;
                     Setting setting(tabIdx, placementWindow);
                     }, operateAction.value1, m_hWnd);
                 settingThread.detach();
