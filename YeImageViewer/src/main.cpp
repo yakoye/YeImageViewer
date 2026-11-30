@@ -6066,7 +6066,7 @@ public:
         put("slideshowSeconds", GlobalVar::settingParameter.pptTimeout);
         put("openAnimating", openAnimating ? 1 : 0); put("settingRequests", probeSettingRequests.load()); put("settingLaunches", probeSettingLaunches.load());
         put("settingActivations", probeSettingActivations.load()); put("settingThreads", probeSettingThreads.load());
-        put("settingDeferred", probeSettingDeferred.load()); put("settingWorking", Setting::isWorking ? 1 : 0); put("settingHwnd", Setting::hwnd ? 1 : 0); put("inertiaActive", kineticMotion.active() ? 1 : 0); put("inertiaStarts", kineticStarts);
+        put("settingDeferred", probeSettingDeferred.load()); put("settingWorking", Setting::isWorking ? 1 : 0); put("settingHwnd", Setting::hwnd ? 1 : 0); put("settingCreateFailures", Setting::createFailures.load()); put("settingCreateError", static_cast<uint32_t>(Setting::lastCreateError.load())); put("settingLastLifetimeMs", Setting::lastLifetimeMs.load()); put("settingCloseReason", Setting::lastCloseReason.load()); put("inertiaActive", kineticMotion.active() ? 1 : 0); put("inertiaStarts", kineticStarts);
         put("inertiaStartX", kineticImageAnchor.x); put("inertiaStartY", kineticImageAnchor.y);
         put("inertiaVX", kineticLastVelocity.x); put("inertiaVY", kineticLastVelocity.y);
         put("inertiaDuration", kineticMotion.duration());

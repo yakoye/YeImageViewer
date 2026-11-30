@@ -1443,6 +1443,7 @@ private:
             return;
         }
         if (key == VK_ESCAPE) {
+            lastCloseReason = 1;
             PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
         }
         else if (key == VK_TAB) {
@@ -1503,8 +1504,10 @@ private:
     }
 
     void onRButtonUp() override {
-        if (GlobalVar::settingParameter.rightClickAction == 1)
+        if (GlobalVar::settingParameter.rightClickAction == 1) {
+            lastCloseReason = 2;
             PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+        }
     }
 
     void rebuildCanvasForDpi() {
@@ -1521,13 +1524,20 @@ private:
     }
 
     void windowsMainLoop(HWND placementWindow) {
-        if (!createWindow(winWidth, winHeight, windowsClassName, getUIStringW(39), placementWindow))
+        lastCloseReason = 0;
+        if (!createWindow(winWidth, winHeight, windowsClassName, getUIStringW(39), placementWindow)) {
+            ++createFailures;
+            lastCreateError = GetLastError();
             return;
+        }
         hwnd = m_hwnd;
+        const auto shownAt = std::chrono::steady_clock::now();
         // 建好窗口才知道所在显示器的 DPI。画布按物理像素重建，MatWindow 贴图时源和
         // 目标尺寸一致就是 1:1 拷贝，不会再经过拉伸。
         rebuildCanvasForDpi();
         runMessageLoop();
+        lastLifetimeMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - shownAt).count());
         if (editorNameCapture)
             commitEditorName();
         if (curTabIdx == 1)
@@ -1627,7 +1637,17 @@ public:
     }
 
     static void requestExit() {
-        if (hwnd)
+        if (hwnd) {
+            lastCloseReason = 3;
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
     }
+
+    // 「设置窗口未打开」的诊断（窗口测试超时时读探针）：建窗口失败几次、最后的错误码、
+    // 上一个设置窗口活了多久、是谁关的（0 其他/标题栏/外部 WM_CLOSE，1 Esc，2 右键，3 主程序退出）。
+    // 2026-11-30 全量闸门里出过一次「请求和线程都到了、窗口却没有」，当时分不清是没建成还是建了又被关。
+    static inline std::atomic<int> createFailures{0};
+    static inline std::atomic<unsigned long> lastCreateError{0};
+    static inline std::atomic<int> lastLifetimeMs{-1};
+    static inline std::atomic<int> lastCloseReason{0};
 };
