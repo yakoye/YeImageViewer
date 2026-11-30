@@ -53,6 +53,10 @@ protected:
     // 毛玻璃可用：DWM 材质或 Win10 兼容模糊申请成功，且存在 alpha 合成表面。
     bool IsFrostedGlassActive() const { return m_compositionAlphaActive && m_isFrostedGlassActive; }
     bool IsCompatibilityBlurActive() const {return m_compatibilityBlurActive;}
+    // 毛玻璃只铺在图片所在的那块：传本帧图片在客户区里的矩形（空矩形=收起）。
+    // 模糊放在主窗口正下方的一个无边框层窗口上，主窗口自己不再申请系统材质——
+    // 否则 Windows 会把整个窗口背后都模糊掉，图片外那圈透明灰就和选黑/白/棋盘格时不一样了。
+    void SetFrostRegion(const RECT& clientRect);
     bool IsBackgroundRemoteSession() const {return m_backgroundRemoteSession;}
 
     // 关闭淡出期间吞掉所有鼠标、键盘和右键菜单消息：窗口已经看不见了，但还要替背后的窗口挡住点击。
@@ -109,6 +113,12 @@ protected:
     bool m_isFrostedGlassActive = false;
     bool m_compatibilityBlurActive=false,m_backgroundRemoteSession=false;
     bool m_presentationBackdropRequested = false;
+    HWND m_frostLayer = nullptr;   // 毛玻璃层窗口（见 SetFrostRegion）
+    RECT m_frostRect{};            // 当前铺的区域（主窗口客户区坐标）
+    bool m_frostShown = false;
+    bool CreateFrostLayer(bool compatibility);
+    void DestroyFrostLayer();
+    void PlaceFrostLayer();
     bool m_compositionAlphaActive = false;
     bool m_inputSuspended = false;
     UINT m_swapChainBufferCount = 1;

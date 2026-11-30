@@ -138,6 +138,21 @@ inline int runBackgroundWindowProbe(const std::filesystem::path& viewer,
                         abs(int(GetBValue(first))-GetBValue(changed))>60);
                     SetWindowLongPtrW(behind,GWLP_USERDATA,0);InvalidateRect(behind,nullptr,FALSE);pump(100);
                     std::cout<<"DIAG blur variation="<<variation<<"\n";
+                    // 毛玻璃只铺在图片下面：图片外那圈和其他四种背景一样是「清楚的底图 + 六成黑」，不许被模糊
+                    // （维护者 2026-12-01：选毛玻璃时图片外也变了）。条纹 8 像素一换色，被模糊了就对不上。
+                    POINT outside{24,130};ClientToScreen(window,&outside);
+                    screen=GetDC(nullptr);int outsideMismatches=0;
+                    for(int x=0;x<64;++x){
+                        const auto pixel=GetPixel(screen,outside.x+x,outside.y);
+                        const auto backing=(((outside.x+x)/8)&1)?RGB(20,80,240):RGB(240,60,20);
+                        const COLORREF expected=RGB((GetRValue(backing)*102+127)/255,
+                            (GetGValue(backing)*102+127)/255,(GetBValue(backing)*102+127)/255);
+                        if(abs(int(GetRValue(pixel))-GetRValue(expected))>3||abs(int(GetGValue(pixel))-GetGValue(expected))>3||
+                            abs(int(GetBValue(pixel))-GetBValue(expected))>3)++outsideMismatches;
+                    }
+                    ReleaseDC(nullptr,screen);
+                    std::cout<<"DIAG frosted outside mismatches="<<outsideMismatches<<"\n";
+                    passOrFail("毛玻璃时图片外仍为原透明灰，背后不被模糊（与黑/白/棋盘格一致）",outsideMismatches==0);
                 } else passOrFail("选择任一图片背景后图片外仍为原透明灰",mismatches==0);
                 std::cout<<"DIAG shape="<<shape<<" command="<<action<<" mismatches="<<mismatches<<"\n";
             }

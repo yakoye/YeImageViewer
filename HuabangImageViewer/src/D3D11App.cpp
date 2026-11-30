@@ -163,6 +163,7 @@ D3D11App::D3D11App(bool openImageOnCursorMonitor) {
 }
 
 D3D11App::~D3D11App() {
+    DestroyFrostLayer();
     this->DiscardDeviceResources();
 }
 
@@ -388,42 +389,117 @@ void D3D11App::ApplyWindowBackgroundMode() {
         return;
     }
 
+    // 主窗口自己永远不申请模糊：Windows 的背景材质只能整窗生效，会把图片外那圈透明灰背后也模糊掉，
+    // 和选黑/白/棋盘格时不一样（维护者 2026-12-01 反馈）。模糊改由正下方的层窗口只铺在图片区域。
     setLegacyBlur(m_hWnd, false);
-    // 普通与沉浸统一：只有毛玻璃启用模糊，完全透明必须去掉所有系统背景材质。
+    {
+        const BOOL noAlpha = FALSE;
+        const DWM_SYSTEMBACKDROP_TYPE noBackdrop = DWMSBT_NONE;
+        DwmSetWindowAttribute(m_hWnd, DWMWA_REDIRECTIONBITMAP_ALPHA, &noAlpha, sizeof(noAlpha));
+        DwmSetWindowAttribute(m_hWnd, DWMWA_SYSTEMBACKDROP_TYPE, &noBackdrop, sizeof(noBackdrop));
+    }
     const auto mode = BackgroundRenderer::normalizeMode(
         GlobalVar::settingParameter.backgroundMode);
     const bool requestFrostedGlass = BackgroundPolicy::requestsFrostedGlass(
         m_presentationBackdropRequested, mode);
-    const BOOL useAlpha = requestFrostedGlass ? TRUE : FALSE;
-    const DWM_SYSTEMBACKDROP_TYPE backdrop = requestFrostedGlass ?
-        DWMSBT_TRANSIENTWINDOW : DWMSBT_NONE;
-
-    const HRESULT alphaResult = DwmSetWindowAttribute(
-        m_hWnd, DWMWA_REDIRECTIONBITMAP_ALPHA, &useAlpha, sizeof(useAlpha));
     wchar_t forceLegacy[2]{};
     const bool legacyProbe = GetEnvironmentVariableW(L"HUABANG_IMAGEVIEWER_TEST_LEGACY_BLUR",
         forceLegacy, ARRAYSIZE(forceLegacy)) && forceLegacy[0] == L'1';
     m_backgroundRemoteSession=isRemoteGraphicsSession();m_compatibilityBlurActive=false;
     // 远程会话里系统材质可能成功返回却只是实色；优先使用可实时模糊底图的兼容路径。
     const bool compatibility=BackgroundPolicy::preferCompatibilityBlur(m_backgroundRemoteSession,legacyProbe);
-    const HRESULT backdropResult = compatibility && requestFrostedGlass ? E_NOTIMPL :
-        DwmSetWindowAttribute(m_hWnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
-    m_isFrostedGlassActive = m_compositionAlphaActive && requestFrostedGlass &&
-        SUCCEEDED(backdropResult);
-    (void)alphaResult; // 新版属性不是已有 DirectComposition alpha 表面的必要条件。
-
-    // 系统材质不可用时移除残留，再探测 Win10 blur-behind；两者都失败才回退实色。
-    if (requestFrostedGlass && !m_isFrostedGlassActive) {
-        const BOOL disableAlpha = FALSE;
-        const DWM_SYSTEMBACKDROP_TYPE noBackdrop = DWMSBT_NONE;
-        DwmSetWindowAttribute(m_hWnd, DWMWA_REDIRECTIONBITMAP_ALPHA,
-            &disableAlpha, sizeof(disableAlpha));
-        DwmSetWindowAttribute(m_hWnd, DWMWA_SYSTEMBACKDROP_TYPE,
-            &noBackdrop, sizeof(noBackdrop));
-        m_isFrostedGlassActive = m_compositionAlphaActive && setLegacyBlur(m_hWnd, true);
-        m_compatibilityBlurActive=m_isFrostedGlassActive;
-    }
+    DestroyFrostLayer();
+    m_isFrostedGlassActive = m_compositionAlphaActive && requestFrostedGlass && CreateFrostLayer(compatibility);
     DwmFlush();
+}
+
+namespace {
+LRESULT CALLBACK frostLayerProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    switch (message) {
+    case WM_NCHITTEST: return HTTRANSPARENT;          // 永远点不到它：鼠标归上面的主窗口
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    // 这层从不激活；Windows 11 的系统材质对「非激活」窗口会退成实色。始终按激活态回应，材质保持模糊。
+    case WM_NCACTIVATE: return DefWindowProcW(hwnd, WM_NCACTIVATE, TRUE, lParam);
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {                                   // 黑色 = 透明，露出系统模糊
+        PAINTSTRUCT ps{}; const HDC dc = BeginPaint(hwnd, &ps);
+        FillRect(dc, &ps.rcPaint, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        EndPaint(hwnd, &ps); return 0;
+    }
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+}
+
+bool D3D11App::CreateFrostLayer(bool compatibility) {
+    static const bool registered = [] {
+        WNDCLASSEXW cls{ sizeof(cls) };
+        cls.lpfnWndProc = frostLayerProc; cls.hInstance = GetModuleHandleW(nullptr);
+        cls.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        cls.lpszClassName = L"HuabangImageViewer.FrostLayer";
+        return RegisterClassExW(&cls) != 0;
+    }();
+    if (!registered || !m_hWnd) return false;
+    // 不设 owner：被拥有的窗口永远排在拥有者上面，而这层必须在主窗口正下方。
+    // 工具窗口 + 不激活：不进任务栏和 Alt+Tab，也抢不走焦点。
+    m_frostLayer = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"HuabangImageViewer.FrostLayer", L"",
+        WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!m_frostLayer) return false;
+    const BOOL noTransitions = TRUE;
+    DwmSetWindowAttribute(m_frostLayer, DWMWA_TRANSITIONS_FORCEDISABLED, &noTransitions, sizeof(noTransitions));
+    const BOOL dark = GlobalVar::isCurrentUIDarkMode ? TRUE : FALSE;
+    DwmSetWindowAttribute(m_frostLayer, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+    bool ok = false;
+    if (!compatibility) {
+        const MARGINS whole{ -1, -1, -1, -1 };
+        DwmExtendFrameIntoClientArea(m_frostLayer, &whole);
+        const DWM_SYSTEMBACKDROP_TYPE backdrop = DWMSBT_TRANSIENTWINDOW;
+        ok = SUCCEEDED(DwmSetWindowAttribute(m_frostLayer, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop)));
+        if (ok) SendMessageW(m_frostLayer, WM_NCACTIVATE, TRUE, 0);
+    }
+    if (!ok) {
+        m_compatibilityBlurActive = setLegacyBlur(m_frostLayer, true);
+        ok = m_compatibilityBlurActive;
+    }
+    if (!ok) DestroyFrostLayer();
+    m_frostRect = {}; m_frostShown = false;
+    return ok;
+}
+
+void D3D11App::DestroyFrostLayer() {
+    if (m_frostLayer) DestroyWindow(m_frostLayer);
+    m_frostLayer = nullptr; m_frostRect = {}; m_frostShown = false;
+}
+
+void D3D11App::SetFrostRegion(const RECT& clientRect) {
+    if (!m_frostLayer) return;
+    if (EqualRect(&clientRect, &m_frostRect) && m_frostShown == !IsRectEmpty(&clientRect)) return;
+    m_frostRect = clientRect;
+    PlaceFrostLayer();
+}
+
+// 把层窗口放到主窗口正下方、盖住图片在屏幕上的位置；主窗口看不见（最小化/隐藏）或没有图片时收起。
+void D3D11App::PlaceFrostLayer() {
+    if (!m_frostLayer) return;
+    RECT client{};
+    const bool usable = m_hWnd && IsWindowVisible(m_hWnd) && !IsIconic(m_hWnd) && GetClientRect(m_hWnd, &client);
+    RECT area{};
+    if (!usable || !IntersectRect(&area, &m_frostRect, &client)) {
+        if (m_frostShown) ShowWindow(m_frostLayer, SW_HIDE);
+        m_frostShown = false;
+        return;
+    }
+    POINT origin{ area.left, area.top };
+    ClientToScreen(m_hWnd, &origin);
+    // 主窗口置顶时这层也得置顶，否则插不到它正下方
+    const bool topmost = (GetWindowLongPtrW(m_hWnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    const bool layerTopmost = (GetWindowLongPtrW(m_frostLayer, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+    if (topmost != layerTopmost)
+        SetWindowPos(m_frostLayer, topmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    SetWindowPos(m_frostLayer, m_hWnd, origin.x, origin.y, area.right - area.left, area.bottom - area.top,
+        SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+    m_frostShown = true;
 }
 
 void D3D11App::SetPresentationBackdrop(bool enabled) {
@@ -827,6 +903,12 @@ LRESULT D3D11App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 
     case WM_SIZE:
         pApp->OnResize(LOWORD(lParam), HIWORD(lParam));
+        pApp->PlaceFrostLayer();
+        break;
+
+    // 主窗口挪动、被激活抬到最上、显示隐藏时，毛玻璃层跟着回到它正下方
+    case WM_WINDOWPOSCHANGED:
+        if (pApp->m_frostLayer) pApp->PlaceFrostLayer();
         break;
 
     case WM_WTSSESSION_CHANGE:

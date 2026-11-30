@@ -1182,7 +1182,10 @@ public:
             rect.width - padding * 2 - 80 * overlayDpi() / 96, curPar.curFrameIdxMax + 1));
     }
 
+    RECT readerFrostRect{};  // 连续阅读这一帧实际画出来的页面范围的并集（毛玻璃层只铺这里）
+
     void drawReadingCanvas(cv::Mat& canvas) {
+        readerFrostRect = {};
         prepareReader();
         fillCanvasBackground(canvas);
         readerWaiting = false;
@@ -1240,6 +1243,12 @@ public:
             const int h = std::max(1, static_cast<int>(std::lround(page.height)));
             const cv::Rect target = cv::Rect{x, y, w, h} & cv::Rect{0, 0, canvas.cols, std::max(1, canvas.rows - 52)};
             if (target.empty()) continue;
+            {
+                const RECT pageRect{ target.x, target.y, target.x + target.width, target.y + target.height };
+                RECT merged{};
+                UnionRect(&merged, &readerFrostRect, &pageRect);
+                readerFrostRect = merged;
+            }
             auto& tile = readerTiles[page.index];
             auto asset = resolved.contains(page.index) ? resolved[page.index] : sourceFor(page.index);
             const auto transform = page.index == curFileIdx ? RotationStore::Transform{curPar.rotation, curPar.flipHorizontal, curPar.flipVertical} : rememberedTransform(imgFileList[page.index]);
@@ -6384,6 +6393,30 @@ public:
 
     void updateMainCanvas() {
         PresentCanvas(mainCanvas.ptr(), mainCanvas.cols, mainCanvas.rows, (int)mainCanvas.step);
+        SetFrostRegion(frostRegionForFrame());
+    }
+
+    // 毛玻璃只铺在图片所在的区域（D3D11App::SetFrostRegion）：图片外那圈透明灰背后保持清楚，
+    // 和选黑色/白色/棋盘格时一样。没有图片（主页、打不开的提示图、加载占位）时整个收起。
+    RECT frostRegionForFrame() const {
+        if (!IsFrostedGlassActive() || !hasCurrentImagePath()) return {};
+        if (readingEnabled()) return readerFrostRect;
+        const auto* asset = curPar.imageAssetPtr.get();
+        if (!asset || asset->primaryFrame.cols <= 1 || imgDB.isErrorTipsFrame(asset->primaryFrame)) return {};
+        const int viewportW = imageViewportWidth();
+        const bool upright = curPar.rotation == 0 || curPar.rotation == 2;
+        const int srcW = upright ? curPar.width : curPar.height;
+        const int srcH = upright ? curPar.height : curPar.width;
+        if (srcW <= 0 || srcH <= 0) return {};
+        const double renderedW = (double)srcW * curPar.zoomCur / curPar.ZOOM_BASE;
+        const double renderedH = (double)srcH * curPar.zoomCur / curPar.ZOOM_BASE;
+        const int left = curPar.slideCur.x + (int)std::round((viewportW - renderedW) / 2.0);
+        const int top = curPar.slideCur.y + (int)std::round((winHeight - renderedH) / 2.0);
+        RECT image{ left, top, left + (int)std::round(renderedW), top + (int)std::round(renderedH) };
+        const RECT viewport{ 0, 0, viewportW, winHeight };
+        RECT visible{};
+        IntersectRect(&visible, &image, &viewport);
+        return visible;
     }
 
 
@@ -6530,6 +6563,7 @@ public:
         else
             closingFrame.convertTo(closingCanvas, CV_8UC4, CloseFadePolicy::opacity(elapsed));
         PresentCanvas(closingCanvas.ptr(), closingCanvas.cols, closingCanvas.rows, (int)closingCanvas.step);
+        SetFrostRegion({}); // 开合动画里图片在缩放，层窗口跟不上逐帧变化，先收起
         // 查「关闭动画为什么慢」用：每帧记一次合成+上屏耗时（只在设了 HUABANG_IMAGEVIEWER_STARTUP_TRACE 时写）。
         const auto frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - composeStart).count();
         StartupTrace::mark(std::format("close.frame anim={:.0f} cost={:.1f}", elapsed, frameMs).c_str());
@@ -6581,6 +6615,7 @@ public:
                 }
                 composeTransition(openCache, step, openCanvas);
                 PresentCanvas(openCanvas.ptr(), openCanvas.cols, openCanvas.rows, (int)openCanvas.step);
+                SetFrostRegion({});
                 return;
             }
         }
