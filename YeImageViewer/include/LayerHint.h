@@ -2,7 +2,8 @@
 
 #include <algorithm>
 
-// 打开带图层的文件（PSD/PSB 等）时左上角那条淡淡的「含 N 个图层 · 点击查看」提示。
+// 打开带图层的文件（PSD/PSB 等）时右上角那条淡淡的「含 N 个图层 · 点击查看」提示。
+// 放右上角：点了以后图层与通道面板就从右边出来，提示和结果在同一侧（维护者 2026-11-30）。
 // 这里只管时序和位置（有配套单元测试），怎么画、点了做什么在 main.cpp。
 //
 // 维护者 2026-11-30 定的：提示要「淡」——不抢画面、几秒后自己消失、同一个文件本次运行只提示一次；
@@ -53,15 +54,15 @@ constexpr bool intersects(Rect a, Rect b) {
         a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
-// 左上角；topOffset 是沉浸显示信息条要让开的高度，avoid 是同在左上角的别的标记（实况/RAW）。
-// 放不下（窗口太小）就返回空，不画也不能点。
+// 右上角；topOffset 是沉浸显示信息条要让开的高度，avoid 是同在右上角的按钮（沉浸显示的关闭钮），
+// 撞上了就挪到它左边。放不下（窗口太小）就返回空，不画也不能点。
 constexpr Rect place(int canvasWidth, int canvasHeight, int dpi, int textWidth, int topOffset = 0, Rect avoid = {}) {
     const int margin = scaled(LOGICAL_MARGIN, dpi);
     const int height = scaled(LOGICAL_HEIGHT, dpi);
     const int width = scaled(LOGICAL_PADDING * 2 + LOGICAL_ICON + LOGICAL_ICON_GAP, dpi) + std::max(0, textWidth);
-    Rect r{ margin, margin + std::max(0, topOffset), width, height };
-    if (intersects(r, avoid)) r.y = avoid.y + avoid.height + scaled(6, dpi);
-    if (r.x + r.width > canvasWidth - margin || r.y + r.height > canvasHeight - margin) return {};
+    Rect r{ canvasWidth - margin - width, margin + std::max(0, topOffset), width, height };
+    if (intersects(r, avoid)) r.x = avoid.x - scaled(6, dpi) - width;
+    if (r.x < margin || r.y + r.height > canvasHeight - margin) return {};
     return r;
 }
 

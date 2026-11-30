@@ -782,14 +782,14 @@ void expectLayerHint() {
     passOrFail("hovering pins the hint at full opacity", opacity(hoverElapsed()) == 255);
     passOrFail("layer hint stays faint (surface at most ~55% opaque)", (SURFACE_ARGB >> 24) <= 0x8C);
     const auto r = place(1200, 800, 96, 160);
-    passOrFail("layer hint sits in the top-left corner", r.x == LOGICAL_MARGIN && r.y == LOGICAL_MARGIN && r.height == LOGICAL_HEIGHT);
+    passOrFail("layer hint sits in the top-right corner (the layers panel opens on the right)", r.x + r.width == 1200 - LOGICAL_MARGIN && r.y == LOGICAL_MARGIN && r.height == LOGICAL_HEIGHT);
     passOrFail("layer hint is clickable inside and not outside", r.contains(r.x + 1, r.y + 1) && !r.contains(r.x + r.width, r.y));
     const auto scaledRect = place(2400, 1600, 192, 320);
-    passOrFail("layer hint scales with DPI", scaledRect.height == LOGICAL_HEIGHT * 2 && scaledRect.x == LOGICAL_MARGIN * 2);
+    passOrFail("layer hint scales with DPI", scaledRect.height == LOGICAL_HEIGHT * 2 && scaledRect.x + scaledRect.width == 2400 - LOGICAL_MARGIN * 2);
     passOrFail("layer hint moves below the fullscreen info bar", place(1200, 800, 96, 160, 40).y == LOGICAL_MARGIN + 40);
-    const Rect live{ 12, 12, 32, 32 };
-    const auto moved = place(1200, 800, 96, 160, 0, live);
-    passOrFail("layer hint does not overlap the Live/RAW badge", !intersects(moved, live) && moved.y > live.y);
+    const Rect close{ 1200 - 46, 0, 46, 46 };
+    const auto moved = place(1200, 800, 96, 160, 0, close);
+    passOrFail("layer hint moves left of the immersive close button", !intersects(moved, close) && moved.x + moved.width <= close.x && moved.y == LOGICAL_MARGIN);
     passOrFail("layer hint is dropped when the window is too small", place(150, 40, 96, 160).empty());
 }
 

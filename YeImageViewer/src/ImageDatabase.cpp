@@ -1894,8 +1894,9 @@ cv::Mat ImageDatabase::loadImageWinCOM(wstring_view path, std::span<const uint8_
 
     if (cmyk) {
         // 直接取四个墨量通道，避免 WIC 通用逐像素转换既慢又忽略嵌入 CMYK ICC。
-        std::vector<uint8_t> pixels(bufferBytes);
-        if (FAILED(frame->CopyPixels(nullptr, static_cast<UINT>(widthBytes), static_cast<UINT>(bufferBytes), pixels.data()))) return {};
+        StartupTrace::mark("cmyk.begin");
+        // ICC 先取（不需要像素），这样能边解码边转色：WIC 的 JPEG 解码是单线程，按行段取像素，
+        // 每取完一段就交给其余核去转，转色时间基本藏在解码后面。
         std::vector<uint8_t> profile;
         UINT contextCount = 0;
         if (SUCCEEDED(frame->GetColorContexts(0, nullptr, &contextCount)) && contextCount > 0) {
@@ -1911,9 +1912,26 @@ cv::Mat ImageDatabase::loadImageWinCOM(wstring_view path, std::span<const uint8_
             }
         }
         if (profile.empty() && page == 0) profile = ColorManager::readEmbeddedIccProfile(path, buf);
-        auto converted = CmykColor::convert(pixels, width, height, profile, cmyk16 ? 16 : 8);
-        if (converted.empty()) return {};
-        return cv::Mat(height, width, CV_8UC4, converted.data()).clone();
+        const CmykColor::Converter cmykConverter(profile, cmyk16 ? 16 : 8, width, pixelCount);
+        if (!cmykConverter.valid()) return {};
+        cv::Mat result(static_cast<int>(height), static_cast<int>(width), CV_8UC4);
+        std::vector<uint8_t> pixels(bufferBytes);
+        const UINT band = 256;
+        concurrency::task_group converting;
+        bool copied = true;
+        for (UINT y = 0; y < height && copied; y += band) {
+            const UINT rows = std::min(band, height - y);
+            uint8_t* bandPixels = pixels.data() + static_cast<size_t>(y) * widthBytes;
+            const WICRect rect{ 0, static_cast<INT>(y), static_cast<INT>(width), static_cast<INT>(rows) };
+            copied = SUCCEEDED(frame->CopyPixels(&rect, static_cast<UINT>(widthBytes), static_cast<UINT>(widthBytes * rows), bandPixels));
+            if (copied) converting.run([&cmykConverter, &result, bandPixels, y, rows] {
+                cmykConverter.rows(bandPixels, result.ptr<uint8_t>(static_cast<int>(y)), result.step[0], static_cast<int>(rows));
+            });
+        }
+        converting.wait();
+        StartupTrace::mark("cmyk.converted");
+        if (!copied) return {};
+        return result;
     }
 
     ComPtr<IWICFormatConverter> converter;

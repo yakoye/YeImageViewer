@@ -5973,7 +5973,11 @@ public:
         const std::string text = std::string(tr("含 ", "", "含 ")) + count +
             tr(" 个图层 · 点击查看", " layers · Click to view", " 個圖層 · 點擊查看");
         const int textWidth = textDrawer.measureWidth(text.c_str()) + S(2);
-        const LayerHint::Rect avoid{ liveBadgeRect.x, liveBadgeRect.y, liveBadgeRect.width, liveBadgeRect.height };
+        LayerHint::Rect avoid{};
+        if (presentationCloseVisible()) {
+            const auto close = OverlayLayout::presentationCloseRect(canvas.cols, canvas.rows, dpi);
+            avoid = { close.x, close.y, close.width, close.height };
+        }
         const auto r = LayerHint::place(canvas.cols, canvas.rows, dpi, textWidth,
             FullscreenInfoBar::badgeTopOffset(fullscreenInfoBarVisible(), dpi), avoid);
         if (r.empty()) return;

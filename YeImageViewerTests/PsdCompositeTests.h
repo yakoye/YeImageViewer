@@ -13,6 +13,30 @@ inline void expectPsdComposites() {
     auto inks = CmykColor::convert(std::vector<uint8_t>{0,255,255,0, 255,0,255,0, 255,255,0,0, 0,0,0,255},4,1,{});
     passOrFail("CMYK 转换保留 K 和 RGB 通道顺序", inks == std::vector<uint8_t>({0,0,255,255,0,255,0,255,255,0,0,255,0,0,0,255}));
     passOrFail("CMYK 非法缓冲拒绝", CmykColor::convert(std::vector<uint8_t>{0},4,1,{}).empty());
+    {
+        // 大图 8 位 CMYK 走查表快路径（CmykColor::FastTransform）：与 lcms 逐像素转换对照，每通道最多差 2 级。
+        // 默认用仓库里的合成 CMYK 配置；设 YE_CMYK_ICC=<路径> 可换成真实配置（如 Adobe 的 SWOP / Japan Color）复核。
+        char iccOverride[1024]{};
+        const bool overridden = GetEnvironmentVariableA("YE_CMYK_ICC", iccOverride, sizeof(iccOverride)) > 0;
+        std::ifstream iccStream(overridden ? std::filesystem::path(iccOverride) : std::filesystem::path(L"test/thumbnail-scaling/synthetic-cmyk.icc"), std::ios::binary);
+        const std::vector<uint8_t> icc((std::istreambuf_iterator<char>(iccStream)), {});
+        const size_t w = 1024, h = 1024;
+        std::vector<uint8_t> cmyk(w * h * 4);
+        uint32_t seed = 12345;
+        for (size_t i = 0; i < cmyk.size(); ++i) { seed = seed * 1664525u + 1013904223u; cmyk[i] = uint8_t(seed >> 24); }
+        // 前几个像素放极值和灰阶，覆盖格点边界（0、255）和只有 K 的情况
+        const uint8_t corners[][4]{{0,0,0,0},{255,255,255,255},{0,0,0,255},{255,0,0,0},{0,255,0,0},{0,0,255,0},{128,128,128,0},{0,0,0,128},{12,200,77,31}};
+        for (size_t i = 0; i < std::size(corners); ++i) std::copy_n(corners[i], 4, cmyk.begin() + i * 4);
+        const auto fast = CmykColor::convert(cmyk, w, h, icc, 8, false);
+        const auto exact = CmykColor::convert(cmyk, w, h, icc, 8, true);
+        int worst = 0;
+        for (size_t i = 0; i < fast.size() && i < exact.size(); ++i) worst = std::max(worst, std::abs(int(fast[i]) - int(exact[i])));
+        passOrFail("大图 CMYK 查表快路径与 lcms 逐像素结果每通道最多差 2 级", !icc.empty() && fast.size() == exact.size() && !fast.empty() && worst <= 2);
+        bool opaque = true;
+        for (size_t i = 3; i < fast.size(); i += 4) opaque &= fast[i] == 255;
+        passOrFail("CMYK 快路径输出全不透明", opaque);
+        if (worst > 2) std::printf("  CMYK fast path worst channel difference: %d\n", worst);
+    }
     const std::filesystem::path root = L"test/compatibility";
     int cases = 0;
     for (const auto& file : std::filesystem::directory_iterator(root)) {
