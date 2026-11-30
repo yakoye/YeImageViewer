@@ -6,6 +6,18 @@ This file provides guidance to Codex and other coding agents when working with c
 
 YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查看器，使用 C++23、Win32、Direct3D 11 和 OpenCV 构建。它重点支持大量静态图、动图、RAW、LivePhoto/MotionPhoto、EXIF 信息显示、打印/简单编辑和文件关联。
 
+## 工程规范（必读，优先于下文的一切习惯做法）
+
+`docs/规范/` 是整个工程的规矩，开工前读 `docs/规范/README.md`：
+
+- **维护者是唯一的产品决策人。** 用户/论坛/Issue 的需求和维护者取向冲突时以维护者为准，**先问再做**；
+  加工具栏按钮、加顶层菜单项、加设置、改默认值一律视为可能冲突。裁决记在 `docs/规范/反馈跟踪.md`。
+- 硬约束清单（H1～H13）和「谁来拦」在 `docs/规范/README.md`；界面统一规则在 `docs/规范/界面规范.md`；
+  犯过的错在 `docs/规范/错误复盘.md`，同类错误不许再犯。
+- 每轮开工先读问题箱：`./scripts/read-inbox.ps1`（文件在 `\\192.168.7.100\Downloads\yakoye-release\YeImageViewer\问题箱.md`），
+  再看 GitHub Issues 和小众软件发布帖（地址在反馈跟踪.md）。
+- 发布到 GitHub 只用 `./scripts/publish-github-release.ps1`（默认演练，`-Publish` 需维护者同意），不手敲 git 打标签。
+
 ## 常用命令
 
 本项目优先使用 PowerShell 执行仓库根目录下的 `buildRelease.ps1` 脚本进行编译、构建：

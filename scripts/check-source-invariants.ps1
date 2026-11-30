@@ -459,3 +459,24 @@ if ($testReadmeMatch.Groups[1].Value -ne $fileVersion -or
 
 Write-Host ("PASS the About page, both READMEs, the test README, FileVersion, and " +
     "ProductVersion all say v$appVersion ($fileVersion).")
+
+# 右键菜单（docs/规范/界面规范.md 第 2 节）：顶层项数有上限，菜单文字必须三语。
+# 违反了照样编译运行——多一项只是菜单越来越长，写死 L"中文" 只是英文/繁體界面里冒出一行中文。
+$menuSource = [IO.File]::ReadAllText((Join-Path $repoRoot "YeImageViewer/src/D3D11App.cpp"))
+$menuBody = [regex]::Match($menuSource, '(?s)HMENU D3D11App::CreateContextMenu\(HWND hwnd\) \{(?<body>.*?)?
+    return hMenu;')
+if (-not $menuBody.Success) {
+    throw "Context menu invariant failed: D3D11App::CreateContextMenu could not be located, so the menu rules can no longer be checked."
+}
+$MaxTopLevelMenuItems = 24
+$topLevel = [regex]::Matches($menuBody.Groups['body'].Value, 'AppendMenuW\(\s*hMenu\s*,(?!\s*MF_SEPARATOR)').Count
+if ($topLevel -gt $MaxTopLevelMenuItems) {
+    throw ("Context menu invariant failed: the right-click menu has $topLevel top-level items (limit " +
+        "$MaxTopLevelMenuItems). Group related items into a submenu instead of adding another top-level entry.")
+}
+$rawLabels = [regex]::Matches($menuBody.Groups['body'].Value, 'AppendMenuW\(\s*\w+\s*,[^,;]*,[^,;]*,\s*L"')
+if ($rawLabels.Count -gt 0) {
+    throw ("Context menu invariant failed: $($rawLabels.Count) menu label(s) are raw L-string literals; " +
+        "use trW(简, English, 繁) or getUIStringW so all three UI languages get their own text.")
+}
+Write-Host "PASS the right-click menu has $topLevel top-level items (limit $MaxTopLevelMenuItems) and every label goes through trW/getUIStringW."

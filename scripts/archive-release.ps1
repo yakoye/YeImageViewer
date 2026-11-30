@@ -46,6 +46,14 @@ foreach ($root in $ArchiveRoots) {
             }
         }
         Write-Host "PASS Release 产物大小与 SHA-256 全部一致：$destination"
+        # 逐文件核对通过之后才指向它：100 机器上的 copy-to-release.bat 读 LATEST.txt 换新版，
+        # 归档一完成维护者就能手测，不用等测试跑完（docs/规范/发布与交付.md）。候选版目录名含中文，bat 不认，不更新。
+        if (-not $version.Contains('-')) {
+            $productRoot = Join-Path $root 'YeImageViewer'
+            [IO.File]::WriteAllText((Join-Path $productRoot 'LATEST.txt'), "v$version\$buildFolder", [Text.Encoding]::ASCII)
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'copy-to-release.bat') -Destination (Join-Path $productRoot 'copy-to-release.bat') -Force
+            Write-Host "PASS LATEST.txt → v$version\$buildFolder（$productRoot）"
+        }
     } catch {$failures += "${root}：$($_.Exception.Message)"}
 }
 if ($failures.Count) {throw ('Release 归档未全部完成：' + ($failures -join '; '))}

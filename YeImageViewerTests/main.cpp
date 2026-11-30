@@ -775,15 +775,31 @@ void expectTooltipPolicy() {
 void expectImmersiveTransition() {
     using namespace ImmersiveTransition;
     const auto first = open(0), mid = open(OPEN_MS / 2.0), last = open(OPEN_MS);
-    passOrFail("open animation starts as a tiny image like Picasa (about 1/25 of the final width)",
-        first.imageScale == OPEN_START_SCALE && first.backdropOpacity == 0 && !first.done);
-    passOrFail("open animation is ease-out: more than half grown at the halfway point",
-        mid.imageScale > 0.8 && mid.imageScale < 1 && mid.imageOpacity == 1);
+    // 1.40.0 维护者录屏：照 Picasa 从 4% 起步、背景从 0 压暗，首帧是一个没压暗背景的小方块，
+    // 看起来像「闪了一帧小图」。现在从 85% 起步，图和背景同一条曲线淡入。
+    passOrFail("open animation never starts as a small separate-looking image (>= 85% size)",
+        OPEN_START_SCALE >= 0.85 && first.imageScale == OPEN_START_SCALE && !first.done);
+    bool together = true;
+    for (int ms = 0; ms <= OPEN_MS; ++ms) together = together && open(ms).imageOpacity == open(ms).backdropOpacity;
+    passOrFail("open animation fades image and dimmed backdrop in together (no image on an undimmed desktop)",
+        together && first.imageOpacity == 0);
+    passOrFail("open animation is short and ease-out: most of the fade is done at the halfway point",
+        OPEN_MS <= 250 && mid.imageOpacity > 0.8 && mid.imageScale > 0.95 && mid.imageScale < 1);
     passOrFail("open animation ends exactly at the real layout", last.imageScale == 1 &&
         last.imageOpacity == 1 && last.backdropOpacity == 1 && last.done);
     bool grows = true;
     for (int ms = 1; ms <= OPEN_MS; ++ms) grows = grows && open(ms).imageScale >= open(ms - 1).imageScale;
     passOrFail("open animation never shrinks back", grows);
+    // 进度按上屏帧推进、每帧有上限：每帧都慢（300 ms）时也要放够约 200/34 ≈ 6 帧，不会只剩首末两帧。
+    passOrFail("a slow frame advances the open animation by at most one capped step",
+        frameAdvance(300) == MAX_FRAME_ADVANCE_MS && frameAdvance(16.7) == 16.7 &&
+        frameAdvance(0) == 0 && frameAdvance(-5) == 0);
+    {
+        double elapsed = 0; int frames = 0;
+        while (!open(elapsed).done && frames < 1000) { elapsed += frameAdvance(300); ++frames; }
+        passOrFail("even with every frame slow, the open animation shows at least 5 steps",
+            frames >= 5 && open(frameAdvance(300)).imageOpacity < 0.6);
+    }
 
     const auto c0 = close(0), c1 = close(CLOSE_MS * 0.5), c2 = close(CLOSE_MS);
     passOrFail("close animation starts from the current frame unchanged",

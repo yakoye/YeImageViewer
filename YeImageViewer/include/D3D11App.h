@@ -29,6 +29,8 @@ public:
     virtual void OnContextMenuClosed() {}
     virtual void OnScreenPickerResult(WPARAM, LPARAM) {}
     virtual bool CanBrowseLayers() const { return false; }
+    // 当前图有没有旋转或镜像：右键「保存 ▸ 旋转/镜像保存到原图」据此置灰。
+    virtual bool HasViewTransform() const { return false; }
     virtual void OnFocusLost() {}
     virtual void OnCaptureLost() {}
     virtual void OnMaximizeRequested() = 0;

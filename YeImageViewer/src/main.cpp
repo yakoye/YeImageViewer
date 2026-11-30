@@ -75,8 +75,8 @@
 */
 
 std::wstring_view appName = L"YeImageViewer";
-std::wstring_view appVersion = L"v1.39.1";
-constinit int appVersionCode = 13901; // 主版本*10000 + 次版本*100 + 修订版本
+std::wstring_view appVersion = L"v1.40.0";
+constinit int appVersionCode = 14000; // 主版本*10000 + 次版本*100 + 修订版本
 
 std::wstring_view RepositoryLink = L"https://github.com/yakoye/YeImageViewer";
 
@@ -2358,7 +2358,8 @@ public:
         switch ((uint64_t)btnState)
         {
         case WM_LBUTTONDOWN: {//左键
-            if(hasCurrentImagePath() && (readingEnabled() || extraUIFlag==ShowExtraUI::bottomToolbar) &&
+            // 「退出阅读」浮动按钮只在连续阅读里出现；普通看图从右键菜单、快捷键或设置进入阅读。
+            if(hasCurrentImagePath() && readingEnabled() &&
                 OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y)) {
                 presentationClickCandidate=presentationCloseClickCandidate=false;mouseIsPressing=false;
                 OnContextMenuCommand(WPARAM(ContextMenu::readerToggle));dockPress=true;return;
@@ -2704,7 +2705,7 @@ public:
     }
 
     void OnMouseMove(WPARAM btnState, int x, int y) override {
-        const bool readerHover=hasCurrentImagePath()&&OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y);
+        const bool readerHover=hasCurrentImagePath()&&readingEnabled()&&OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y);
         if(readerHover!=readerToggleHovered){readerToggleHovered=readerHover;operateQueue.push({ActionENUM::refresh});}
         if(savePromptVisible())operateQueue.push({ActionENUM::refresh});
         if(psdDock.move(x,y))operateQueue.push({ActionENUM::refresh});
@@ -5634,7 +5635,6 @@ public:
     }
 
     void drawViewerToolbar(cv::Mat& canvas) {
-        drawReaderToggle(canvas);
         if(CanBrowseLayers()){
             const auto r=OverlayLayout::layerButtonRect(canvas.cols,canvas.rows,overlayDpi());
             const bool hover=r.contains(mousePos.x,mousePos.y);
@@ -6075,7 +6075,7 @@ public:
         put("lock", viewingLocked() ? 1 : 0); put("long", currentIsLongImage() ? 1 : 0);
         {const auto r=OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi());
             put("readerButtonX",r.x+r.width/2);put("readerButtonY",r.y+r.height/2);
-            put("readerButtonVisible",hasCurrentImagePath()&&(readingEnabled()||extraUIFlag==ShowExtraUI::bottomToolbar));
+            put("readerButtonVisible",hasCurrentImagePath()&&readingEnabled());
             put("readerButtonHovered",readerToggleHovered);}
         put("wheel3",static_cast<uint32_t>(ShortcutConfig::getWheelAction(setting.reserve,3)));
         put("readerWheel3",static_cast<uint32_t>(ShortcutConfig::getReaderWheelAction(setting.reserve,3)));
@@ -6274,14 +6274,15 @@ public:
     // 开场动画只在程序启动后第一次以沉浸显示出图时放一次。
     bool openAnimationPending = true;
     bool openAnimating = false;
-    bool openBackdropShown = false;
+    bool openBackdropShown = false; // 等图期间已经画过压暗的背景：开场只动图片，背景不再从 0 淡入
     bool openVisibleMarked = false;
-    std::chrono::steady_clock::time_point settingReopenDeadline{}; // 设置窗口刚关、旧线程收尾时延后重开的期限
-    std::chrono::steady_clock::time_point printerReopenDeadline{};
-    bool windowTransitionsRestored = false; // 开场动画期间关掉的系统窗口淡入，用完要还回去   // 等图期间已经画过压暗的背景：开场只动图片，背景不再从 0 淡入
-    std::chrono::steady_clock::time_point openStart{};
+    bool windowTransitionsRestored = false; // 开场动画期间关掉的系统窗口淡入，用完要还回去
+    std::chrono::steady_clock::time_point openLastFrame{};
+    double openElapsedMs = 0; // 已经真正上屏的动画进度，不是墙钟时间
     cv::Mat openCanvas;
     TransitionCache openCache;
+    std::chrono::steady_clock::time_point settingReopenDeadline{}; // 设置窗口刚关、旧线程收尾时延后重开的期限
+    std::chrono::steady_clock::time_point printerReopenDeadline{};
 
     ImmersiveTransition::Rect imageRectForTransition() const {
         const RECT r = currentImageRect();
@@ -6398,7 +6399,7 @@ public:
     // 主绘制路径的出图口：开场动画期间先合成再交给 D3D。
     void presentMainCanvas() {
         // 第一帧出图时就决定：启动直接是沉浸才放；普通窗口启动、之后再进沉浸不放。
-        // 1×1 的「加载中」占位不算出图：时钟要等真图或系统缩略图上屏才开始走，不然图出来时动画已过半。
+        // 1×1 的「加载中」占位不算出图：要等真图或系统缩略图上屏才开始，不然图出来时动画已过半。
         const bool imageOnScreen = curPar.imageAssetPtr &&
             (!curPar.imageAssetPtr->isLoading || showingPreview());
         // 不是以沉浸显示、或者根本没带图启动的，第一帧就放弃开场动画，把系统的窗口淡入还回去
@@ -6411,17 +6412,23 @@ public:
             const auto rect = imageRectForTransition();
             openAnimating = presentationMode && transitionAllowed() && IsCompositionAlphaActive() &&
                 ImmersiveTransition::canAnimate(rect, mainCanvas.cols, mainCanvas.rows);
-            openStart = std::chrono::steady_clock::now();
+            openLastFrame = std::chrono::steady_clock::now();
+            openElapsedMs = 0;
             if (openAnimating) StartupTrace::mark("open.animationBegin");
         }
         if (openAnimating) {
             const auto rect = imageRectForTransition();
-            // 窗口还没真正显示出来（第一帧画在 ShowWindow 之前）时钟不走，免得一露面动画已过半。
-            if (!IsWindowVisible(m_hWnd)) openStart = std::chrono::steady_clock::now();
-            else if (!openVisibleMarked) { openVisibleMarked = true; StartupTrace::mark("open.windowVisible"); }
-            const double elapsed = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - openStart).count();
-            auto step = ImmersiveTransition::open(elapsed);
+            // 进度按上屏帧推进、每帧有上限（ImmersiveTransition::frameAdvance）：开头几帧慢时不跳段。
+            // 窗口还没显示（第一帧画在 ShowWindow 之前）时不走。
+            const auto now = std::chrono::steady_clock::now();
+            const double frameMs = std::chrono::duration<double, std::milli>(now - openLastFrame).count();
+            openLastFrame = now;
+            if (IsWindowVisible(m_hWnd)) {
+                if (!openVisibleMarked) { openVisibleMarked = true; StartupTrace::mark("open.windowVisible"); }
+                else openElapsedMs += ImmersiveTransition::frameAdvance(frameMs);
+            }
+            StartupTrace::mark(std::format("open.frame anim={:.0f} wall={:.1f}", openElapsedMs, frameMs).c_str());
+            auto step = ImmersiveTransition::open(openElapsedMs);
             if (openBackdropShown) step.backdropOpacity = 1;
             if (step.done || !presentationMode ||
                 !ImmersiveTransition::canAnimate(rect, mainCanvas.cols, mainCanvas.rows)) {
@@ -7202,6 +7209,9 @@ public:
 
     bool CanBrowseLayers() const override {
         return hasCurrentImagePath() && psdCapability.available(imgFileList[curFileIdx]);
+    }
+    bool HasViewTransform() const override {
+        return hasCurrentImagePath() && (curPar.rotation % 4 != 0 || curPar.flipHorizontal || curPar.flipVertical);
     }
     void openScreenPicker() {
         ScreenPickerSession::open(m_hWnd, std::filesystem::path(GlobalVar::settingPath).parent_path() / L"YeImageViewer.color-picker.ini",

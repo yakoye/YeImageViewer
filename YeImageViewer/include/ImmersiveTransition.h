@@ -2,14 +2,16 @@
 #include <algorithm>
 #include <cmath>
 
-// 沉浸显示打开/关闭动画，照 Picasa 实测（docs/沉浸显示对照Picasa-分析-20261129.md）：
-//   打开：图片从自身中心放大出来，宽 38 → 1136 约 0.4 秒，先快后慢，背景同时压暗；
+// 沉浸显示打开/关闭动画（Picasa 实测见 docs/沉浸显示对照Picasa-分析-20261129.md）：
+//   打开（1.40.0 起）：图片从 85% 轻轻放大到原位，图和压暗背景一起淡入，0.2 秒。
+//     原先照 Picasa 从 4% 放大、背景从 0 压暗，在 30~50Hz 屏幕上第一帧是一个没压暗背景的
+//     小方块、下一帧就已经很大，维护者看到的是「闪了一帧小图」（录屏证据见反馈跟踪 1.40.0）。
 //   关闭：图片向中心缩小（中段最快），背景同时变亮，约 0.19 秒消失。
 // 这里只放曲线和矩形算术，不依赖 OpenCV，有单元测试；合成在 main.cpp。
 namespace ImmersiveTransition {
-    constexpr int OPEN_MS = 320;
+    constexpr int OPEN_MS = 200;
     constexpr int CLOSE_MS = 180;
-    constexpr double OPEN_START_SCALE = 0.04;   // Picasa 首帧 38/1136 ≈ 0.033
+    constexpr double OPEN_START_SCALE = 0.85;   // 不能小到看起来像另一张图：首帧要一眼认出是同一张
     constexpr double CLOSE_END_SCALE = 0.03;    // Picasa 末帧 26/736 ≈ 0.035
 
     struct Frame {
@@ -23,16 +25,22 @@ namespace ImmersiveTransition {
         if (!std::isfinite(elapsedMs) || durationMs <= 0) return 1;
         return std::clamp(elapsedMs / durationMs, 0.0, 1.0);
     }
+    // 开场动画每上屏一帧最多推进这么多毫秒（约 30 Hz 一帧）。慢帧只会让动画放得久一点，
+    // 不会跳过开头：按墙钟走时，开头几帧一慢，用户只看得到首帧和末帧。
+    constexpr double MAX_FRAME_ADVANCE_MS = 34;
+    inline double frameAdvance(double wallFrameMs) {
+        if (!(wallFrameMs > 0)) return 0;
+        return wallFrameMs < MAX_FRAME_ADVANCE_MS ? wallFrameMs : MAX_FRAME_ADVANCE_MS;
+    }
+
     inline double easeOutCubic(double t) { const double u = 1 - t; return 1 - u * u * u; }
     inline double smoothstep(double t) { return t * t * (3 - 2 * t); }
 
     inline Frame open(double elapsedMs) {
         const double t = progress(elapsedMs, OPEN_MS);
         const double eased = easeOutCubic(t);
-        // 照 Picasa：第一帧就是一张不透明的小图，背景在前 1/4 程（约 80 毫秒）里压暗，之后只是图在长大。
-        // 先前让图也从透明淡入，结果前 80 毫秒几乎看不见东西，开场像是卡了一下。
-        return { OPEN_START_SCALE + (1 - OPEN_START_SCALE) * eased,
-                 1.0, easeOutCubic(std::min(1.0, t * 4)), t >= 1 };
+        // 图和背景用同一条曲线淡入：任何一帧都不会出现「图已经在、背景还没压暗」的样子。
+        return { OPEN_START_SCALE + (1 - OPEN_START_SCALE) * eased, eased, eased, t >= 1 };
     }
 
     inline Frame close(double elapsedMs) {

@@ -282,6 +282,13 @@ if ($skipped.Count -gt 0) {
     foreach ($s in $skipped) { $md += ("- {0}：{1}" -f $s.name, $s.detail) }
 }
 
+# 全量测试占着桌面时维护者会往问题箱里写问题，跑完一定要看到（docs/规范/README.md 硬约束 H12）。
+$md += ""
+$md += "## 问题箱"
+$md += ""
+try { $md += @(& (Join-Path $PSScriptRoot 'scripts/read-inbox.ps1') -AsMarkdown) }
+catch { $md += "问题箱读取失败：$($_.Exception.Message)" }
+
 $summaryPath = Join-Path $OutputDir "summary.md"
 ($md -join "`n") | Set-Content -LiteralPath $summaryPath -Encoding UTF8
 

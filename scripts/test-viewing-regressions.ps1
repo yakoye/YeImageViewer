@@ -514,15 +514,16 @@ function Test-FeedbackInput {
     Click $window ([int]$s.readerButtonX) ([int]$s.readerButtonY)
     $s=Wait-State {param($v) $v.reader -eq '0'} '浮动按钮未退出阅读'
     Assert-True ($s.image -eq $image) '退出阅读保持当前图'
-    $point=New-Object ViewingRegressionNative+POINT
-    $point.X=[int]$s.readerButtonX;$point.Y=[int]$s.readerButtonY
-    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$point)
-    [void][ViewingRegressionNative]::SetCursorPos($point.X,$point.Y)
-    $s=Wait-State {param($v) $v.readerButtonVisible -eq '1' -and $v.readerButtonHovered -eq '1'} '普通窗口未显示阅读按钮悬停'
-    Save-ClientEvidence $window 'reading-entry-hover'
+    # 1.40.0 起普通看图的工具栏上不再有「连续阅读」按钮（维护者要求，不美观）；
+    # 进入阅读走右键菜单、快捷键或设置。原位置点一下不应进入阅读。
+    Assert-True ($s.readerButtonVisible -eq '0') '普通窗口不显示连续阅读按钮'
     Click $window ([int]$s.readerButtonX) ([int]$s.readerButtonY)
-    $s=Wait-State {param($v) $v.reader -eq '1' -and $v.readerWaiting -eq '0'} '浮动按钮未进入阅读'
-    Assert-True ($s.image -eq $image) '按钮进入与快捷键采用同一规则'
+    Start-Sleep -Milliseconds 300
+    $s=Read-State
+    Assert-True ($s.reader -eq '0') '原按钮位置点击不再进入阅读'
+    Invoke-ReaderShortcut
+    $s=Wait-State {param($v) $v.reader -eq '1' -and $v.readerWaiting -eq '0'} '快捷键未再次进入阅读'
+    Assert-True ($s.image -eq $image -and $s.readerButtonVisible -eq '1') '再次进入保持当前图，退出按钮可见'
     Save-ClientEvidence $window 'reading-entry-active'
     Invoke-ReaderShortcut
     $s=Wait-State {param($v) $v.reader -eq '0'} 'Ctrl R未退出连续阅读'

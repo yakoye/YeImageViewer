@@ -134,7 +134,7 @@ $cases = @(
     @{
         Name = "发版只改了 .rc，关于页的版本号还停在上一版"
         File = "YeImageViewer\src\main.cpp"
-        Old = 'appVersion = L"v1.39.1"'
+        Old = 'appVersion = L"v1.40.0"'
         New = 'appVersion = L"v1.37.5"'
         Expect = "the About page shows v1.37.5 while the version resource says"
     },
@@ -148,30 +148,46 @@ $cases = @(
     @{
         Name = "FileVersion 和 ProductVersion 对不上"
         File = "YeImageViewer\YeImageViewer.rc"
-        Old = 'VALUE "FileVersion", "1.39.1.0"'
-        New = 'VALUE "FileVersion", "1.40.0.0"'
+        Old = 'VALUE "FileVersion", "1.40.0.0"'
+        # 故意用一个永远不会成为真实版本的值：这里曾写 1.40.0.0，发 1.40.0 时破坏值等于原值，这条检查就悄悄失效了。
+        New = 'VALUE "FileVersion", "9.99.99.0"'
         Expect = "disagree in YeImageViewer.rc"
     },
     @{
         Name = "README 的版本号没跟着发版一起改"
         File = "README.md"
-        Old = "当前版本：**v1.39.1**"
+        Old = "当前版本：**v1.40.0**"
         New = "当前版本：**v1.37.2-rc1**"
         Expect = "README.md says v1.37.2-rc1 while the program is"
     },
     @{
         Name = "测试文档里那份版本号没跟着发版一起改"
         File = "test\README.md"
-        Old = 'EXE 版本为 `1.39.1.0`（ProductVersion `1.39.1`）'
+        Old = 'EXE 版本为 `1.40.0.0`（ProductVersion `1.40.0`）'
         New = 'EXE 版本为 `1.37.5.0`（ProductVersion `1.37.5`）'
         Expect = "test/README.md says 1.37.5.0 / 1.37.5 while the program is"
     },
     @{
         Name = "候选版本后缀与关于页不一致"
         File = "YeImageViewer\YeImageViewer.rc"
-        Old = 'VALUE "ProductVersion", "1.39.1"'
-        New = 'VALUE "ProductVersion", "1.39.1-rc999"'
-        Expect = "the About page shows v1.39.1 while the version resource says 1.39.1-rc999"
+        Old = 'VALUE "ProductVersion", "1.40.0"'
+        New = 'VALUE "ProductVersion", "1.40.0-rc999"'
+        Expect = "the About page shows v1.40.0 while the version resource says 1.40.0-rc999"
+    },
+    @{
+        Name = "右键菜单写死一行中文"
+        File = "YeImageViewer\src\D3D11App.cpp"
+        Old = "    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::printImage, getUIStringW(31));"
+        New = "    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::printImage, L`"打印`");"
+        Expect = "menu label(s) are raw"
+    },
+    @{
+        Name = "右键菜单顶层又堆满"
+        File = "YeImageViewer\src\D3D11App.cpp"
+        Old = "    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::exitSoftware, getUIStringW(34));"
+        New = ((1..2 | ForEach-Object { "    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::exitSoftware, getUIStringW(34));" + $lf }) -join '') +
+            "    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::exitSoftware, getUIStringW(34));"
+        Expect = "top-level items (limit"
     }
 )
 
