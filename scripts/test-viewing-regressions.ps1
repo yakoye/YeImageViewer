@@ -232,6 +232,7 @@ function Set-Option([int]$Row,[int]$Option,[int]$Slot,[string]$Field='') {
 }
 function Command([uint32]$Id) { Message $window 0x0111 $Id }
 function Test-ViewPolicy {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     function Key([int]$Code) { Message $window 0x0100 $Code; Message $window 0x0101 $Code; Start-Sleep -Milliseconds 250 }
     function Double-Image {
         $v=Read-State
@@ -365,6 +366,7 @@ function Test-KeyboardSmooth {
 
 # GitHub #4 / #5：核对实际窗口与图像位置，不能仅凭设置槽位已持久化判定通过。
 function Test-FeedbackWindow {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $failures = [Collections.Generic.List[string]]::new()
     function Check-Feedback([bool]$Okay, [string]$Label) {
         if ($Okay) { Assert-True $true $Label }
@@ -501,6 +503,7 @@ function Invoke-ReaderShortcut {
     } finally {[ViewingRegressionNative]::keybd_event(0x11,0,2,[UIntPtr]::Zero)}
 }
 function Test-FeedbackInput {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Read-State
     Assert-True ($s.wheel3 -eq '3' -and $s.readerWheel3 -eq '3') '两套Alt默认切图，旧滚轮映射不变'
     $before=$s.image;Invoke-AltWheel -120
@@ -591,6 +594,7 @@ function Test-DefaultWheel {
 }
 
 function Test-ReaderWheel {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Set-Option 12 0 323
     $s=Set-Option 19 1 330
     $s=Set-Option 21 0 332
@@ -656,6 +660,7 @@ function Test-ReaderWheel {
 }
 
 function Test-PsdDock {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     Stop-Viewer
     $fixture=Join-Path $pictures '10-visibility.psd'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../test/image-tools/visibility-stack.psd') -Destination $fixture
@@ -963,6 +968,7 @@ function Move-SlideY([int]$Target) {
 }
 
 function Test-SensitivitySliders {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $initial=Read-State
     $s=Set-Option 24 1 266
     $s=Set-Option 25 9 267
@@ -1011,6 +1017,7 @@ function Test-SensitivitySliders {
 }
 
 function Test-RapidPan {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Set-Option 12 0 323
     $s=Set-Option 22 0 333
     $s=Read-State; $x=[int]((Number $s 'width')/2); $y=[int]((Number $s 'height')/2)
@@ -1036,6 +1043,7 @@ function Test-RapidPan {
 }
 
 function Test-Pan {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Set-Option 12 0 323
     $s=Set-Option 22 0 333
     $s=Set-Option 14 0 322
@@ -1166,6 +1174,7 @@ function Inertia-Flick([int]$Flags=1,[int]$Step=20,[int]$Delay=20,[int]$Pause=0,
 }
 
 function Test-Inertia {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Set-Option 12 0 323
     $s=Set-Option 22 0 333
     $s=Move-SlideY 0
@@ -1278,6 +1287,7 @@ function Test-Inertia {
 }
 
 function Test-ReaderPan {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Set-Option 12 0 323
     $s=Set-Option 13 1 324
     $s=Set-Option 19 1 330
@@ -1396,6 +1406,7 @@ function Test-SettingsReopen {
 }
 
 function Test-ShortcutAudit {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $report=[Collections.Generic.List[object]]::new()
     # 界面顺序不是枚举存储顺序，从两个生产声明建立映射，不能手抄一张顺序表。
     $configSource=Get-Content (Join-Path $PSScriptRoot '../YeImageViewer/include/ShortcutConfig.h') -Raw
@@ -1504,12 +1515,16 @@ function Read-ScrollPixels([IntPtr]$Target) {
     } finally {$g.Dispose();$b.Dispose()}
 }
 function Test-SettingsScroll {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     Message $window 0x0100 0x70
     $deadline=[DateTime]::UtcNow.AddSeconds(5)
     do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd');Start-Sleep -Milliseconds 50}
     while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
     Assert-True ($settings -ne [IntPtr]::Zero) '设置滚动专项打开真实窗口'
     [ViewingRegressionNative]::Activate($settings)
+    # 这一项从屏幕上读像素：先把设置窗口置顶，别的窗口盖上来就不会搅乱读数（2026-11-30 闸门在桌面被使用时
+    # 两次失败、单独与 v1.39.1 对照四轮全过，见 docs/规范/错误复盘.md）。只改 Z 序，不抢焦点。
+    [void][ViewingRegressionNative]::SetWindowPos($settings,[IntPtr](-1),0,0,0,0,0x0013)
     try {
         foreach($mode in @(1,2)) {foreach($language in @(0,1,2)) {
             $p=Read-ScrollPixels $settings;$scale=$p.Scale
@@ -1636,6 +1651,7 @@ function Test-SettingsAudit {
 }
 
 function Test-AssociationDpi {
+    Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     Message $window 0x0100 0x70
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     do {

@@ -158,6 +158,10 @@ $runtimeRoot = Join-Path $temporaryBase ("YeImageViewer-Progressive-" + [Guid]::
 $isolatedExe = Join-Path $runtimeRoot "YeImageViewer.exe"
 Copy-Item -LiteralPath $Exe -Destination $isolatedExe
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
+# 这个探针逐帧读屏幕像素：有人在用桌面、或别的项目的自动化窗口在动，读数就会被搅乱
+# （2026-11-30 闸门里出过一次「预览与原图取景不一致」，同一时段桌面正被使用）。开窗前先等空闲。
+. (Join-Path $PSScriptRoot '../../scripts/Wait-DesktopTestSlot.ps1')
+Wait-YeViewerDesktopTestSlot
 $proc = Start-Process -FilePath $isolatedExe -ArgumentList "`"$Image`"" -PassThru
 $hwnd = [IntPtr]::Zero
 $windowAt = $null
