@@ -6429,8 +6429,24 @@ public:
         cv::Mat background, image;
         ImmersiveTransition::Rect rect{};
         bool opaque = true;
+        // 图片背景是「透明」或「毛玻璃」时，图里透明的地方本来就该透出去（露出桌面或毛玻璃层）。
+        // 动画里若照常把图「盖」在补好的透明灰上，这些地方整段动画都是灰的，动画一结束才突然变透——
+        // 看起来就是「图先出来，透明/毛玻璃后加上」（维护者 2026-12-01）。这时改成交叉淡入，透明处一路保持透明。
+        bool keepAlpha = false;
         const void* source = nullptr;
     };
+
+    bool transitionKeepsAlpha() const {
+        if (!IsCompositionAlphaActive()) return false;
+        const auto mode = currentBackgroundMode();
+        return mode == BackgroundMode::Transparent || (mode == BackgroundMode::FrostedGlass && IsFrostedGlassActive());
+    }
+
+    // 动画这一帧图片实际所在的矩形（客户区坐标），毛玻璃层跟着它走
+    static RECT transitionImageRect(const TransitionCache& cache, double scale) {
+        const auto dst = ImmersiveTransition::scaledAboutCenter(cache.rect, scale);
+        return RECT{ dst.x, dst.y, dst.x + dst.width, dst.y + dst.height };
+    }
 
     // 沉浸打开/关闭动画（ImmersiveTransition.h）。合成办法：把画面里的图片那一块抠出来，
     // 原位置用旁边的背景补上，按进度缩放图片、调背景不透明度，再盖回去。画布是预乘 alpha，
@@ -6512,8 +6528,20 @@ public:
         const cv::Mat piece = scaled(cv::Rect(target.x - dst.x, target.y - dst.y, target.width, target.height));
         cv::Mat under = out(target);
         if (cache.opaque && step.imageOpacity >= 1) { piece.copyTo(under); return; }
-        // 预乘 alpha 的 over：结果 = 图×不透明度 + 底 × (1 − 图的 alpha×不透明度)
         const int opacity = static_cast<int>(std::lround(step.imageOpacity * 256));
+        if (cache.keepAlpha) {
+            // 图片所在那块不垫透明灰：直接是「图×不透明度」（预乘 alpha）。图透明处从第一帧起就透出
+            // 桌面/毛玻璃，不透明处从透明淡入；动画结束那一帧和最终画面逐像素一样，不会再跳一下。
+            for (int y = 0; y < target.height; ++y) {
+                const auto* a = piece.ptr<cv::Vec4b>(y);
+                auto* b = under.ptr<cv::Vec4b>(y);
+                for (int x = 0; x < target.width; ++x)
+                    for (int c = 0; c < 4; ++c)
+                        b[x][c] = static_cast<uchar>((a[x][c] * opacity + 128) >> 8);
+            }
+            return;
+        }
+        // 预乘 alpha 的 over：结果 = 图×不透明度 + 底 × (1 − 图的 alpha×不透明度)
         for (int y = 0; y < target.height; ++y) {
             const auto* a = piece.ptr<cv::Vec4b>(y);
             auto* b = under.ptr<cv::Vec4b>(y);
@@ -6541,7 +6569,10 @@ public:
         const auto closingImageRect = imageRectForTransition();
         closingCanAnimate = transitionAllowed() && hasCurrentImagePath() &&
             ImmersiveTransition::canAnimate(closingImageRect, closingFrame.cols, closingFrame.rows);
-        if (closingCanAnimate) prepareTransition(closingFrame, closingImageRect, closingCache);
+        if (closingCanAnimate) {
+            prepareTransition(closingFrame, closingImageRect, closingCache);
+            closingCache.keepAlpha = transitionKeepsAlpha();
+        }
         SetInputSuspended(true);
         stopKinetic();
         if (GetCapture() == m_hWnd) ReleaseCapture();
@@ -6558,12 +6589,15 @@ public:
             return;
         }
         const auto composeStart = std::chrono::steady_clock::now();
+        const auto closeStep = ImmersiveTransition::close(elapsed);
         if (closingCanAnimate)
-            composeTransition(closingCache, ImmersiveTransition::close(elapsed), closingCanvas);
+            composeTransition(closingCache, closeStep, closingCanvas);
         else
             closingFrame.convertTo(closingCanvas, CV_8UC4, CloseFadePolicy::opacity(elapsed));
         PresentCanvas(closingCanvas.ptr(), closingCanvas.cols, closingCanvas.rows, (int)closingCanvas.step);
-        SetFrostRegion({}); // 开合动画里图片在缩放，层窗口跟不上逐帧变化，先收起
+        // 毛玻璃层跟着缩小的图片走；图片开始淡出（最后 40%）就收起，免得图没了还剩一块模糊
+        SetFrostRegion(closingCanAnimate && closingCache.keepAlpha && closeStep.imageOpacity >= 1 ?
+            transitionImageRect(closingCache, closeStep.imageScale) : RECT{});
         // 查「关闭动画为什么慢」用：每帧记一次合成+上屏耗时（只在设了 HUABANG_IMAGEVIEWER_STARTUP_TRACE 时写）。
         const auto frameMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - composeStart).count();
         StartupTrace::mark(std::format("close.frame anim={:.0f} cost={:.1f}", elapsed, frameMs).c_str());
@@ -6611,11 +6645,13 @@ public:
                 if (openCache.source != source || openCache.rect.x != rect.x || openCache.rect.y != rect.y ||
                     openCache.rect.width != rect.width || openCache.rect.height != rect.height) {
                     prepareTransition(mainCanvas, rect, openCache);
+                    openCache.keepAlpha = transitionKeepsAlpha();
                     openCache.source = source;
                 }
                 composeTransition(openCache, step, openCanvas);
                 PresentCanvas(openCanvas.ptr(), openCanvas.cols, openCanvas.rows, (int)openCanvas.step);
-                SetFrostRegion({});
+                // 毛玻璃层跟着放大的图片走，和图片同时出现
+                SetFrostRegion(openCache.keepAlpha ? transitionImageRect(openCache, step.imageScale) : RECT{});
                 return;
             }
         }
