@@ -1541,7 +1541,7 @@ try {
     if ($configBytes.Length -le 4096) {
         throw "One-config regression failed: the settings file has no text section."
     }
-    if ([Text.Encoding]::ASCII.GetString($configBytes, 0, 20) -ne "YeImageViewerSetting")  # 设置文件格式标记，改名后不变 {
+    if ([Text.Encoding]::ASCII.GetString($configBytes, 0, 20) -ne "YeImageViewerSetting") {
         throw "One-config regression failed: the fixed settings block was overwritten by the text section."
     }
     $configTail = [Text.Encoding]::UTF8.GetString($configBytes, 4096, $configBytes.Length - 4096)
@@ -2233,7 +2233,7 @@ try {
     }
     $escapeConfigBytes = [IO.File]::ReadAllBytes($settingsPath)
     if ($escapeConfigBytes.Length -lt 4096 -or
-        [Text.Encoding]::ASCII.GetString($escapeConfigBytes, 0, 20) -ne "YeImageViewerSetting")  # 设置文件格式标记，改名后不变 {
+        [Text.Encoding]::ASCII.GetString($escapeConfigBytes, 0, 20) -ne "YeImageViewerSetting") {
         throw "Escape-shortcut regression failed: the cleared shortcut was not persisted to the fixed 4096-byte settings block."
     }
 
