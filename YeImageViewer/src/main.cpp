@@ -2359,12 +2359,6 @@ public:
         switch ((uint64_t)btnState)
         {
         case WM_LBUTTONDOWN: {//左键
-            // 「退出阅读」浮动按钮只在连续阅读里出现；普通看图从右键菜单、快捷键或设置进入阅读。
-            if(hasCurrentImagePath() && readingEnabled() &&
-                OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y)) {
-                presentationClickCandidate=presentationCloseClickCandidate=false;mouseIsPressing=false;
-                OnContextMenuCommand(WPARAM(ContextMenu::readerToggle));dockPress=true;return;
-            }
             if(CanBrowseLayers()&&!readingEnabled()&&extraUIFlag==ShowExtraUI::bottomToolbar&&
                 OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y)){
                 presentationClickCandidate=presentationCloseClickCandidate=false;mouseIsPressing=false;
@@ -2706,7 +2700,7 @@ public:
     }
 
     void OnMouseMove(WPARAM btnState, int x, int y) override {
-        const bool readerHover=hasCurrentImagePath()&&readingEnabled()&&OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y);
+        const bool readerHover=false; // 浮动「退出阅读」按钮已去掉（压内容），退出走底部阅读条
         if(readerHover!=readerToggleHovered){readerToggleHovered=readerHover;operateQueue.push({ActionENUM::refresh});}
         if(savePromptVisible())operateQueue.push({ActionENUM::refresh});
         if(psdDock.move(x,y))operateQueue.push({ActionENUM::refresh});
@@ -5642,28 +5636,6 @@ public:
         }
     }
 
-    void drawReaderToggle(cv::Mat& canvas) {
-        if(!hasCurrentImagePath())return;
-        const auto r=OverlayLayout::readerToggleRect(canvas.cols,canvas.rows,overlayDpi());
-        const bool active=readingEnabled(),hover=readerToggleHovered;
-        const auto surface=roundedSurface(r.width,r.height,std::max(2,r.height/5),
-            hover?0xEF395A88u:active?0xEF245B96u:0xD10D0F14u);
-        jarkUtils::overlayImg(canvas,surface,r.x,r.y);
-        textDrawer.setSize(std::max(10,r.height/2));
-        textDrawer.putAlignCenter(canvas,toCvRect(r),active?tr("退出阅读","Exit reader","退出閱讀"):tr("连续阅读","Reading","連續閱讀"),0xFFFFFFFFu);
-        if(hover&&tooltipVisible){
-            textDrawer.setSize(HintLayout::scale(TooltipPolicy::TEXT_SIZE,overlayDpi()));
-            std::string tip=active?tr("退出连续阅读","Exit continuous reading","退出連續閱讀"):tr("进入连续阅读","Enter continuous reading","進入連續閱讀");
-            const auto key=ShortcutConfig::getBinding(GlobalVar::settingParameter.reserve,ShortcutConfig::Action::ToggleReader);
-            if(key)tip+=" ("+ShortcutConfig::keyName(key,GlobalVar::settingParameter.UI_LANG)+")";
-            const auto hint=HintLayout::tooltip(canvas.cols,canvas.rows,r.x+r.width/2,r.y,
-                textDrawer.measureWidth(tip.c_str(),true),textDrawer.getSize(),overlayDpi());
-            const auto bubble=roundedSurface(hint.width,hint.height,HintLayout::scale(7,overlayDpi()),0xE6000000u);
-            jarkUtils::overlayImg(canvas,bubble,hint.x,hint.y);
-            textDrawer.putAlignCenter(canvas,{hint.x,hint.y,hint.width,hint.height},tip.c_str(),0xFFE8EAF0u);
-        }
-    }
-
     void drawViewerToolbar(cv::Mat& canvas) {
         if(CanBrowseLayers()){
             const auto r=OverlayLayout::layerButtonRect(canvas.cols,canvas.rows,overlayDpi());
@@ -6126,8 +6098,9 @@ public:
         for (size_t slot = ViewingOptions::BASE; slot < ViewingOptions::BASE + ViewingOptions::SLOTS; ++slot)
             put(("pref" + std::to_string(slot)).c_str(), GlobalVar::settingParameter.reserve[slot]);
         put("lock", viewingLocked() ? 1 : 0); put("long", currentIsLongImage() ? 1 : 0);
-        {const auto r=OverlayLayout::readerToggleRect(imageViewportWidth(),winHeight,overlayDpi());
-            put("readerButtonX",r.x+r.width/2);put("readerButtonY",r.y+r.height/2);
+        // 退出阅读 = 底部阅读条第 7 格（浮动按钮 1.40.0 起去掉，压住了内容）
+        {const int slot=std::max(1,(winWidth-16)/7);
+            put("readerButtonX",8+slot*6+slot/2);put("readerButtonY",winHeight-22);
             put("readerButtonVisible",hasCurrentImagePath()&&readingEnabled());
             put("readerButtonHovered",readerToggleHovered);}
         put("wheel3",static_cast<uint32_t>(ShortcutConfig::getWheelAction(setting.reserve,3)));
@@ -6207,7 +6180,6 @@ public:
         drawLoadingBadge(canvas);
         drawFrameControls(canvas);
         drawReaderControls(canvas);
-        if (readingEnabled()) drawReaderToggle(canvas);
         drawToast(canvas);
         drawTransformSavePrompt(canvas);
         drawLivePhotoBadge(canvas);

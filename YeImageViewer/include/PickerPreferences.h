@@ -15,9 +15,10 @@ inline PickerCore::Settings load(const std::filesystem::path& path) {
     int version = 0;
     PickerCore::Settings result;
     if (!(file >> magic >> version >> result.format >> result.grid >> result.zoom >> result.relative >> result.showGrid >> result.crosshair) ||
-        magic != "YeImageViewer.ColorPicker" || version < 1 || version > 4) return {};
+        magic != "YeImageViewer.ColorPicker" || version < 1 || version > 5) return {};
     if(version>=3 && !(file>>result.showHints))return {};
     if(version>=4 && !(file>>result.relativeSource))return {};
+    if(version>=5 && !(file>>result.openPanel))return {};
     if((version==1 && result.format>=4) || !result.valid() || (file >> remainder)) return {};
     return result;
 }
@@ -25,8 +26,8 @@ inline PickerCore::Settings load(const std::filesystem::path& path) {
 inline bool save(const std::filesystem::path& path, const PickerCore::Settings& value) {
     if (!value.valid()) return false;
     const auto temporary = std::filesystem::path(path.wstring() + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp");
-    const std::string data = "YeImageViewer.ColorPicker 4\n" + std::to_string(value.format) + " " + std::to_string(value.grid) + " " +
-        std::to_string(value.zoom) + " " + std::to_string(value.relative) + " " + std::to_string(value.showGrid) + " " + std::to_string(value.crosshair) + " " + std::to_string(value.showHints) + " " + std::to_string(value.relativeSource) + "\n";
+    const std::string data = "YeImageViewer.ColorPicker 5\n" + std::to_string(value.format) + " " + std::to_string(value.grid) + " " +
+        std::to_string(value.zoom) + " " + std::to_string(value.relative) + " " + std::to_string(value.showGrid) + " " + std::to_string(value.crosshair) + " " + std::to_string(value.showHints) + " " + std::to_string(value.relativeSource) + " " + std::to_string(value.openPanel) + "\n";
     HANDLE file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE) return false;
     DWORD written = 0;

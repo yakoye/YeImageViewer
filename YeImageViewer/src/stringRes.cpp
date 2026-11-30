@@ -192,7 +192,7 @@ std::wstring_view UIStringTableW[STRING_MAX_NUM][3] = {
     {L"复制图像数据 (&C)", L"&Copy image data", L"複製影像資料 (&C)"},
     {L"显示EXIF信息 (&I)", L"Show EXIF &info", L"顯示EXIF資訊 (&I)"},
     {L"打开所在位置 (&L)", L"Open file &location", L"開啟所在位置 (&L)"},
-    {L"删除到回收站 (&D)", L"Move to recycle bin", L"刪除到資源回收筒 (&D)"},  // 30
+    {L"移至回收站 (&D)", L"Move to Recycle Bin", L"移至資源回收筒 (&D)"},  // 30
     {L"打印 (&P)", L"&Print", L"列印 (&P)"},
     {L"设置 (&S)", L"&Settings", L"設定 (&S)"},
     {L"关于 (&A)", L"&About", L"關於 (&A)"},
