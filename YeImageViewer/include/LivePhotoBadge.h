@@ -64,4 +64,34 @@ constexpr Rect place(Rect image, int canvasWidth, int canvasHeight, int dpi, int
     };
 }
 
+
+// 实况照片只画一个圆形图标（同心圆，大家都认识），不再写「LIVE / 实况」字样（维护者 2026-11-30：
+// 标记压在照片上不好看）。优先放在图片外面：图片上方有地方就贴在图片左上角正上方，
+// 否则左侧有地方就贴在左侧；图片铺满窗口时才退到窗口左上角。不和全屏信息条（avoid）重叠。
+inline constexpr int LOGICAL_ICON_BADGE = 28;
+inline constexpr int LOGICAL_OUTSIDE_GAP = 8;
+
+constexpr bool intersects(Rect a, Rect b) {
+    return !a.empty() && !b.empty() && a.x < b.x + b.width && b.x < a.x + a.width &&
+        a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+constexpr Rect placeIcon(Rect image, int canvasWidth, int canvasHeight, int dpi, Rect avoid = {}) {
+    const int size = scaled(LOGICAL_ICON_BADGE, dpi);
+    const int margin = scaled(LOGICAL_MARGIN, dpi);
+    const int gap = scaled(LOGICAL_OUTSIDE_GAP, dpi);
+    if (canvasWidth < size + margin * 2 || canvasHeight < size + margin * 2)
+        return {};
+    const auto fits = [&](Rect r) {
+        return r.x >= margin && r.y >= margin && r.x + r.width <= canvasWidth - margin &&
+            r.y + r.height <= canvasHeight - margin && !intersects(r, avoid);
+    };
+    const Rect above{ image.x, image.y - gap - size, size, size };
+    if (fits(above)) return above;
+    const Rect left{ image.x - gap - size, image.y, size, size };
+    if (fits(left)) return left;
+    Rect corner{ margin, margin, size, size };
+    if (intersects(corner, avoid)) corner.y = avoid.y + avoid.height + gap;
+    return corner.y + size <= canvasHeight - margin ? corner : Rect{};
+}
 }

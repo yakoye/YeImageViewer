@@ -5927,6 +5927,26 @@ public:
             utf8Title.c_str(), 0xFFFFFFFFu);
     }
 
+    // 实况图标：实心圆点、细圆环、外圈一圈小点（仿系统相册的实况标识）。
+    void drawLiveIcon(cv::Mat& canvas, double centerX, double centerY, int dpi) {
+        // 坐标按 1/16 像素定点，小尺寸下也圆润。
+        constexpr int SHIFT = 4;
+        const auto fixed = [](double value) { return (int)std::lround(value * (1 << SHIFT)); };
+        const double unit = dpi / (double)USER_DEFAULT_SCREEN_DPI;
+        const cv::Scalar white(255, 255, 255, 255);
+        cv::circle(canvas, { fixed(centerX), fixed(centerY) }, fixed(2.1 * unit),
+            white, cv::FILLED, cv::LINE_AA, SHIFT);
+        cv::circle(canvas, { fixed(centerX), fixed(centerY) }, fixed(4.6 * unit),
+            white, std::max(1, (int)std::lround(1.2 * unit)), cv::LINE_AA, SHIFT);
+        for (int dot = 0; dot < 16; ++dot) {
+            const double angle = dot * CV_PI / 8.0;
+            cv::circle(canvas,
+                { fixed(centerX + std::cos(angle) * 7.2 * unit), fixed(centerY + std::sin(angle) * 7.2 * unit) },
+                fixed(0.75 * unit), white, cv::FILLED, cv::LINE_AA, SHIFT);
+        }
+
+    }
+
     void drawLivePhotoBadge(cv::Mat& canvas) {
         liveBadgeRect = {};
         const bool rawPreview = curPar.imageAssetPtr && curPar.imageAssetPtr->embeddedRawPreview;
@@ -5943,6 +5963,25 @@ public:
         const int labelWidth = measuredWidth > 0 ?
             MulDiv(measuredWidth, USER_DEFAULT_SCREEN_DPI, dpi) + 2 :
             LivePhotoBadge::logicalTextWidth(jarkUtils::utf8ToWstring(label));
+        // 实况：只画一个圆形图标，尽量放在图片外面（LivePhotoBadge::placeIcon），不压照片。
+        if (!rawPreview) {
+            const int infoBand = FullscreenInfoBar::badgeTopOffset(fullscreenInfoBarVisible(), dpi);
+            const auto rect = LivePhotoBadge::placeIcon(currentImageRectOnCanvas(canvas), canvas.cols, canvas.rows, dpi,
+                infoBand > 0 ? LivePhotoBadge::Rect{ 0, 0, canvas.cols, infoBand } : LivePhotoBadge::Rect{});
+            if (rect.empty()) return;
+            liveBadgeRect = rect;
+            const bool emphasized = liveBadgeHovered || (livePlayback.active && livePlayback.withSound);
+            // 圆形底：抗锯齿实心圆 + 一圈半透明白描边（roundedSurface 带的是矩形描边，小尺寸下看着是个方块）
+            cv::Mat chip(rect.height, rect.width, CV_8UC4, cv::Scalar(0, 0, 0, 0));
+            const int sub = 16, center = rect.width * sub / 2, radius = rect.width * sub / 2 - sub;
+            cv::circle(chip, { center, center }, radius, jarkUtils::to_cv_scalar(emphasized ? 0xD9000000u : 0x8C000000u),
+                cv::FILLED, cv::LINE_AA, 4);
+            cv::circle(chip, { center, center }, radius, jarkUtils::to_cv_scalar(0x40FFFFFFu),
+                std::max(1, dpi / USER_DEFAULT_SCREEN_DPI), cv::LINE_AA, 4);
+            jarkUtils::overlayImg(canvas, chip, rect.x, rect.y);
+            drawLiveIcon(canvas, rect.x + rect.width / 2.0, rect.y + rect.height / 2.0, dpi);
+            return;
+        }
         // 信息条也在左上角，两个叠一起谁都看不清：标记整体往下让一行。
         auto imageRect = currentImageRectOnCanvas(canvas);
         imageRect.y += FullscreenInfoBar::badgeTopOffset(fullscreenInfoBarVisible(), dpi);
@@ -5958,24 +5997,8 @@ public:
             emphasized ? 0xD9000000u : 0x8C000000u, 0x33FFFFFFu);
         jarkUtils::overlayImg(canvas, surface, rect.x, rect.y);
 
-        // 图标：实心圆点、细圆环、外圈一圈小点。坐标按 1/16 像素定点，小尺寸下也圆润。
-        constexpr int SHIFT = 4;
-        const auto fixed = [](double value) { return (int)std::lround(value * (1 << SHIFT)); };
-        const double unit = dpi / (double)USER_DEFAULT_SCREEN_DPI;
-        const double centerX = rect.x +
-            (LivePhotoBadge::LOGICAL_PADDING_LEFT + LivePhotoBadge::LOGICAL_ICON_SIZE / 2.0) * unit;
-        const double centerY = rect.y + rect.height / 2.0;
-        const cv::Scalar white(255, 255, 255, 255);
-        cv::circle(canvas, { fixed(centerX), fixed(centerY) }, fixed(2.1 * unit),
-            white, cv::FILLED, cv::LINE_AA, SHIFT);
-        cv::circle(canvas, { fixed(centerX), fixed(centerY) }, fixed(4.6 * unit),
-            white, std::max(1, (int)std::lround(1.2 * unit)), cv::LINE_AA, SHIFT);
-        for (int dot = 0; dot < 16; ++dot) {
-            const double angle = dot * CV_PI / 8.0;
-            cv::circle(canvas,
-                { fixed(centerX + std::cos(angle) * 7.2 * unit), fixed(centerY + std::sin(angle) * 7.2 * unit) },
-                fixed(0.75 * unit), white, cv::FILLED, cv::LINE_AA, SHIFT);
-        }
+        drawLiveIcon(canvas, rect.x + (LivePhotoBadge::LOGICAL_PADDING_LEFT + LivePhotoBadge::LOGICAL_ICON_SIZE / 2.0) * (dpi / (double)USER_DEFAULT_SCREEN_DPI),
+            rect.y + rect.height / 2.0, dpi);
 
         const int textX = rect.x + LivePhotoBadge::scaled(LivePhotoBadge::LOGICAL_PADDING_LEFT +
             LivePhotoBadge::LOGICAL_ICON_SIZE + LivePhotoBadge::LOGICAL_GAP, dpi);

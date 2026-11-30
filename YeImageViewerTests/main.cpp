@@ -1454,6 +1454,26 @@ void expectLivePhotoBadge() {
     passOrFail("the badge hit area is its own rectangle",
         placed.contains(112, 62) && placed.contains(177, 85) &&
         !placed.contains(178, 62) && !placed.contains(112, 86) && !placed.contains(111, 70));
+
+    // 1.40.0：实况只画圆形图标，优先放在图片外面，不压照片（维护者 2026-11-30）
+    const Rect above = placeIcon(image, 800, 600, 96);
+    passOrFail("the live icon goes just above the image's top-left corner when there is room",
+        above.x == 100 && above.y == 50 - 8 - 28 && above.width == 28 && above.height == 28 && !intersects(above, image));
+    const Rect left = placeIcon({ 100, 20, 400, 560 }, 800, 600, 96);
+    passOrFail("without room above, the live icon goes left of the image",
+        left.x == 100 - 8 - 28 && left.y == 20 && !intersects(left, { 100, 20, 400, 560 }));
+    const Rect corner = placeIcon({ 0, 0, 800, 600 }, 800, 600, 96);
+    passOrFail("an image filling the window puts the live icon in the window corner",
+        corner.x == 12 && corner.y == 12);
+    const Rect band{ 0, 0, 800, 40 };
+    const Rect belowBar = placeIcon({ 0, 0, 800, 600 }, 800, 600, 96, band);
+    passOrFail("the live icon never overlaps the fullscreen info bar",
+        !intersects(belowBar, band) && belowBar.x == 12 && belowBar.y == 48);
+    const Rect aboveBlocked = placeIcon({ 100, 60, 400, 300 }, 800, 600, 96, band);
+    passOrFail("the slot above the image is skipped when the info bar is there",
+        !intersects(aboveBlocked, band) && !intersects(aboveBlocked, { 100, 60, 400, 300 }));
+    passOrFail("the live icon scales with DPI and still fits a tiny window or nothing",
+        placeIcon(image, 1600, 1200, 192).width == 56 && placeIcon(image, 40, 40, 96).empty());
 }
 
 void expectLoadingBadge() {
