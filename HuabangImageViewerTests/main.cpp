@@ -3242,11 +3242,11 @@ void expectDrawioTextFallback(std::string_view path) {
         processed.find("<foreignObject") == std::string::npos &&
         processed.find("<switch") == std::string::npos &&
         processed.find("light-dark(") == std::string::npos &&
-        processed.find("data-yeimageviewer=\"drawio-text\"") != std::string::npos &&
+        processed.find("data-huabang-imageviewer=\"drawio-text\"") != std::string::npos &&
         std::count(processed.begin(), processed.end(), '<') > 74;
     if (!selectedFallback || !renderer) {
         std::cerr << "draw.io preprocess diagnostics: bytes=" << processed.size()
-            << ", marker=" << (processed.find("data-yeimageviewer") != std::string::npos)
+            << ", marker=" << (processed.find("data-huabang-imageviewer") != std::string::npos)
             << ", text=" << (processed.find("<text") != std::string::npos)
             << ", image=" << (processed.find("<image") != std::string::npos)
             << ", renderer=" << static_cast<bool>(renderer) << '\n';

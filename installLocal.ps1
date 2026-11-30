@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\HuabangImageViewer"),
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\Huabang-ImageViewer"),
     [switch]$NoDesktopShortcut,
     [switch]$NoStartMenuShortcut,
     [switch]$NoPrompt,
@@ -26,6 +26,26 @@ if (-not (Test-Path -LiteralPath $sourceProvider -PathType Leaf)) {
 }
 
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+
+# 改名前装过 YeImageViewer 的：设置文件拷过来（程序第一次启动会把 YeImageViewer.db 改名成 huabang-imageviewer.db），
+# 旧的开始菜单/桌面快捷方式和 App Paths 删掉；旧安装目录留着不动，确认新版没问题后可自行删除。
+$legacyInstallDir = Join-Path $env:LOCALAPPDATA "Programs\YeImageViewer"
+if (Test-Path -LiteralPath $legacyInstallDir) {
+    foreach ($name in @("YeImageViewer.db", "YeImageViewer.color-picker.ini")) {
+        $legacyFile = Join-Path $legacyInstallDir $name
+        $newName = $name -replace '^YeImageViewer', 'huabang-imageviewer'
+        if ((Test-Path -LiteralPath $legacyFile) -and -not (Test-Path -LiteralPath (Join-Path $InstallDir $newName)) -and
+            -not (Test-Path -LiteralPath (Join-Path $InstallDir $name))) {
+            Copy-Item -LiteralPath $legacyFile -Destination (Join-Path $InstallDir $name)
+        }
+    }
+}
+foreach ($legacyShortcut in @(
+        (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\YeImageViewer.lnk"),
+        (Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)) "YeImageViewer.lnk"))) {
+    if (Test-Path -LiteralPath $legacyShortcut) { Remove-Item -LiteralPath $legacyShortcut -Force -ErrorAction SilentlyContinue }
+}
+Remove-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\YeImageViewer.exe" -Recurse -Force -ErrorAction SilentlyContinue
 
 $targetExe = Join-Path $InstallDir "huabang-imageviewer.exe"
 $targetProvider = Join-Path $InstallDir "HuabangThumbnailProvider.dll"
@@ -57,11 +77,16 @@ if (-not $SkipRegistration) {
     if ($openWithProcess.ExitCode -ne 0) {
         throw "Open-with registration failed with exit code $($openWithProcess.ExitCode)."
     }
+    # 旧版注册过的文件关联换到新装的 exe 上（没装过旧版时什么都不做）
+    $migrateProcess = Start-Process -FilePath $targetExe -ArgumentList @("--migrate-legacy-registration") -Wait -PassThru
+    if ($migrateProcess.ExitCode -ne 0) {
+        Write-Warning "旧版文件关联迁移未全部成功（退出码 $($migrateProcess.ExitCode)），可在设置 › 文件关联里重新勾选。"
+    }
     $registered = $true
 }
 
 $startMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
-$shortcutPath = Join-Path $startMenuDir "HuabangImageViewer.lnk"
+$shortcutPath = Join-Path $startMenuDir "Huabang ImageViewer.lnk"
 $shell = New-Object -ComObject WScript.Shell
 # 写 .lnk 偶尔会失败：资源管理器正在读那个目录、同步盘（OneDrive 之类）正占着文件，
 # 都会让 Save() 抛「无法保存快捷方式」。这不该让整次安装失败——程序本体已经装好了，
@@ -108,7 +133,7 @@ $desktopShortcutPath = $null
 if (-not $NoDesktopShortcut) {
     $desktopDirectory = [Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory)
     if (-not [string]::IsNullOrWhiteSpace($desktopDirectory)) {
-        $desktopShortcutPath = Join-Path $desktopDirectory "HuabangImageViewer.lnk"
+        $desktopShortcutPath = Join-Path $desktopDirectory "Huabang ImageViewer.lnk"
         $desktopShortcut = $shell.CreateShortcut($desktopShortcutPath)
         $desktopShortcut.TargetPath = $targetExe
         $desktopShortcut.WorkingDirectory = $InstallDir

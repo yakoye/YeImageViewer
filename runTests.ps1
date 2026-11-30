@@ -233,7 +233,7 @@ if ($defaultHandlerBefore -ne $defaultHandlerAfter) {
     throw "Open-with regression failed: registration changed the default handler for .png."
 }
 # 测试用的是构建目录里的 exe，跑完把注册指回已安装的那份，免得「打开方式」指向构建产物
-$installedViewer = Join-Path $env:LOCALAPPDATA "Programs\HuabangImageViewer\huabang-imageviewer.exe"
+$installedViewer = Join-Path $env:LOCALAPPDATA "Programs\Huabang-ImageViewer\huabang-imageviewer.exe"
 if (Test-Path -LiteralPath $installedViewer -PathType Leaf) {
     $restoreProcess = Start-Process -FilePath $installedViewer `
         -ArgumentList @("--register-open-with") -PassThru
@@ -287,7 +287,7 @@ try {
     try {
         $visibleIconPixels = 0
         $warmIconPixels = 0
-        $greenIconPixels = 0
+        $magentaIconPixels = 0
         for ($iconY = 0; $iconY -lt $embeddedIconBitmap.Height; $iconY++) {
             for ($iconX = 0; $iconX -lt $embeddedIconBitmap.Width; $iconX++) {
                 $iconPixel = $embeddedIconBitmap.GetPixel($iconX, $iconY)
@@ -296,14 +296,15 @@ try {
                     if ($iconPixel.R -gt 180 -and $iconPixel.G -gt 90 -and $iconPixel.B -lt 120) {
                         $warmIconPixels++
                     }
-                    if ($iconPixel.G -gt $iconPixel.R -and $iconPixel.G -gt $iconPixel.B) {
-                        $greenIconPixels++
+                    # 花棒 logo（2026-11-30）：左边品红、右边橙黄，两种都得有
+                    if ($iconPixel.R -gt 170 -and $iconPixel.B -gt 50 -and $iconPixel.G -lt 110) {
+                        $magentaIconPixels++
                     }
                 }
             }
         }
-        if ($visibleIconPixels -lt 100 -or $warmIconPixels -lt 15 -or $greenIconPixels -lt 15) {
-            throw "Viewer embedded icon does not contain the expected transparent flower-frame artwork."
+        if ($visibleIconPixels -lt 100 -or $warmIconPixels -lt 15 -or $magentaIconPixels -lt 15) {
+            throw "Viewer embedded icon does not contain the expected transparent Huabang logo (magenta and orange)."
         }
     }
     finally {
@@ -353,13 +354,13 @@ if ($actualJaggedHash -ne $expectedJaggedHash) {
     throw "Jagged-image regression fixture hash mismatch: expected $expectedJaggedHash, got $actualJaggedHash."
 }
 
-$expectedAppIconPreviewHash = "303A1B987DD5B41628F0A4747C6F381F089FDF79E6CD212F52D539A06B73871F"
+$expectedAppIconPreviewHash = "92421D911000849C12DDAF796B1FDA400863E610D7B6149D28D78A97DE0A6ED1"
 $actualAppIconPreviewHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $appIconPreview).Hash
 if ($actualAppIconPreviewHash -ne $expectedAppIconPreviewHash) {
     throw "Application icon preview hash mismatch: expected $expectedAppIconPreviewHash, got $actualAppIconPreviewHash."
 }
 
-$expectedAppIconHash = "5F34314E4902D2972588F75823AFE26D244A4CE816E48A00BA40C8B9ED460E43"
+$expectedAppIconHash = "5C3DC01A12A077726B3173AAA854D38418E8A97DBCCF068F98C555924E2255A6"
 foreach ($appIcon in $appIcons) {
     $actualAppIconHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $appIcon).Hash
     if ($actualAppIconHash -ne $expectedAppIconHash) {

@@ -33,7 +33,7 @@
     .\build-thirdparty-slim.ps1 -SkipHeif        # 只重建 libavif（libheif 编译较慢）
 #>
 param(
-    [string]$WorkDir = (Join-Path $env:TEMP "yeimageviewer-slim-libs"),
+    [string]$WorkDir = (Join-Path $env:TEMP "huabang-imageviewer-slim-libs"),
     [switch]$SkipAvif,
     [switch]$SkipHeif,
     [switch]$Install                  # 把产物复制进仓库，原件备份到 lib-backup/

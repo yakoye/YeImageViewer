@@ -32,7 +32,7 @@
     .\build-opencv-slim.ps1 -Install        # 构建完成后替换仓库里的库（原件自动备份）
 #>
 param(
-    [string]$WorkDir = (Join-Path $env:TEMP "yeimageviewer-slim-opencv"),
+    [string]$WorkDir = (Join-Path $env:TEMP "huabang-imageviewer-slim-opencv"),
     [switch]$Install
 )
 

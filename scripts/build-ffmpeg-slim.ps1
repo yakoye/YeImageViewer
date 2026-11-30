@@ -29,7 +29,7 @@
     .\build-ffmpeg-slim.ps1 -Install        # 构建完成后替换仓库里的库（原件自动备份）
 #>
 param(
-    [string]$WorkDir = (Join-Path $env:TEMP "yeimageviewer-slim-ffmpeg"),
+    [string]$WorkDir = (Join-Path $env:TEMP "huabang-imageviewer-slim-ffmpeg"),
     [string]$Msys2Root = "C:\msys64",
     [switch]$Install
 )

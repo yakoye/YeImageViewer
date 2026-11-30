@@ -20,7 +20,7 @@
     .\build-libdeflate.ps1 -Install        # 构建完成后把库和头文件装进仓库
 #>
 param(
-    [string]$WorkDir = (Join-Path $env:TEMP "yeimageviewer-libdeflate"),
+    [string]$WorkDir = (Join-Path $env:TEMP "huabang-imageviewer-libdeflate"),
     [switch]$Install
 )
 

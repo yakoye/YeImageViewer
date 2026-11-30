@@ -2,7 +2,7 @@
   <img src="ico.png" alt="Huabang ImageViewer" width="100">
 </p>
 
-<h1 align="center">Huabang ImageViewer 看图</h1>
+<h1 align="center">Huabang ImageViewer 花棒看图</h1>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
@@ -11,7 +11,11 @@
 
 <p align="center">中文 | <a href="README_EN.md">English</a></p>
 
-**HuabangImageViewer** 是一款简约、快速的原生 Windows 图片查看器，支持常见静态图、动图、RAW、iOS Live Photo 和 Android Motion Photo，并提供 EXIF 查看、打印、简单编辑和文件关联功能。
+**Huabang ImageViewer**（花棒看图）是一款简约、快速的原生 Windows 图片查看器，支持常见静态图、动图、RAW、iOS Live Photo 和 Android Motion Photo，并提供 EXIF 查看、打印、简单编辑和文件关联功能。
+
+> **关于名字**：花棒（学名 *Hedysarum scoparium*）是作者家乡的一种沙生植物，耐旱、扎根深，开紫红色的花，本软件以它命名。
+> 本项目**原名 YeImageViewer**，自 v1.41.0 起改名为 Huabang ImageViewer，仓库地址改为 https://github.com/yakoye/Huabang-ImageViewer 。
+> 从旧版升级不用做任何事：把新的 `huabang-imageviewer.exe` 放在原来的目录里运行，旧的 `YeImageViewer.db` 设置、取色历史和文件关联会自动接过来。
 
 当前版本：**v1.41.0**（设置界面重构版） · [修改记录](CHANGELOG.md)
 
@@ -96,7 +100,7 @@ PSD/PSB 图层与通道采用 PhotoCraft 后端，支持临时分组显隐、蒙
 
 松手前快速「甩一下」，图片会继续滑动并减速停止；慢拖、停住再松手、Shift 精细拖动都不会滑，再次输入或碰到边缘立即停。WASD 短按一步、长按按时间连续移动，不依赖系统键盘重复速度；W 上拖、S 下拖、A 左拖、D 右拖，松开长按立即停，自定义绑定同样适用。
 
-`installLocal.ps1` 是可选的便利脚本：装到 `%LOCALAPPDATA%\Programs\HuabangImageViewer`、注册当前用户的缩略图组件、建开始菜单和桌面快捷方式；它不会自动改变图片文件的默认打开程序。不跑它完全不影响使用。
+`installLocal.ps1` 是可选的便利脚本：装到 `%LOCALAPPDATA%\Programs\Huabang-ImageViewer`、注册当前用户的缩略图组件、建开始菜单和桌面快捷方式；它不会自动改变图片文件的默认打开程序。不跑它完全不影响使用。
 
 `packageRelease.ps1` 产出三样，都受 25 MiB 下载体积门禁约束：
 

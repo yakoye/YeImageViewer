@@ -253,7 +253,7 @@ private:
 
         auto doc = switchElement->GetDocument();
         auto group = doc->NewElement("g");
-        group->SetAttribute("data-yeimageviewer", "drawio-text");
+        group->SetAttribute("data-huabang-imageviewer", "drawio-text");
 
         if (style.hasBackground) {
             auto background = doc->NewElement("rect");

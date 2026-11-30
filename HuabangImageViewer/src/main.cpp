@@ -8110,6 +8110,13 @@ int WINAPI wWinMain(
         ::CoUninitialize();
         return probeResult;
     }
+    // 安装脚本装新版时调一次：旧版（YeImageViewer）注册过的文件关联搬到这份新装的 exe 上（见 LegacyRegistration.h）
+    if (arguments != nullptr && argumentCount == 2 && std::wstring_view(arguments[1]) == L"--migrate-legacy-registration") {
+        const auto migrated = LegacyRegistration::migrateRegistry(jarkUtils::getCurrentAppPath(), true);
+        ::LocalFree(arguments);
+        ::CoUninitialize();
+        return migrated.associationsOk ? 0 : 1;
+    }
     // 安装脚本装完就调一次，把程序登记进右键「打开方式」，省得用户每次翻 exe 路径。
     if (arguments != nullptr && argumentCount == 2 &&
         (std::wstring_view(arguments[1]) == L"--register-open-with" ||

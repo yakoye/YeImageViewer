@@ -107,11 +107,13 @@ inline bool sameDirectory(const std::filesystem::path& a, const std::filesystem:
 // 只在「新 exe 放在旧 exe 原来那个目录」时迁移——也就是用户就地升级（copy-to-release.bat 就是这么换的）。
 // 别的位置运行的副本（测试在临时目录跑的、U 盘上另放的）不碰注册表：否则跑一次测试，
 // 用户机器上的关联就全指到一个马上会被删掉的临时 exe 上。
-inline Result migrateRegistry(const std::wstring& appPath = FileAssociationManager::currentAppPath()) {
+// anyDirectory=true 只给安装脚本用（--migrate-legacy-registration）：installLocal.ps1 把新版装进新目录，
+// 用户明确在「安装」，旧关联就该搬到这份新装的 exe 上。
+inline Result migrateRegistry(const std::wstring& appPath = FileAssociationManager::currentAppPath(), bool anyDirectory = false) {
     Result result;
     if (!keyExists(HKEY_CURRENT_USER, LEGACY_ROOT_KEY)) return result;
     const auto extensions = legacyExtensions();
-    if (!sameDirectory(legacyExecutableDirectory(extensions), std::filesystem::path(appPath).parent_path())) return result;
+    if (!anyDirectory && !sameDirectory(legacyExecutableDirectory(extensions), std::filesystem::path(appPath).parent_path())) return result;
     result.ran = true;
     result.extensions = static_cast<int>(extensions.size());
     const std::wstring command = L"\"" + appPath + L"\" \"%1\"";

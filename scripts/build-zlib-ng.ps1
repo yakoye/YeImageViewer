@@ -20,7 +20,7 @@
     .\build-zlib-ng.ps1 -Install        # 构建完成后替换仓库里的库与头文件（原件自动备份）
 #>
 param(
-    [string]$WorkDir = (Join-Path $env:TEMP "yeimageviewer-zlib-ng"),
+    [string]$WorkDir = (Join-Path $env:TEMP "huabang-imageviewer-zlib-ng"),
     [switch]$Install
 )
 

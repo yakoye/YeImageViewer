@@ -1,6 +1,6 @@
 @echo off
 
-set "DEST=C:\Users\color\AppData\Local\Programs\HuabangImageViewer"
+set "DEST=C:\Users\color\AppData\Local\Programs\Huabang-ImageViewer"
 
 if not exist "%DEST%" mkdir "%DEST%"
 
