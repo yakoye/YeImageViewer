@@ -3,467 +3,172 @@
 #include "BuildInfo.h"
 #include "FileAssociationManager.h"
 #include "MatWindow.h"
-#include "SettingCommand.h"
-#include "SettingLayout.h"
-#include "SettingScrollbar.h"
+#include "SettingsPage.h"
+#include "SettingsTheme.h"
+#include "SvgRenderer.h"
 #include "TextDrawer.h"
 #include "TextInputDialog.h"
 #include "RenamePolicy.h"
 
 #include <array>
 #include <cctype>
+#include <map>
+#include <mutex>
 #include <optional>
 
-// TODO: 为 YeImageViewer 增加独立的更新检查。
+// 设置窗口（v1.41 重构，设计见 docs/设置界面重构设计.md）：
+// 左栏搜索 + 分类导航，右侧一整页连续内容（Scroll Spy），底部固定操作栏。
+// 布局、滚动、命中几何都在 SettingsPage.h（纯函数、有单元测试）；颜色/字号/圆角只从 SettingsTheme.h 取；
+// 图标全部是 file/icons 下同一套 Feather 风格 SVG。存储与副作用沿用旧版逐项对应（OPTION_ROWS 的 legacy 编号）。
 
 extern std::wstring_view appVersion;
 extern std::wstring_view RepositoryLink;
 
-struct generalTabCheckBox {
-    cv::Rect rect{};
-    int stringID = 0;
-    bool* valuePtr = nullptr;
-};
-
-struct generalTabRadio {
-    cv::Rect rect{};
-    std::vector<int> stringIDs;
-    uint32_t* valuePtr = nullptr;
-    int sliderLevels = 0;
-};
-
 class Setting : public MatWindow {
 private:
-    static constexpr int winWidth = SettingLayout::CANVAS_WIDTH;
-    static constexpr int winHeight = SettingLayout::CANVAS_HEIGHT;
-    static constexpr int tabHeight = SettingLayout::TAB_HEIGHT;
-    static constexpr int tabWidth = SettingLayout::TAB_WIDTH;
+    using Page = SettingsPage::Rect;
+    using Section = SettingsPage::Section;
     static inline const wchar_t* windowsClassName = L"YeImageViewerSettingWnd";
-    static inline constexpr std::wstring_view upstreamRepository =
-        L"https://github.com/jark006/JarkViewer";
+    static inline constexpr std::wstring_view upstreamRepository = L"https://github.com/jark006/JarkViewer";
 
     static inline std::vector<string> allSupportExt;
     static inline std::set<string> checkedExt;
-    static inline std::vector<generalTabCheckBox> generalTabCheckBoxList;
-    static inline std::vector<generalTabRadio> generalTabRadioList;
 
     TextDrawer textDrawer;
     cv::Mat winCanvas;
-    std::array<int, 4> scrollOffsets{};
-    SettingScrollbar::Gesture scrollGesture;
-    bool scrollHovered = false;
-    SettingPalette::Colors theme() const { return SettingPalette::get(GlobalVar::isCurrentUIDarkMode); }
+
+    // ---- 状态 --------------------------------------------------------------
+    std::mutex layoutMutex;               // 布局在输入线程重建、在绘制线程读
+    SettingsPage::Layout layout;
+    bool layoutDirty = true;
+    double scroll = 0, scrollTarget = 0;
+    std::chrono::steady_clock::time_point lastFrame{};
+    int appliedEntry = -1;                // 已经按 curTabIdx 定位过的入口
+
+    std::string searchText;               // UTF-8
+    bool searchFocused = false;
+    int searchSelection = 0;
+    std::vector<std::pair<Page, Section>> searchResults;  // 结果定位用的行矩形 + 所属分类
+    std::vector<std::string> searchResultLabels;
+    Page flashRect{};
+    std::chrono::steady_clock::time_point flashUntil{};
+
     std::string associationFilter;
-    bool associationSearchActive = false;
+    bool associationFocused = false;
     std::optional<ShortcutConfig::Action> shortcutCapture;
     std::optional<std::size_t> editorNameCapture;
     std::wstring editorNameBuffer;
-    int activeSlider = -1, focusedSlider = -1;
+    bool editingReaderWheel = false;
+    bool donateExpanded = false;
+    int sliderDragging = -1, sliderFocused = -1;
+    bool thumbDragging = false; int thumbGrab = 0;
 
-    uint32_t primaryText() const {
-        return theme().FG_DEEP;
-    }
+    // 命中目标：悬停、按下、测试定位都用它
+    enum class Target : uint8_t {
+        None, Search, SearchClear, Nav, Result, Done, Thumb, Track,
+        OptionRow, Segment, Slider,
+        EditorAdd, EditorName, EditorPath, EditorRemove,
+        TargetPath, TargetChoose, TargetClear,
+        AssocFilter, AssocTag, AssocButton,
+        WheelMode, WheelSegment, KeyReset, KeyCap, KeyClear,
+        AboutButton, DonateToggle,
+    };
+    struct Hit {
+        Target target = Target::None; int a = 0, b = 0;
+        bool operator==(const Hit&) const = default;
+    };
+    Hit hover, pressed;
 
-    uint32_t secondaryText() const {
-        return theme().FG;
-    }
+    const SettingsTheme::Colors& theme() const { return SettingsTheme::get(GlobalVar::isCurrentUIDarkMode); }
+    int S(int value) const { return MulDiv(value, m_dpi, USER_DEFAULT_SCREEN_DPI); }
 
-    // 赞赏入口那行的两段颜色（取值和理由都在 SettingLayout.h）
-    static uint32_t donateHeartColor() {
-        return GlobalVar::isCurrentUIDarkMode ?
-            SettingLayout::ABOUT_DONATE_HEART_DARK : SettingLayout::ABOUT_DONATE_HEART_LIGHT;
-    }
+    // ---- 选项行的存储与文字（legacy 编号 → 旧版字段，一字不改）------------------
+    struct OptionDef { int label = 0; std::vector<int> options; uint32_t* value = nullptr; bool* flag = nullptr; };
 
-    static uint32_t donateWordsColor() {
-        return GlobalVar::isCurrentUIDarkMode ?
-            SettingLayout::ABOUT_DONATE_WORDS_DARK : SettingLayout::ABOUT_DONATE_WORDS_LIGHT;
-    }
-
-    // 对比度测试和实际绘制共用同一套设置页卡片底色。
-    static_assert(SettingLayout::ABOUT_CARD_BACKGROUND_DARK == SettingPalette::Dark.BG);
-    static_assert(SettingLayout::ABOUT_CARD_BACKGROUND_LIGHT == SettingPalette::Light.BG);
-
-    static cv::Rect toCvRect(const SettingLayout::Rect& rect) {
-        return { rect.x, rect.y, rect.width, rect.height };
-    }
-
-    // 画布按物理像素绘制、文字直接渲染在目标分辨率上，逻辑坐标一律乘以 DPI 比例。
-    // 命中判定仍在逻辑坐标系里做——MatWindow 已把鼠标坐标换算回逻辑，SettingCommand
-    // 也是按逻辑常量匹配——所以缓存在控件列表里的 rect 保持逻辑值不动，只有绘制这一
-    // 侧缩放。
-    int S(int value) const {
-        return MulDiv(value, m_dpi, USER_DEFAULT_SCREEN_DPI);
-    }
-
-    cv::Rect scaleRect(const cv::Rect& rect) const {
-        return { S(rect.x), S(rect.y), S(rect.width), S(rect.height) };
-    }
-
-    cv::Rect toCanvasRect(const SettingLayout::Rect& rect) const {
-        return scaleRect(toCvRect(rect));
-    }
-
-    // 字号取系统界面字体的像素高度，和窗口标题栏用的是同一套度量。按逻辑 FONT_SIZE
-    // 乘 DPI 会得到比标题还大一圈的字，观感不对。
-    int uiFontPixelSize() const {
-        NONCLIENTMETRICSW metrics{ sizeof(NONCLIENTMETRICSW) };
-        if (SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics),
-            &metrics, 0, static_cast<UINT>(m_dpi)) && metrics.lfMessageFont.lfHeight != 0) {
-            return std::abs(static_cast<int>(metrics.lfMessageFont.lfHeight));
-        }
-        return S(12);
-    }
-
-    static void fillRoundedRect(cv::Mat& canvas, const cv::Rect& rect,
-        uint32_t color, int radius = 10) {
-        const cv::Scalar scalar = jarkUtils::to_cv_scalar(color);
-        radius = std::clamp(radius, 0, std::min(rect.width, rect.height) / 2);
-        if (radius == 0) {
-            cv::rectangle(canvas, rect, scalar, -1);
-            return;
-        }
-        cv::rectangle(canvas,
-            { rect.x + radius, rect.y, rect.width - radius * 2, rect.height }, scalar, -1);
-        cv::rectangle(canvas,
-            { rect.x, rect.y + radius, rect.width, rect.height - radius * 2 }, scalar, -1);
-        cv::circle(canvas, { rect.x + radius, rect.y + radius }, radius, scalar, -1);
-        cv::circle(canvas, { rect.x + rect.width - radius - 1, rect.y + radius }, radius, scalar, -1);
-        cv::circle(canvas, { rect.x + radius, rect.y + rect.height - radius - 1 }, radius, scalar, -1);
-        cv::circle(canvas,
-            { rect.x + rect.width - radius - 1, rect.y + rect.height - radius - 1 }, radius, scalar, -1);
-    }
-
-    // 以下绘制函数接收的都是已经缩放好的画布坐标，内部的字面量偏移再各自缩放。
-    void drawCard(cv::Mat& canvas, const cv::Rect& rect) {
-        fillRoundedRect(canvas, rect, theme().BG, S(10));
-        cv::rectangle(canvas, rect, jarkUtils::to_cv_scalar(theme().BG_TAG),
-            std::max(1, S(1)));
-    }
-
-    void drawSectionTitle(cv::Mat& canvas, const cv::Rect& card, const char* title) {
-        textDrawer.putAlignLeft(canvas,
-            { card.x + S(18), card.y + S(10), S(180), S(28) }, title,
-            theme().accentText);
-        cv::line(canvas, { card.x + S(150), card.y + S(25) },
-            { card.x + card.width - S(18), card.y + S(25) },
-            jarkUtils::to_cv_scalar(theme().BG_TAG), std::max(1, S(1)));
-    }
-
-    void Init(int tabIdx = 0) {
-        textDrawer.setSize(uiFontPixelSize());
-        winCanvas = cv::Mat(winHeight, winWidth, CV_8UC4,
-            jarkUtils::to_cv_scalar(theme().BG_DEEP));
-        curTabIdx = std::clamp(tabIdx, 0, 3);
-
-        if (generalTabCheckBoxList.empty()) {
-            generalTabCheckBoxList = {
-                { toCvRect(SettingLayout::GENERAL_CHECK_BOXES[0]), 12, &GlobalVar::settingParameter.isAllowRotateAnimation },
-                { toCvRect(SettingLayout::GENERAL_CHECK_BOXES[1]), 13, &GlobalVar::settingParameter.isAllowZoomAnimation },
-                { toCvRect(SettingLayout::GENERAL_CHECK_BOXES[2]), 14, &GlobalVar::settingParameter.isNoteBeforeDelete },
-                { toCvRect(SettingLayout::GENERAL_CHECK_BOXES[3]), 15, &GlobalVar::settingParameter.enableColorManagement },
-                { toCvRect(SettingLayout::GENERAL_CHECK_BOXES[4]), 54, &GlobalVar::settingParameter.isOneToOnePreferred },
-                // 原来这里还有一个「Esc关闭图片」开关，已挪到快捷键页的「关闭图片」动作
-                { toCvRect(SettingLayout::GENERAL_CHECK_BOXES[5]), 56, &GlobalVar::settingParameter.rememberLastMonitor },
-            };
-            generalTabRadioList = {
-                { toCvRect(SettingLayout::GENERAL_RADIOS[0]), {20, 21, 22, 23}, &GlobalVar::settingParameter.switchImageAnimationMode },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[1]), {24, 25, 26, 27}, &GlobalVar::settingParameter.UI_Mode },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[2]), {28, 30, 31, 86}, &GlobalVar::settingParameter.UI_LANG },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[3]), {36, 37, 38}, &GlobalVar::settingParameter.rightClickAction },
-                // 这四组存在 reserve 里（设置结构固定 4096 字节，加不了新成员），
-                // 正好都是 uint32_t，可以直接交给单选组按值编辑。
-                { toCvRect(SettingLayout::GENERAL_RADIOS[4]), {87, 60, 59},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::WINDOW] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[5]), {61, 62, 63, 64, 84},
-                    &GlobalVar::settingParameter.reserve[ViewerOptions::DOUBLE_CLICK_INDEX] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[6]), {65, 66, 67},
-                    &GlobalVar::settingParameter.reserve[ViewerOptions::EDGE_ARROWS_INDEX] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[7]), {68, 69, 70},
-                    &GlobalVar::settingParameter.reserve[ViewerOptions::DRAG_MOVES_WINDOW_INDEX] },
-                // 借鉴 QuickView 的信息面板：直方图开关 + 背景透明度四档
-                { toCvRect(SettingLayout::GENERAL_RADIOS[8]), {73, 66, 67},
-                    &GlobalVar::settingParameter.reserve[ViewerOptions::INFO_HISTOGRAM_INDEX] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[9]), {74, 75, 76, 77, 78},
-                    &GlobalVar::settingParameter.reserve[ViewerOptions::INFO_PANEL_OPACITY_INDEX] },
-                // 实况照片打开时自动播放那一遍是否出声；悬停「实况」标记的主动播放总是出声
-                { toCvRect(SettingLayout::GENERAL_RADIOS[10]), {79, 80, 81},
-                    &GlobalVar::settingParameter.reserve[ViewerOptions::LIVE_PHOTO_SOUND_INDEX] },
-                // 全屏和沉浸预览没有标题栏，那一行信息改在画面左上角显示
-                { toCvRect(SettingLayout::GENERAL_RADIOS[11]), {85, 66, 67},
-                    &GlobalVar::settingParameter.reserve[ViewerOptions::FULLSCREEN_INFO_INDEX] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[12]), {88, 89, 58, 119},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::SHAPE] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[13]), {90, 83, 91, 92},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::SCALE] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[14]), {93, 94, 95},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::LOCK] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[15]), {96, 94, 95},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::UPSCALE] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[16]), {97, 94, 95},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::LOOP] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[17]), {98, 99, 100, 101},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::QUALITY] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[18]), {102, 66, 103, 104},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::FRAMES] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[19]), {105, 94, 95},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::READING] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[20]), {106, 107, 108},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::AXIS] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[21]), {109, 110, 111},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::DOUBLE_PAGE] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[22]), {112, 113, 83},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::LONG_IMAGE] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[23]), {114, 94, 95},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::CENTER_LONG] },
-                // 原来这里有「智能加速灵敏度」「拖拽惯性滑动」「惯性滑动灵敏度」三行。
-                // v1.39.1 起拖动全自动（按图片超出窗口的倍数加速、甩一下才有惯性），不再需要配置。
-                { toCvRect(SettingLayout::GENERAL_RADIOS[24]), {132,94,133,134},
-                    &GlobalVar::settingParameter.reserve[ViewerOptions::RIGHT_DRAG_INDEX] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[25]), {135},
-                    &GlobalVar::settingParameter.reserve[ViewerOptions::RIGHT_DRAG_SENSITIVITY],20 },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[26]), {136,94,95},
-                    &GlobalVar::settingParameter.reserve[ViewerOptions::TRANSFORM_SAVE_HINT] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[27]), {137,138,139},
-                    &GlobalVar::settingParameter.reserve[ViewerOptions::INFO_TEXT_ONLY] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[28]), {140,141,83},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::FIT_ON_EXPAND] },
-                { toCvRect(SettingLayout::GENERAL_RADIOS[29]), {142,143,144,145},
-                    &GlobalVar::settingParameter.reserve[ViewingOptions::TRANSFORM_MEMORY] },
-            };
-        }
-
-        if (allSupportExt.empty()) {
-            std::set<wstring> allSupportExtW;
-            allSupportExtW.insert(ImageDatabase::supportExt.begin(), ImageDatabase::supportExt.end());
-            allSupportExtW.insert(ImageDatabase::supportRaw.begin(), ImageDatabase::supportRaw.end());
-            for (const auto& ext : allSupportExtW)
-                allSupportExt.emplace_back(jarkUtils::wstringToUtf8(ext));
-        }
-
-        const auto checkedExtVec = jarkUtils::splitString(
-            GlobalVar::settingParameter.extCheckedListStr, ",");
-        checkedExt.clear();
-        for (const auto& ext : checkedExtVec) {
-            if (!ext.empty())
-                checkedExt.insert(ext);
+    static OptionDef optionDef(int legacy) {
+        auto& p = GlobalVar::settingParameter;
+        auto R = [&](std::size_t slot) { return &p.reserve[slot]; };
+        switch (legacy) {
+        case 0: return { 20, {21, 22, 23}, &p.switchImageAnimationMode };
+        case 1: return { 24, {25, 26, 27}, &p.UI_Mode };
+        case 2: return { 28, {30, 31, 86}, &p.UI_LANG };
+        case 3: return { 36, {37, 38}, &p.rightClickAction };
+        case 4: return { 87, {60, 59}, R(ViewingOptions::WINDOW) };
+        case 5: return { 61, {62, 63, 64, 84}, R(ViewerOptions::DOUBLE_CLICK_INDEX) };
+        case 6: return { 65, {66, 67}, R(ViewerOptions::EDGE_ARROWS_INDEX) };
+        case 7: return { 68, {69, 70}, R(ViewerOptions::DRAG_MOVES_WINDOW_INDEX) };
+        case 8: return { 73, {66, 67}, R(ViewerOptions::INFO_HISTOGRAM_INDEX) };
+        case 9: return { 74, {75, 76, 77, 78}, R(ViewerOptions::INFO_PANEL_OPACITY_INDEX) };
+        case 10: return { 79, {80, 81}, R(ViewerOptions::LIVE_PHOTO_SOUND_INDEX) };
+        case 11: return { 85, {66, 67}, R(ViewerOptions::FULLSCREEN_INFO_INDEX) };
+        case 12: return { 88, {89, 58, 119}, R(ViewingOptions::SHAPE) };
+        case 13: return { 90, {83, 91, 92}, R(ViewingOptions::SCALE) };
+        case 14: return { 93, {94, 95}, R(ViewingOptions::LOCK) };
+        case 15: return { 96, {94, 95}, R(ViewingOptions::UPSCALE) };
+        case 16: return { 97, {94, 95}, R(ViewingOptions::LOOP) };
+        case 17: return { 98, {99, 100, 101}, R(ViewingOptions::QUALITY) };
+        case 18: return { 102, {66, 103, 104}, R(ViewingOptions::FRAMES) };
+        case 19: return { 105, {94, 95}, R(ViewingOptions::READING) };
+        case 20: return { 106, {107, 108}, R(ViewingOptions::AXIS) };
+        case 21: return { 109, {110, 111}, R(ViewingOptions::DOUBLE_PAGE) };
+        case 22: return { 112, {113, 83}, R(ViewingOptions::LONG_IMAGE) };
+        case 23: return { 114, {94, 95}, R(ViewingOptions::CENTER_LONG) };
+        case 24: return { 132, {94, 133, 134}, R(ViewerOptions::RIGHT_DRAG_INDEX) };
+        case 25: return { 135, {}, R(ViewerOptions::RIGHT_DRAG_SENSITIVITY) };
+        case 26: return { 136, {94, 95}, R(ViewerOptions::TRANSFORM_SAVE_HINT) };
+        case 27: return { 137, {138, 139}, R(ViewerOptions::INFO_TEXT_ONLY) };
+        case 28: return { 140, {141, 83}, R(ViewingOptions::FIT_ON_EXPAND) };
+        case 29: return { 142, {143, 144, 145}, R(ViewingOptions::TRANSFORM_MEMORY) };
+        case SettingsPage::CHECKBOX + 0: return { 12, {}, nullptr, &p.isAllowRotateAnimation };
+        case SettingsPage::CHECKBOX + 1: return { 13, {}, nullptr, &p.isAllowZoomAnimation };
+        case SettingsPage::CHECKBOX + 2: return { 14, {}, nullptr, &p.isNoteBeforeDelete };
+        case SettingsPage::CHECKBOX + 3: return { 15, {}, nullptr, &p.enableColorManagement };
+        case SettingsPage::CHECKBOX + 4: return { 54, {}, nullptr, &p.isOneToOnePreferred };
+        case SettingsPage::CHECKBOX + 5: return { 56, {}, nullptr, &p.rememberLastMonitor };
+        default: return {};
         }
     }
 
-    std::vector<std::string_view> filteredExtensions() const {
-        std::vector<std::string_view> result;
-        for (const auto& ext : allSupportExt) {
-            if (associationFilter.empty() || ext.find(associationFilter) != string::npos)
-                result.emplace_back(ext);
+    static int optionValue(int legacy) {
+        const auto def = optionDef(legacy);
+        if (def.flag) return *def.flag ? 1 : 0;
+        return def.value ? static_cast<int>(*def.value) : 0;
+    }
+
+    // 改一个选项：写字段，再做旧版对应的副作用（主题即时切换、看图方式在关闭设置后套用、色彩管理重载缓存）。
+    void applyOption(int legacy, int value) {
+        auto def = optionDef(legacy);
+        if (def.flag) *def.flag = value != 0;
+        else if (def.value) *def.value = static_cast<uint32_t>(value);
+        else return;
+        if (legacy == SettingsPage::CHECKBOX + 3) GlobalVar::isNeedReloadImageCache = true;
+        if (legacy == SettingsPage::CHECKBOX + 4) {
+            GlobalVar::settingParameter.reserve[ViewingOptions::SCALE] = value ? 1u : 0u;
+            ViewingOptions::changed |= 1 | 32;
         }
-        return result;
-    }
-
-    int associationGridRows() const {
-        const int count = static_cast<int>(filteredExtensions().size());
-        return std::max(1, (count + SettingLayout::ASSOCIATION_GRID_COLUMNS - 1) /
-            SettingLayout::ASSOCIATION_GRID_COLUMNS);
-    }
-
-    int associationDescriptionY() const {
-        return SettingLayout::ASSOCIATION_GRID_Y + associationGridRows() *
-            (SettingLayout::ASSOCIATION_TAG_HEIGHT + SettingLayout::ASSOCIATION_TAG_GAP_Y) + 12;
-    }
-
-    int associationButtonsY() const {
-        return associationDescriptionY() + 76;
-    }
-
-    int associationContentHeight() const {
-        return associationButtonsY() + SettingLayout::ASSOCIATION_BUTTON_HEIGHT + 20;
-    }
-
-    int contentHeightForTab(int tab) const {
-        switch (tab) {
-        case 0: return SettingLayout::generalContentHeight(
-            static_cast<int>(GlobalVar::externalEditors.size()));
-        case 1: return associationContentHeight();
-        case 2: return SettingLayout::SHORTCUT_CONTENT_HEIGHT;
-        default: return SettingLayout::ABOUT_CONTENT_HEIGHT;
+        if (!def.flag && def.label >= 87) {
+            const int id = def.label;
+            uint32_t changes = 4;
+            if (id == 87 || id == 88 || id == 90 || id == 93 || id == 96 || id == 112) changes = 1;
+            if (id == 105 || id == 106 || id == 109) changes = 2;
+            if (id == 93) changes |= 8;
+            if (id == 88) changes |= 16;
+            if (id == 90) changes |= 32;
+            if (id == 90) GlobalVar::settingParameter.isOneToOnePreferred = value == 1;
+            ViewingOptions::changed |= changes;
         }
-    }
-
-    std::array<cv::Rect, 4> associationButtonRects() const {
-        std::array<cv::Rect, 4> result{};
-        for (int i = 0; i < 4; ++i)
-            result[i] = toCvRect(SettingLayout::associationButtonRect(i, associationButtonsY()));
-        return result;
-    }
-
-    void drawToggle(cv::Mat& canvas, const generalTabCheckBox& toggle) {
-        const cv::Rect box = scaleRect(toggle.rect);
-        const cv::Rect track{ box.x, box.y + S(6), S(40), S(20) };
-        fillRoundedRect(canvas, track,
-            *toggle.valuePtr ? theme().CHECK : theme().BG_TAG,
-            S(10));
-        const int knobX = *toggle.valuePtr ? track.x + S(22) : track.x + S(2);
-        cv::circle(canvas, { knobX + S(8), track.y + S(10) }, S(8),
-            jarkUtils::to_cv_scalar(*toggle.valuePtr ? 0xFFFFFFFFu : theme().FG), -1);
-        textDrawer.putAlignLeft(canvas,
-            { box.x + S(52), box.y, box.width - S(52), box.height },
-            getUIString(toggle.stringID),
-            *toggle.valuePtr ? primaryText() : secondaryText());
-    }
-
-    void drawSegment(cv::Mat& canvas, const generalTabRadio& radio) {
-        if (radio.sliderLevels) {
-            const auto logicalRow = SettingLayout::Rect{radio.rect.x, radio.rect.y, radio.rect.width, radio.rect.height};
-            const auto track = scaleRect(toCvRect(SensitivitySliderLayout::track(logicalRow)));
-            const auto row = scaleRect(radio.rect);
-            const int level = std::min<int>(*radio.valuePtr, radio.sliderLevels - 1);
-            const int knobX = S(SensitivitySliderLayout::position(logicalRow, level));
-            textDrawer.putAlignLeft(canvas, {row.x, row.y, S(128), row.height},
-                getUIString(radio.stringIDs.front()), secondaryText());
-            fillRoundedRect(canvas, track, theme().BG_TAG, S(2));
-            fillRoundedRect(canvas, {track.x, track.y, std::max(1, knobX - track.x), track.height},
-                theme().CHECK, S(2));
-            cv::circle(canvas, {knobX, track.y + track.height / 2}, S(7),
-                jarkUtils::to_cv_scalar(theme().CHECK), -1);
-            textDrawer.putAlignCenter(canvas, {row.x + row.width - S(68), row.y, S(68), row.height},
-                std::format("{} / {}", level + 1, radio.sliderLevels).c_str(), primaryText());
-            return;
+        if (legacy == 1) {
+            GlobalVar::isCurrentUIDarkMode = GlobalVar::settingParameter.UI_Mode == 0 ?
+                GlobalVar::isSystemDarkMode : GlobalVar::settingParameter.UI_Mode == 2;
+            GlobalVar::currentTheme = GlobalVar::isCurrentUIDarkMode ? deepTheme : lightTheme;
+            updateWindowAttribute();
+            GlobalVar::isNeedUpdateTheme = true;
         }
-        const int selected = std::min<int>(*radio.valuePtr,
-            static_cast<int>(radio.stringIDs.size()) - 2);
-        const cv::Rect row = scaleRect(radio.rect);
-        const int labelWidth = S(138);
-        const cv::Rect segments{ row.x + labelWidth, row.y + S(5),
-            row.width - labelWidth, row.height - S(10) };
-        textDrawer.putAlignLeft(canvas,
-            { row.x, row.y, labelWidth - S(10), row.height },
-            getUIString(radio.stringIDs.front()), secondaryText());
-        fillRoundedRect(canvas, segments, theme().BG_DEEP, S(7));
-        cv::rectangle(canvas, segments,
-            jarkUtils::to_cv_scalar(theme().BG_TAG), std::max(1, S(1)));
-        const int optionCount = static_cast<int>(radio.stringIDs.size()) - 1;
-        const int itemWidth = segments.width / optionCount;
-        const cv::Rect selectedRect{ segments.x + selected * itemWidth + S(2),
-            segments.y + S(2), itemWidth - S(4), segments.height - S(4) };
-        fillRoundedRect(canvas, selectedRect, theme().CHECK, S(5));
-        for (int index = 0; index < optionCount; ++index) {
-            textDrawer.putAlignCenter(canvas,
-                { segments.x + index * itemWidth, segments.y, itemWidth, segments.height },
-                getUIString(radio.stringIDs[index + 1]),
-                index == selected ? 0xFFFFFFFFu : primaryText());
-        }
+        if (legacy == 2) { layoutDirty = true; rebuildSearch(); }
+        isNeedRefreshUI = true;
     }
 
-    void refreshGeneralTab(cv::Mat& page) {
-        const bool chinese = isChineseUI();
-        drawCard(page, toCanvasRect(SettingLayout::GENERAL_BEHAVIOR_CARD));
-        drawSectionTitle(page, toCanvasRect(SettingLayout::GENERAL_BEHAVIOR_CARD),
-            tr("行为", "BEHAVIOR", "行為"));
-        for (const auto& item : generalTabCheckBoxList)
-            drawToggle(page, item);
-
-        drawCard(page, toCanvasRect(SettingLayout::GENERAL_DISPLAY_CARD));
-        drawSectionTitle(page, toCanvasRect(SettingLayout::GENERAL_DISPLAY_CARD),
-            tr("显示与交互", "DISPLAY & INPUT", "顯示與互動"));
-        for (const auto& radio : generalTabRadioList)
-            drawSegment(page, radio);
-        textDrawer.putAlignLeft(page,
-            scaleRect({36, SettingLayout::GENERAL_RADIOS.back().y + 38, 548, 18}),
-            tr("智能灵敏度越高，快速拖动时移动越远；固定倍率不受影响", "Higher auto sensitivity: faster drag moves farther; fixed gain unchanged", "智慧靈敏度越高，快速拖曳時移動越遠；固定倍率不受影響"), secondaryText());
-        textDrawer.putAlignLeft(page,
-            scaleRect({36, SettingLayout::GENERAL_RADIOS.back().y + 56, 548, 18}),
-            tr("Shift 精细拖动不触发惯性", "Shift precision drag does not coast", "Shift 精細拖曳不觸發慣性"), secondaryText());
-
-        const int editorCount = static_cast<int>(GlobalVar::externalEditors.size());
-        const auto editorCard = SettingLayout::generalEditorCard(editorCount);
-        drawCard(page, toCanvasRect(editorCard));
-        drawSectionTitle(page, toCanvasRect(editorCard),
-            tr("外部图片编辑器", "EXTERNAL EDITOR", "外部圖片編輯器"));
-        for (int index = 0; index < editorCount; ++index) {
-            const auto& editor = GlobalVar::externalEditors[index];
-            const cv::Rect nameRect = toCanvasRect(SettingLayout::generalEditorName(index));
-            const cv::Rect pathRect = toCanvasRect(SettingLayout::generalEditorPath(index));
-            const cv::Rect removeRect = toCanvasRect(SettingLayout::generalEditorRemove(index));
-            fillRoundedRect(page, nameRect, theme().BG_DEEP, 7);
-            fillRoundedRect(page, pathRect, theme().BG_DEEP, 7);
-            fillRoundedRect(page, removeRect, theme().BG_TAG, 7);
-            cv::rectangle(page, nameRect, jarkUtils::to_cv_scalar(
-                editorNameCapture && *editorNameCapture == index ?
-                    theme().CHECK : theme().BG_TAG),
-                editorNameCapture && *editorNameCapture == index ? 2 : 1);
-            cv::rectangle(page, pathRect,
-                jarkUtils::to_cv_scalar(theme().BG_TAG), 1);
-            const std::wstring visibleName =
-                editorNameCapture && *editorNameCapture == index ?
-                    editorNameBuffer + L"|" : editor.name;
-            const std::string nameText = jarkUtils::wstringToUtf8(visibleName);
-            const std::string pathText = jarkUtils::wstringToUtf8(editor.path);
-            textDrawer.putAlignLeft(page,
-                { nameRect.x + 10, nameRect.y, nameRect.width - 20, nameRect.height },
-                nameText.c_str(), primaryText());
-            textDrawer.putAlignLeft(page,
-                { pathRect.x + 10, pathRect.y, pathRect.width - 20, pathRect.height },
-                pathText.c_str(), secondaryText());
-            textDrawer.putAlignCenter(page, removeRect,
-                tr("删除", "Remove", "刪除"), primaryText());
-        }
-
-        const auto addRect = toCanvasRect(SettingLayout::generalEditorAdd(editorCount));
-        fillRoundedRect(page, addRect, editorCount < ExternalEditorConfig::MAX_EDITORS ?
-            theme().CHECK : theme().BG_TAG, 7);
-        textDrawer.putAlignCenter(page, addRect,
-            tr("添加应用...", "Add application...", "新增應用程式..."),
-            editorCount < ExternalEditorConfig::MAX_EDITORS ? 0xFFFFFFFFu : secondaryText());
-        textDrawer.putAlignLeft(page,
-            toCanvasRect(SettingLayout::generalEditorHint(editorCount)),
-            tr("点击名称可编辑；点击路径可更换程序（最多 10 个）", "Click a name to edit it or a path to replace it (up to 10)", "點名稱可編輯；點路徑可更換程式（最多 10 個）"),
-            secondaryText());
-    }
-
-    void refreshAssociateTab(cv::Mat& page) {
-        const cv::Rect search = toCanvasRect(SettingLayout::ASSOCIATION_SEARCH);
-        drawCard(page, search);
-        cv::circle(page, { search.x + S(20), search.y + search.height / 2 - S(2) }, S(6),
-            jarkUtils::to_cv_scalar(secondaryText()), S(2));
-        cv::line(page, { search.x + S(25), search.y + search.height / 2 + S(3) },
-            { search.x + S(31), search.y + search.height / 2 + S(9) },
-            jarkUtils::to_cv_scalar(secondaryText()), S(2));
-        const std::string searchText = associationFilter.empty() ?
-            (associationSearchActive ? "|" : (tr("搜索格式...", "Search formats...", "搜尋格式..."))) :
-            associationFilter + (associationSearchActive ? "|" : "");
-        textDrawer.putAlignLeft(page,
-            { search.x + S(42), search.y, search.width - S(170), search.height },
-            searchText.c_str(), associationFilter.empty() ?
-            secondaryText() : primaryText());
-        const std::string countText = std::format("{} / {}", checkedExt.size(), allSupportExt.size());
-        textDrawer.putAlignCenter(page,
-            { search.x + search.width - S(120), search.y, S(100), search.height },
-            countText.c_str(), secondaryText());
-
-        const auto visible = filteredExtensions();
-        for (int index = 0; index < static_cast<int>(visible.size()); ++index) {
-            const cv::Rect rect = toCanvasRect(SettingLayout::associationExtensionRect(index));
-            const bool active = checkedExt.contains(std::string(visible[index]));
-            fillRoundedRect(page, rect,
-                active ? theme().BG_TAG : theme().BG, S(5));
-            cv::rectangle(page, rect,
-                jarkUtils::to_cv_scalar(active ? theme().CHECK : theme().BG_TAG), S(1));
-            textDrawer.putAlignCenter(page, rect, visible[index].data(),
-                active ? primaryText() : secondaryText());
-        }
-
-        textDrawer.putAlignLeft(page,
-            scaleRect({ 24, associationDescriptionY(), winWidth - 48, 62 }), getUIString(11),
-            secondaryText());
-        const auto buttons = associationButtonRects();
-        constexpr std::array<int, 4> textIDs{ 7, 8, 9, 10 };
-        for (int index = 0; index < 4; ++index) {
-            const auto button = scaleRect(buttons[index]);
-            fillRoundedRect(page, button,
-                index == 3 ? theme().CHECK : theme().BG_TAG, S(7));
-            textDrawer.putAlignCenter(page, button, getUIString(textIDs[index]),
-                index == 3 ? 0xFFFFFFFFu : primaryText());
-        }
-    }
-
+    // ---- 快捷键条目（名称三语；测试从这里按行解析，格式别改）----------------------
     struct ShortcutItem {
         ShortcutConfig::Action action;
         const char* nameZH;
@@ -511,619 +216,952 @@ private:
             ShortcutItem{ ShortcutConfig::Action::ColorPanel, "颜色面板", "Color panel", "色彩面板" },
             ShortcutItem{ ShortcutConfig::Action::ToggleReader, "连续阅读开关", "Toggle continuous reading", "連續閱讀開關" },
         };
+    static_assert(shortcutItems.size() == SettingsPage::KEYBOARD_ROWS);
 
-    bool editingReaderWheel = false;
+    // ---- 文字 --------------------------------------------------------------
+    static const char* sectionName(Section section) {
+        switch (section) {
+        case Section::General: return tr("常规", "General", "一般");
+        case Section::Viewing: return tr("看图", "Viewing", "看圖");
+        case Section::Motion: return tr("动画与操作", "Motion & input", "動畫與操作");
+        case Section::Display: return tr("界面与信息", "Interface & info", "介面與資訊");
+        case Section::Reading: return tr("连续阅读", "Continuous reading", "連續閱讀");
+        case Section::Files: return tr("文件与编辑", "Files & editors", "檔案與編輯");
+        case Section::Association: return tr("文件关联", "File associations", "檔案關聯");
+        case Section::Shortcuts: return tr("快捷键", "Shortcuts", "快速鍵");
+        case Section::About: return tr("关于", "About", "關於");
+        default: return "";
+        }
+    }
+    static int sectionIcon(Section section) {
+        static constexpr std::array<int, SettingsPage::SECTION_COUNT> ids{
+            IDR_SVG_SETTINGS_GENERAL, IDR_SVG_SETTINGS_VIEWING, IDR_SVG_SETTINGS_MOTION, IDR_SVG_SETTINGS_DISPLAY,
+            IDR_SVG_SETTINGS_READING, IDR_SVG_SETTINGS_FILES, IDR_SVG_SETTINGS_ASSOCIATION, IDR_SVG_SETTINGS_SHORTCUTS,
+            IDR_SVG_SETTINGS_ABOUT };
+        return ids[static_cast<int>(section)];
+    }
     const char* wheelActionName(ShortcutConfig::WheelAction action) const {
         switch (action) {
         case ShortcutConfig::WheelAction::Zoom: return tr("放大/缩小", "Zoom", "放大/縮小");
         case ShortcutConfig::WheelAction::PanVertical: return editingReaderWheel ?
-            tr("沿阅读方向滚动", "Scroll reading axis", "沿閱讀方向捲動") : tr("上下拖动", "Pan vertically", "上下拖曳");
+            tr("沿阅读方向", "Reading axis", "沿閱讀方向") : tr("上下拖动", "Pan vertically", "上下拖曳");
         case ShortcutConfig::WheelAction::PanHorizontal: return editingReaderWheel ?
-            tr("沿另一方向拖动", "Pan across reading axis", "沿另一方向拖曳") : tr("左右拖动", "Pan horizontally", "左右拖曳");
-        case ShortcutConfig::WheelAction::SwitchImage: return tr("上一张/下一张", "Previous/next image", "上一張/下一張");
-        case ShortcutConfig::WheelAction::Count: break;
+            tr("沿另一方向", "Across axis", "沿另一方向") : tr("左右拖动", "Pan horizontally", "左右拖曳");
+        case ShortcutConfig::WheelAction::SwitchImage: return tr("上一张/下一张", "Prev/next image", "上一張/下一張");
+        default: return "";
         }
-        return "";
+    }
+    static const char* wheelName(int index) {
+        static constexpr std::array<const char*, 4> zh{ "滚轮", "Ctrl + 滚轮", "Shift + 滚轮", "Alt + 滚轮" };
+        static constexpr std::array<const char*, 4> en{ "Wheel", "Ctrl + wheel", "Shift + wheel", "Alt + wheel" };
+        static constexpr std::array<const char*, 4> tw{ "滾輪", "Ctrl + 滾輪", "Shift + 滾輪", "Alt + 滾輪" };
+        return tr(zh[index], en[index], tw[index]);
     }
 
-    static FileTargetConfig::Operation targetOperation(int index) {
-        return index == 1 ? FileTargetConfig::Operation::Move :
-            FileTargetConfig::Operation::Copy;
+    // ---- 绘制基础件 ----------------------------------------------------------
+    // 圆角矩形：直边用矩形填，四角用抗锯齿圆，边缘和底色自然过渡。
+    static void fillRounded(cv::Mat& m, const cv::Rect& r, uint32_t color, int radius) {
+        if (r.width <= 0 || r.height <= 0) return;
+        const auto c = jarkUtils::to_cv_scalar(color);
+        radius = std::clamp(radius, 0, std::min(r.width, r.height) / 2);
+        if (radius <= 1) { cv::rectangle(m, r, c, -1); return; }
+        cv::rectangle(m, { r.x + radius, r.y, r.width - radius * 2, r.height }, c, -1);
+        cv::rectangle(m, { r.x, r.y + radius, r.width, r.height - radius * 2 }, c, -1);
+        const int sx = 4, shift = 2;   // 亚像素圆心，四角对称
+        auto corner = [&](double cx, double cy) {
+            cv::circle(m, { int(std::lround(cx * sx)), int(std::lround(cy * sx)) }, radius * sx, c, -1, cv::LINE_AA, shift);
+        };
+        corner(r.x + radius - 0.5, r.y + radius - 0.5);
+        corner(r.x + r.width - radius - 0.5, r.y + radius - 0.5);
+        corner(r.x + radius - 0.5, r.y + r.height - radius - 0.5);
+        corner(r.x + r.width - radius - 0.5, r.y + r.height - radius - 0.5);
+    }
+    // 带 1px（按 DPI）描边的圆角块：先铺描边色，再内缩铺底色。
+    void fillOutlined(cv::Mat& m, const cv::Rect& r, uint32_t fill, uint32_t border, int radius, int width = 1) {
+        const int w = std::max(1, S(width));
+        fillRounded(m, r, border, radius);
+        fillRounded(m, { r.x + w, r.y + w, r.width - 2 * w, r.height - 2 * w }, fill, std::max(0, radius - w));
     }
 
-    std::wstring pickTargetFolder(int index) {
-        const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-        const bool shouldUninitialize = SUCCEEDED(initialized);
-        IFileOpenDialog* dialog = nullptr;
-        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
-            IID_PPV_ARGS(&dialog))) || !dialog) {
-            if (shouldUninitialize)
-                CoUninitialize();
-            return {};
-        }
-
-        std::wstring result;
-        DWORD options = 0;
-        if (SUCCEEDED(dialog->GetOptions(&options)))
-            dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM);
-        dialog->SetTitle(index == 1 ?
-            trW(L"选择移动默认文件夹", L"Choose the default move folder", L"選擇移動預設資料夾") :
-            trW(L"选择复制默认文件夹", L"Choose the default copy folder", L"選擇複製預設資料夾"));
-        if (SUCCEEDED(dialog->Show(m_hwnd))) {
-            IShellItem* item = nullptr;
-            if (SUCCEEDED(dialog->GetResult(&item)) && item) {
-                PWSTR rawPath = nullptr;
-                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &rawPath)) && rawPath) {
-                    result.assign(rawPath);
-                    CoTaskMemFree(rawPath);
+    // 图标：按像素尺寸渲染一次（白色线条 = 透明度蒙版），之后按颜色着色叠加。
+    std::map<std::pair<int, int>, cv::Mat> iconCache;
+    const cv::Mat& iconMask(int resource, int size) {
+        auto& cached = iconCache[{ resource, size }];
+        if (cached.empty()) {
+            const auto rc = jarkUtils::GetResource(resource, L"SVG");
+            if (rc.ptr && rc.size) {
+                if (const auto renderer = SvgRenderer::create(std::span<const uint8_t>(static_cast<const uint8_t*>(rc.ptr), rc.size))) {
+                    const auto bitmap = renderer->renderToBitmap(size, size);
+                    if (!bitmap.empty()) {
+                        cv::Mat bgra(bitmap.height, bitmap.width, CV_8UC4, const_cast<uint8_t*>(bitmap.bgra.data()));
+                        cv::extractChannel(bgra, cached, 3);
+                    }
                 }
-                item->Release();
+            }
+            if (cached.empty()) cached = cv::Mat(1, 1, CV_8UC1, cv::Scalar(0));
+        }
+        return cached;
+    }
+    void drawIcon(cv::Mat& m, int resource, const cv::Rect& box, uint32_t color) {
+        const int size = std::min(box.width, box.height);
+        const cv::Mat& mask = iconMask(resource, size);
+        if (mask.rows < 2) return;
+        const int ox = box.x + (box.width - mask.cols) / 2, oy = box.y + (box.height - mask.rows) / 2;
+        const uint8_t cb = color & 0xFF, cg = (color >> 8) & 0xFF, cr = (color >> 16) & 0xFF;
+        for (int y = 0; y < mask.rows; ++y) {
+            const int ty = oy + y;
+            if (ty < 0 || ty >= m.rows) continue;
+            const uint8_t* a = mask.ptr<uint8_t>(y);
+            auto* row = m.ptr<cv::Vec4b>(ty);
+            for (int x = 0; x < mask.cols; ++x) {
+                const int tx = ox + x;
+                if (tx < 0 || tx >= m.cols || !a[x]) continue;
+                auto& p = row[tx];
+                const int k = a[x];
+                p[0] = uint8_t((p[0] * (255 - k) + cb * k + 127) / 255);
+                p[1] = uint8_t((p[1] * (255 - k) + cg * k + 127) / 255);
+                p[2] = uint8_t((p[2] * (255 - k) + cr * k + 127) / 255);
+                p[3] = 255;
             }
         }
-        dialog->Release();
-        if (shouldUninitialize)
-            CoUninitialize();
+    }
+
+    void font(int logicalSize, bool semibold = false) {
+        textDrawer.setSize(S(logicalSize));
+        textDrawer.setWeight(semibold ? FW_SEMIBOLD : FW_NORMAL);
+    }
+    void textLeft(cv::Mat& m, const cv::Rect& r, const char* text, uint32_t color) { textDrawer.putAlignLeft(m, r, text, color); }
+    void textCenter(cv::Mat& m, const cv::Rect& r, const char* text, uint32_t color) { textDrawer.putAlignCenter(m, r, text, color); }
+
+    // ---- 坐标 --------------------------------------------------------------
+    int scrollPx() const { return static_cast<int>(std::lround(scroll)); }
+    // 页面坐标 → 内容视口（winCanvas 右侧子图）里的物理像素矩形
+    cv::Rect inView(const Page& r) const {
+        const int s = scrollPx();
+        return { S(r.x - SettingsPage::SIDEBAR), S(r.y - s), S(r.width), S(r.height) };
+    }
+    cv::Rect inWindow(const Page& r) const { return { S(r.x), S(r.y), S(r.width), S(r.height) }; }
+
+    // ---- 布局 --------------------------------------------------------------
+    SettingsPage::Layout currentLayout() {
+        std::lock_guard lock(layoutMutex);
+        if (layoutDirty) rebuildLayoutLocked();
+        return layout;
+    }
+    void rebuildLayoutLocked() {
+        SettingsPage::Input input;
+        input.editorCount = static_cast<int>(GlobalVar::externalEditors.size());
+        input.extensionCount = static_cast<int>(filteredExtensions().size());
+        // 分段控件：选项超过 3 个、或按当前语言量出来放不进行内，就换到标签下方。
+        font(SettingsTheme::FONT_BODY);
+        for (int i = 0; i < SettingsPage::OPTION_ROW_COUNT; ++i) {
+            const auto& row = SettingsPage::OPTION_ROWS[i];
+            if (row.kind != SettingsPage::Kind::Segmented) continue;
+            const auto def = optionDef(row.legacy);
+            bool stacked = row.options > 3;
+            const int slot = S(SettingsPage::SEG_INLINE_W) / std::max(1, row.options) - S(20);
+            for (int id : def.options) stacked = stacked || textDrawer.measureWidth(getUIString(id)) > slot;
+            stacked = stacked || textDrawer.measureWidth(getUIString(def.label)) >
+                S(SettingsPage::CARD_W - SettingsPage::ROW_PAD * 2 - SettingsPage::SEG_INLINE_W - 12);
+            input.stacked[i] = stacked;
+        }
+        layout = SettingsPage::build(input);
+        layoutDirty = false;
+    }
+    void invalidateLayout() { std::lock_guard lock(layoutMutex); layoutDirty = true; }
+
+    std::vector<std::string_view> filteredExtensions() const {
+        std::vector<std::string_view> result;
+        for (const auto& ext : allSupportExt)
+            if (associationFilter.empty() || ext.find(associationFilter) != string::npos) result.emplace_back(ext);
         return result;
     }
 
-    void saveFileTargets() {
-        FileTargetConfig::save(GlobalVar::externalEditorsPath, GlobalVar::fileTargets);
+    const SettingsPage::Placed* findBlock(const SettingsPage::Layout& l, SettingsPage::Block block) const {
+        for (const auto& item : l.items) if (item.block == block) return &item;
+        return nullptr;
     }
+    const SettingsPage::Placed* findOption(const SettingsPage::Layout& l, int optionIndex) const {
+        for (const auto& item : l.items)
+            if (item.block == SettingsPage::Block::Option && item.index == optionIndex) return &item;
+        return nullptr;
+    }
+    bool isStacked(const SettingsPage::Placed& item) const { return item.rect.height == SettingsPage::STACK_H; }
 
-    void handleShortcutTarget(const SettingCommand::Command& command) {
-        if (command.index < 0 || command.index >= 2)
-            return;
-        const auto operation = targetOperation(command.index);
-        if (command.kind == SettingCommand::Kind::ShortcutTargetClear) {
-            FileTargetConfig::clearActive(GlobalVar::fileTargets, operation);
+    // ---- 搜索 --------------------------------------------------------------
+    struct SearchEntry { std::string haystack; std::string labelZH, labelEN, labelTW; Section section; int optionIndex; SettingsPage::Block block; int sub; };
+    std::vector<SearchEntry> searchIndex;
+    void rebuildSearch() {
+        searchIndex.clear();
+        auto all = [](int id) { return std::string(getUIStringIn(id, 0)) + " " + getUIStringIn(id, 1) + " " + getUIStringIn(id, 2); };
+        for (int i = 0; i < SettingsPage::OPTION_ROW_COUNT; ++i) {
+            const auto& row = SettingsPage::OPTION_ROWS[i];
+            const auto def = optionDef(row.legacy);
+            std::string hay = all(def.label);
+            for (int id : def.options) hay += " " + all(id);
+            searchIndex.push_back({ hay, getUIStringIn(def.label, 0), getUIStringIn(def.label, 1), getUIStringIn(def.label, 2), row.section, i, SettingsPage::Block::Option, 0 });
         }
-        else {
-            std::wstring selected;
-            if (command.kind == SettingCommand::Kind::ShortcutTargetEdit) {
-                const auto entered = TextInputDialog::show(m_hwnd,
-                    FileTargetConfig::activeTarget(GlobalVar::fileTargets, operation),
-                    command.index == 1 ?
-                        trW(L"移动默认文件夹", L"Default move folder", L"移動預設資料夾") :
-                        trW(L"复制默认文件夹", L"Default copy folder", L"複製預設資料夾"),
-                    trW(L"完整路径（不存在时自动创建文件夹）：",
-                        L"Folder path (created automatically if missing):",
-                        L"完整路徑（不存在時自動建立資料夾）："), 32767);
-                if (!entered)
-                    return;
-                selected = RenamePolicy::trim(*entered);
-                // 设置的是固定位置，不能把相对路径记成随运行目录变化的目标。
-                if (selected.empty())
-                    return;
-                const std::filesystem::path path(selected);
-                if (!path.is_absolute() || selected.find_first_of(L"\"<>|?*") != std::wstring::npos) {
-                    MessageBoxW(m_hwnd,
-                        trW(L"请输入有效的完整文件夹路径。", L"Enter a valid absolute folder path.",
-                            L"請輸入有效的完整資料夾路徑。"),
-                        getUIStringW(14), MB_OK | MB_ICONWARNING);
-                    return;
-                }
+        auto add = [&](const char* zh, const char* en, const char* tw, const char* extra, Section s, SettingsPage::Block b, int sub = 0) {
+            searchIndex.push_back({ std::string(zh) + " " + en + " " + tw + " " + extra, zh, en, tw, s, -1, b, sub });
+        };
+        add("外部图片编辑器", "External editors", "外部圖片編輯器", "编辑 打开方式 photoshop app", Section::Files, SettingsPage::Block::Editors);
+        add("复制到 / 移动到默认位置", "Copy / move folders", "複製到 / 移動到預設位置", "复制 移动 文件夹 folder", Section::Files, SettingsPage::Block::Targets);
+        add("文件关联", "File associations", "檔案關聯", "格式 默认 打开 扩展名 extension default", Section::Association, SettingsPage::Block::Association);
+        add("滚轮方案", "Mouse wheel", "滾輪方案", "滚轮 wheel ctrl shift alt", Section::Shortcuts, SettingsPage::Block::Wheel);
+        add("键盘快捷键", "Keyboard shortcuts", "鍵盤快速鍵", "快捷键 按键 hotkey key", Section::Shortcuts, SettingsPage::Block::Keyboard);
+        for (int i = 0; i < SettingsPage::KEYBOARD_ROWS; ++i)
+            add(shortcutItems[i].nameZH, shortcutItems[i].nameEN, shortcutItems[i].nameTW, "快捷键 shortcut 快速鍵", Section::Shortcuts, SettingsPage::Block::Keyboard, i + 1);
+        add("关于", "About", "關於", "版本 version 作者 author 赞赏 donate", Section::About, SettingsPage::Block::About);
+        updateSearchResults();
+    }
+    void updateSearchResults() {
+        searchResults.clear();
+        searchResultLabels.clear();
+        if (searchText.empty()) return;
+        const auto l = currentLayout();
+        for (const auto& entry : searchIndex) {
+            if (!SettingsPage::matches(entry.haystack, searchText)) continue;
+            Page rect{};
+            if (entry.block == SettingsPage::Block::Option) {
+                if (const auto* item = findOption(l, entry.optionIndex)) rect = item->rect;
+            } else if (const auto* item = findBlock(l, entry.block)) {
+                rect = item->rect;
+                if (entry.block == SettingsPage::Block::Keyboard && entry.sub > 0)
+                    rect = SettingsPage::keyboardRow(item->rect, entry.sub - 1);
             }
-            else {
-                selected = pickTargetFolder(command.index);
-            }
-            if (selected.empty())
-                return;
-            FileTargetConfig::addTarget(GlobalVar::fileTargets, selected, operation);
+            searchResults.push_back({ rect, entry.section });
+            searchResultLabels.push_back(tr(entry.labelZH.c_str(), entry.labelEN.c_str(), entry.labelTW.c_str()));
+            if (static_cast<int>(searchResults.size()) >= SettingsPage::MAX_RESULTS) break;
         }
-        saveFileTargets();
-        shortcutCapture.reset();
+        searchSelection = std::clamp(searchSelection, 0, std::max(0, static_cast<int>(searchResults.size()) - 1));
+    }
+    void jumpTo(const Page& rect, bool animate = true) {
+        const auto l = currentLayout();
+        // 跳到的那一行放在视口上方三分之一处，并闪一下高亮
+        const int target = SettingsPage::clampScroll(l, rect.y - SettingsPage::VIEW_HEIGHT / 3);
+        scrollTarget = target;
+        if (!animate) scroll = target;
+        flashRect = rect;
+        flashUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
+        isNeedRefreshUI = true;
+    }
+    void setSearchFocus(bool focused) {
+        if (searchFocused == focused) return;
+        searchFocused = focused;
+        // 搜索框聚焦时临时启用输入法（中文搜索），离开即撤：快捷键录制需要按键原样送达。
+        if (m_hwnd) {
+            if (focused) ImmAssociateContextEx(m_hwnd, nullptr, IACE_DEFAULT);
+            else ImmAssociateContext(m_hwnd, nullptr);
+        }
         isNeedRefreshUI = true;
     }
 
-    // 录制中的格子实时回显正按住的修饰键，三键、四键组合一眼看得出来是收得到的。
-    std::string capturePrompt(bool chinese) const {
+    // ---- 绘制 --------------------------------------------------------------
+    void drawSidebar(cv::Mat& m, const SettingsPage::Layout& l) {
+        const auto& t = theme();
+        cv::rectangle(m, { 0, 0, S(SettingsPage::SIDEBAR), m.rows }, jarkUtils::to_cv_scalar(t.sidebar), -1);
+        // 搜索框
+        const auto box = inWindow(SettingsPage::SEARCH);
+        fillOutlined(m, box, t.card, searchFocused ? t.accent : (hover.target == Target::Search ? t.controlBorder : t.cardBorder),
+            S(SettingsTheme::RADIUS_CONTROL), searchFocused ? 2 : 1);
+        drawIcon(m, IDR_SVG_SETTINGS_SEARCH, { box.x + S(10), box.y + (box.height - S(16)) / 2, S(16), S(16) }, t.textMuted);
+        font(SettingsTheme::FONT_BODY);
+        const std::string shown = searchText.empty() ? (searchFocused ? "" : tr("搜索设置", "Search settings", "搜尋設定")) :
+            searchText + (searchFocused ? "|" : "");
+        textLeft(m, { box.x + S(34), box.y, box.width - S(34 + 32), box.height }, searchFocused && searchText.empty() ? "|" : shown.c_str(),
+            searchText.empty() && !searchFocused ? t.textMuted : t.text);
+        if (!searchText.empty())
+            drawIcon(m, IDR_SVG_SETTINGS_CLEAR, { box.x + box.width - S(28), box.y + (box.height - S(14)) / 2, S(14), S(14) },
+                hover.target == Target::SearchClear ? t.text : t.textMuted);
+
+        if (!searchText.empty()) {
+            if (searchResults.empty()) {
+                font(SettingsTheme::FONT_SMALL);
+                textLeft(m, inWindow({ 24, SettingsPage::NAV_TOP, SettingsPage::SIDEBAR - 48, 32 }),
+                    tr("没有找到相关设置", "No matching settings", "沒有找到相關設定"), t.textMuted);
+                return;
+            }
+            for (int i = 0; i < static_cast<int>(searchResults.size()); ++i) {
+                const auto r = inWindow(SettingsPage::resultItem(i));
+                if (i == searchSelection) fillRounded(m, r, t.navActive, S(SettingsTheme::RADIUS_CONTROL));
+                else if (hover.target == Target::Result && hover.a == i) fillRounded(m, r, t.hover, S(SettingsTheme::RADIUS_CONTROL));
+                font(SettingsTheme::FONT_BODY);
+                textLeft(m, { r.x + S(12), r.y + S(4), r.width - S(20), S(20) }, searchResultLabels[i].c_str(), t.text);
+                font(SettingsTheme::FONT_SMALL);
+                textLeft(m, { r.x + S(12), r.y + S(23), r.width - S(20), S(17) }, sectionName(searchResults[i].second), t.textMuted);
+            }
+            return;
+        }
+        const int active = static_cast<int>(SettingsPage::activeSection(l, scrollPx()));
+        for (int s = 0; s < SettingsPage::SECTION_COUNT; ++s) {
+            const auto r = inWindow(SettingsPage::navItem(s));
+            const bool isActive = s == active;
+            if (isActive) fillRounded(m, r, t.navActive, S(SettingsTheme::RADIUS_CONTROL));
+            else if (hover.target == Target::Nav && hover.a == s) fillRounded(m, r, t.hover, S(SettingsTheme::RADIUS_CONTROL));
+            if (isActive) fillRounded(m, { r.x, r.y + S(10), S(3), r.height - S(20) }, t.accent, S(2));
+            drawIcon(m, sectionIcon(static_cast<Section>(s)), { r.x + S(14), r.y + (r.height - S(SettingsTheme::ICON_NAV)) / 2,
+                S(SettingsTheme::ICON_NAV), S(SettingsTheme::ICON_NAV) }, isActive ? t.accent : t.textMuted);
+            font(SettingsTheme::FONT_BODY, isActive);
+            textLeft(m, { r.x + S(44), r.y, r.width - S(52), r.height }, sectionName(static_cast<Section>(s)), t.text);
+        }
+    }
+
+    void drawFooter(cv::Mat& m) {
+        const auto& t = theme();
+        const auto f = inWindow(SettingsPage::FOOTER_RECT);
+        cv::rectangle(m, f, jarkUtils::to_cv_scalar(t.page), -1);
+        cv::rectangle(m, { f.x, f.y, f.width, std::max(1, S(1)) }, jarkUtils::to_cv_scalar(t.divider), -1);
+        drawIcon(m, IDR_SVG_SETTINGS_CHECK, { S(SettingsPage::CARD_X), f.y + (f.height - S(16)) / 2, S(16), S(16) }, t.textMuted);
+        font(SettingsTheme::FONT_SMALL);
+        textLeft(m, { S(SettingsPage::CARD_X + 24), f.y, S(360), f.height },
+            tr("更改会立即保存", "Changes are saved automatically", "變更會立即儲存"), t.textMuted);
+        drawButton(m, inWindow(SettingsPage::DONE_BUTTON), tr("完成", "Done", "完成"), true, Hit{ Target::Done });
+    }
+
+    void drawButton(cv::Mat& m, const cv::Rect& r, const char* label, bool primary, const Hit& self, bool enabled = true, int icon = 0) {
+        const auto& t = theme();
+        const bool hot = enabled && hover == self, down = hot && pressed == self;
+        if (primary) fillRounded(m, r, enabled ? (down ? t.pressed : t.accent) : t.control, S(SettingsTheme::RADIUS_CONTROL));
+        else fillOutlined(m, r, down ? t.pressed : hot ? t.hover : t.card, t.controlBorder, S(SettingsTheme::RADIUS_CONTROL));
+        if (primary && enabled && hot && !down) fillRounded(m, r, t.accent, S(SettingsTheme::RADIUS_CONTROL));
+        const uint32_t color = !enabled ? t.textMuted : primary ? t.onAccent : t.text;
+        font(SettingsTheme::FONT_BODY);
+        if (icon) {
+            const int tw = textDrawer.measureWidth(label), iw = S(16), gap = S(8);
+            const int x0 = r.x + (r.width - (tw + iw + gap)) / 2;
+            drawIcon(m, icon, { x0, r.y + (r.height - iw) / 2, iw, iw }, color);
+            textLeft(m, { x0 + iw + gap, r.y, r.width - (x0 - r.x) - iw - gap, r.height }, label, color);
+        } else textCenter(m, r, label, color);
+    }
+    void drawIconButton(cv::Mat& m, const cv::Rect& r, int icon, const Hit& self, bool enabled = true, bool danger = false) {
+        const auto& t = theme();
+        const bool hot = enabled && hover == self;
+        if (hot) fillRounded(m, r, pressed == self ? t.pressed : t.hover, S(SettingsTheme::RADIUS_CONTROL));
+        const int size = S(SettingsTheme::ICON_INLINE);
+        drawIcon(m, icon, { r.x + (r.width - size) / 2, r.y + (r.height - size) / 2, size, size },
+            !enabled ? t.controlBorder : hot && danger ? t.danger : hot ? t.text : t.textMuted);
+    }
+    void drawField(cv::Mat& m, const cv::Rect& r, const std::string& text, bool placeholder, bool focused, const Hit& self) {
+        const auto& t = theme();
+        fillOutlined(m, r, t.control, focused ? t.accent : hover == self ? t.textMuted : t.controlBorder,
+            S(SettingsTheme::RADIUS_CONTROL), focused ? 2 : 1);
+        font(SettingsTheme::FONT_BODY);
+        textLeft(m, { r.x + S(10), r.y, r.width - S(20), r.height }, text.c_str(), placeholder ? t.textMuted : t.text);
+    }
+    void drawToggle(cv::Mat& m, const cv::Rect& track, bool on, bool hot) {
+        const auto& t = theme();
+        const int knob = S(6), cy = track.y + track.height / 2;
+        if (on) {
+            fillRounded(m, track, t.accent, track.height / 2);
+            cv::circle(m, { (track.x + track.width - track.height / 2) * 4, cy * 4 }, (hot ? knob + 1 : knob) * 4,
+                jarkUtils::to_cv_scalar(t.onAccent), -1, cv::LINE_AA, 2);
+        } else {
+            fillOutlined(m, track, hot ? t.hover : t.card, hot ? t.text : t.textMuted, track.height / 2);
+            cv::circle(m, { (track.x + track.height / 2) * 4, cy * 4 }, (hot ? knob + 1 : knob) * 4 - 4,
+                jarkUtils::to_cv_scalar(hot ? t.text : t.textMuted), -1, cv::LINE_AA, 2);
+        }
+    }
+    void drawSegments(cv::Mat& m, const Page& group, const std::vector<std::string>& labels, int selected, Target target, int a) {
+        const auto& t = theme();
+        const auto g = inView(group);
+        fillRounded(m, g, t.control, S(SettingsTheme::RADIUS_CONTROL));
+        const int n = static_cast<int>(labels.size());
+        font(SettingsTheme::FONT_BODY);
+        for (int i = 0; i < n; ++i) {
+            const auto seg = inView(SettingsPage::segment(group, n, i));
+            const cv::Rect inner{ seg.x + S(3), seg.y + S(3), seg.width - S(6), seg.height - S(6) };
+            const Hit self{ target, a, i };
+            // 选中段是浮起的一块（卡片色 + 细描边 + 半粗字），不铺强调色：一屏十几个分段控件全是蓝块会很吵。
+            if (i == selected) fillOutlined(m, inner, t.segmentOn, t.controlBorder, S(SettingsTheme::RADIUS_CONTROL - 2));
+            else if (hover == self) fillRounded(m, inner, pressed == self ? t.pressed : t.hover, S(SettingsTheme::RADIUS_CONTROL - 2));
+            font(SettingsTheme::FONT_BODY, i == selected);
+            textCenter(m, { inner.x + S(4), inner.y, inner.width - S(8), inner.height }, labels[i].c_str(), i == selected ? t.text : t.textMuted);
+        }
+    }
+    void rowHover(cv::Mat& m, const Page& row) {
+        const auto r = inView({ row.x + 4, row.y + 2, row.width - 8, row.height - 4 });
+        fillRounded(m, r, theme().hover, S(SettingsTheme::RADIUS_CONTROL));
+    }
+    void divider(cv::Mat& m, const Page& row) {
+        const auto r = inView({ row.x + SettingsPage::ROW_PAD, row.y, row.width - SettingsPage::ROW_PAD * 2, 1 });
+        cv::rectangle(m, { r.x, r.y, r.width, std::max(1, S(1)) }, jarkUtils::to_cv_scalar(theme().divider), -1);
+    }
+    void cardHeader(cv::Mat& m, const Page& card, const char* title, const char* subtitle = nullptr) {
+        const auto& t = theme();
+        font(SettingsTheme::FONT_BODY, true);
+        const auto r = inView({ card.x + SettingsPage::ROW_PAD, card.y, card.width - SettingsPage::ROW_PAD * 2, SettingsPage::HEADER_H });
+        if (subtitle) {
+            textLeft(m, { r.x, r.y + S(8), r.width, S(22) }, title, t.text);
+            font(SettingsTheme::FONT_SMALL);
+            textLeft(m, { r.x, r.y + S(30), S(360), S(18) }, subtitle, t.textMuted);
+        } else textLeft(m, r, title, t.text);
+        divider(m, { card.x, card.y + SettingsPage::HEADER_H - 1, card.width, 1 });
+    }
+
+    void drawOptionRow(cv::Mat& m, const SettingsPage::Placed& item) {
+        const auto& t = theme();
+        const auto& row = SettingsPage::OPTION_ROWS[item.index];
+        const auto def = optionDef(row.legacy);
+        const bool stacked = isStacked(item);
+        if (!item.firstInCard) divider(m, item.rect);
+        const bool rowHot = hover.target == Target::OptionRow && hover.a == item.index;
+        if (rowHot || (hover.target == Target::Slider && hover.a == item.index)) rowHover(m, item.rect);
+        font(SettingsTheme::FONT_BODY);
+        textLeft(m, inView(SettingsPage::labelRect(item.rect, stacked)), getUIString(def.label), t.text);
+        const int value = optionValue(row.legacy);
+        switch (row.kind) {
+        case SettingsPage::Kind::Toggle:
+            drawToggle(m, inView(SettingsPage::toggleTrack(item.rect)), value != 0, rowHot);
+            break;
+        case SettingsPage::Kind::Segmented: {
+            std::vector<std::string> labels;
+            for (int id : def.options) labels.emplace_back(getUIString(id));
+            drawSegments(m, SettingsPage::segmentGroup(item.rect, stacked), labels, std::clamp(value, 0, row.options - 1), Target::Segment, item.index);
+            break;
+        }
+        case SettingsPage::Kind::Slider: {
+            const auto trackPage = SettingsPage::sliderTrack(item.rect);
+            const auto track = inView(trackPage);
+            const int level = std::clamp(value, 0, row.options - 1);
+            const int knobX = S(SettingsPage::sliderKnobX(trackPage, row.options, level) - SettingsPage::SIDEBAR);
+            fillRounded(m, track, t.control == t.card ? t.controlBorder : t.controlBorder, track.height / 2);
+            fillRounded(m, { track.x, track.y, std::max(1, knobX - track.x), track.height }, t.accent, track.height / 2);
+            const bool hot = hover.target == Target::Slider && hover.a == item.index;
+            const int radius = S(hot || sliderDragging == item.index ? 9 : 8);
+            cv::circle(m, { knobX * 4, (track.y + track.height / 2) * 4 }, radius * 4, jarkUtils::to_cv_scalar(t.accent), -1, cv::LINE_AA, 2);
+            cv::circle(m, { knobX * 4, (track.y + track.height / 2) * 4 }, (radius - S(4)) * 4, jarkUtils::to_cv_scalar(t.card), -1, cv::LINE_AA, 2);
+            if (sliderFocused == item.index)
+                cv::circle(m, { knobX * 4, (track.y + track.height / 2) * 4 }, (radius + S(3)) * 4, jarkUtils::to_cv_scalar(t.accent), std::max(1, S(1)), cv::LINE_AA, 2);
+            textCenter(m, inView(SettingsPage::sliderValue(item.rect)), std::format("{} / {}", level + 1, row.options).c_str(), t.textMuted);
+            break;
+        }
+        }
+    }
+
+    void drawEditors(cv::Mat& m, const Page& card) {
+        const auto& t = theme();
+        const int count = static_cast<int>(GlobalVar::externalEditors.size());
+        cardHeader(m, card, tr("外部图片编辑器", "External image editors", "外部圖片編輯器"),
+            tr("右键菜单「编辑图片」里列出的程序，最多 10 个", "Listed under Edit image in the menu, up to 10", "右鍵選單「編輯圖片」裡列出的程式，最多 10 個"));
+        drawButton(m, inView(SettingsPage::editorAdd(card)), tr("添加应用…", "Add app…", "新增應用程式…"), false,
+            Hit{ Target::EditorAdd }, count < ExternalEditorConfig::MAX_EDITORS, IDR_SVG_SETTINGS_PLUS);
+        if (count == 0) {
+            font(SettingsTheme::FONT_BODY);
+            textLeft(m, inView({ card.x + SettingsPage::ROW_PAD, card.y + SettingsPage::HEADER_H, card.width - 32, SettingsPage::ROW_H }),
+                tr("还没有添加编辑器", "No editors yet", "還沒有新增編輯器"), t.textMuted);
+        }
+        for (int i = 0; i < count; ++i) {
+            if (i > 0) divider(m, SettingsPage::editorRow(card, i));
+            const auto& editor = GlobalVar::externalEditors[i];
+            const bool editing = editorNameCapture && *editorNameCapture == static_cast<std::size_t>(i);
+            drawField(m, inView(SettingsPage::editorName(card, i)),
+                jarkUtils::wstringToUtf8(editing ? editorNameBuffer + L"|" : editor.name), false, editing, Hit{ Target::EditorName, i });
+            drawField(m, inView(SettingsPage::editorPath(card, i)), jarkUtils::wstringToUtf8(editor.path), true, false, Hit{ Target::EditorPath, i });
+            drawIconButton(m, inView(SettingsPage::editorRemove(card, i)), IDR_SVG_SETTINGS_TRASH, Hit{ Target::EditorRemove, i }, true, true);
+        }
+        font(SettingsTheme::FONT_SMALL);
+        textLeft(m, inView({ card.x + SettingsPage::ROW_PAD, card.bottom() - 40, card.width - 32, 32 }),
+            tr("点名称可改名；点路径可更换程序", "Click a name to rename it, or a path to choose another program", "點名稱可改名；點路徑可更換程式"), t.textMuted);
+    }
+
+    static FileTargetConfig::Operation targetOperation(int index) {
+        return index == 1 ? FileTargetConfig::Operation::Move : FileTargetConfig::Operation::Copy;
+    }
+    void drawTargets(cv::Mat& m, const Page& card) {
+        const auto& t = theme();
+        cardHeader(m, card, tr("复制 / 移动的默认位置", "Default copy / move folders", "複製 / 移動的預設位置"),
+            tr("快捷键「复制到 / 移动到指定位置」使用；文件夹不存在时自动创建", "Used by the copy/move shortcuts; created if missing", "快速鍵「複製到 / 移動到指定位置」使用；資料夾不存在時自動建立"));
+        for (int i = 0; i < 2; ++i) {
+            const auto row = SettingsPage::targetRow(card, i);
+            if (i > 0) divider(m, row);
+            font(SettingsTheme::FONT_BODY);
+            textLeft(m, inView({ row.x + SettingsPage::ROW_PAD, row.y, 88, row.height }), i == 0 ? tr("复制到", "Copy to", "複製到") : tr("移动到", "Move to", "移動到"), t.text);
+            const std::wstring target = FileTargetConfig::activeTarget(GlobalVar::fileTargets, targetOperation(i));
+            drawField(m, inView(SettingsPage::targetPath(card, i)), target.empty() ? tr("点击输入路径", "Click to enter a path", "點擊輸入路徑") :
+                jarkUtils::wstringToUtf8(target), target.empty(), false, Hit{ Target::TargetPath, i });
+            drawIconButton(m, inView(SettingsPage::targetChoose(card, i)), IDR_SVG_SETTINGS_FILES, Hit{ Target::TargetChoose, i });
+            drawIconButton(m, inView(SettingsPage::targetClear(card, i)), IDR_SVG_SETTINGS_CLEAR, Hit{ Target::TargetClear, i }, !target.empty(), true);
+        }
+    }
+
+    void drawAssociation(cv::Mat& m, const Page& card) {
+        const auto& t = theme();
+        const auto filterRect = SettingsPage::associationFilter(card);
+        const auto f = inView(filterRect);
+        drawField(m, f, associationFilter.empty() ? (associationFocused ? "|" : tr("筛选格式", "Filter formats", "篩選格式")) :
+            associationFilter + (associationFocused ? "|" : ""), associationFilter.empty() && !associationFocused, associationFocused, Hit{ Target::AssocFilter });
+        font(SettingsTheme::FONT_SMALL);
+        const auto count = std::format("{} {} / {}", tr("已选", "Selected", "已選"), checkedExt.size(), allSupportExt.size());
+        textLeft(m, inView({ card.right() - SettingsPage::ROW_PAD - 160, card.y, 160, SettingsPage::HEADER_H }), count.c_str(), t.textMuted);
+        const auto visible = filteredExtensions();
+        font(SettingsTheme::FONT_SMALL);
+        for (int i = 0; i < static_cast<int>(visible.size()); ++i) {
+            const auto tagPage = SettingsPage::associationTag(card, i);
+            const auto r = inView(tagPage);
+            const bool on = checkedExt.contains(std::string(visible[i]));
+            const bool hot = hover == Hit{ Target::AssocTag, i };
+            if (on) fillOutlined(m, r, t.highlight, t.accent, S(SettingsTheme::RADIUS_CONTROL));
+            else fillOutlined(m, r, hot ? t.hover : t.card, hot ? t.textMuted : t.controlBorder, S(SettingsTheme::RADIUS_CONTROL));
+            textCenter(m, r, visible[i].data(), on ? t.text : t.textMuted);
+        }
+        if (visible.empty()) {
+            font(SettingsTheme::FONT_BODY);
+            textLeft(m, inView({ card.x + SettingsPage::ROW_PAD, card.y + SettingsPage::HEADER_H, card.width - 32, 30 }),
+                tr("没有匹配的格式", "No matching formats", "沒有符合的格式"), t.textMuted);
+        }
+        font(SettingsTheme::FONT_SMALL);
+        textDrawer.putWrappedLeft(m, inView(SettingsPage::associationNote(card)), getUIString(11), t.textMuted);
+        constexpr std::array<int, 4> ids{ 7, 8, 9, 10 };
+        for (int i = 0; i < 4; ++i)
+            drawButton(m, inView(SettingsPage::associationButton(card, i)), getUIString(ids[i]), i == 3, Hit{ Target::AssocButton, i });
+    }
+
+    std::string capturePrompt() const {
         std::string held;
         if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) held += "Ctrl + ";
         if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) held += "Shift + ";
         if ((GetKeyState(VK_MENU) & 0x8000) != 0) held += "Alt + ";
-        if (!held.empty())
-            return held + (tr("？", "?", "？"));
-        return tr("请按新组合…", "Press a combination...", "請按新組合…");
+        if (!held.empty()) return held + tr("？", "?", "？");
+        return tr("请按新组合…", "Press keys…", "請按新組合…");
     }
 
-    void refreshShortcutTab(cv::Mat& page) {
-        const bool chinese = isChineseUI();
-        drawCard(page, toCanvasRect(SettingLayout::SHORTCUT_CARD));
-        textDrawer.putAlignLeft(page, toCanvasRect(SettingLayout::SHORTCUT_TARGET_HEADER),
-            tr("复制 / 移动快捷键的默认文件夹（目录消失后会自动重建）",
-                "DEFAULT COPY / MOVE FOLDERS (recreated if missing)",
-                "複製 / 移動快速鍵的預設資料夾（目錄消失後會自動重建）"),
-            theme().accentText);
-        for (int index = 0; index < 2; ++index) {
-            const cv::Rect row = toCanvasRect(SettingLayout::shortcutTargetRow(index));
-            cv::line(page, { row.x, row.y }, { row.x + row.width, row.y },
-                jarkUtils::to_cv_scalar(theme().BG_TAG), 1);
-            textDrawer.putAlignLeft(page,
-                { row.x + S(8), row.y, S(104), row.height },
-                index == 0 ? tr("复制到", "Copy to", "複製到") :
-                    tr("移动到", "Move to", "移動到"), primaryText());
-
-            const cv::Rect pathRect = toCanvasRect(SettingLayout::shortcutTargetPath(index));
-            fillRoundedRect(page, pathRect, theme().BG_DEEP, 5);
-            const std::wstring target = FileTargetConfig::activeTarget(
-                GlobalVar::fileTargets, targetOperation(index));
-            const std::string pathText = target.empty() ?
-                tr("点击输入路径", "Click to enter a path", "點擊輸入路徑") : jarkUtils::wstringToUtf8(target);
-            textDrawer.putAlignLeft(page,
-                { pathRect.x + S(10), pathRect.y, pathRect.width - S(20), pathRect.height },
-                pathText.c_str(), target.empty() ? secondaryText() : primaryText());
-
-            const cv::Rect chooseRect = toCanvasRect(SettingLayout::shortcutTargetChoose(index));
-            fillRoundedRect(page, chooseRect, theme().BG_TAG, 5);
-            textDrawer.putAlignCenter(page, chooseRect, "...", primaryText());
-            const cv::Rect clearRect = toCanvasRect(SettingLayout::shortcutTargetClear(index));
-            fillRoundedRect(page, clearRect, theme().BG_TAG, 5);
-            textDrawer.putAlignCenter(page, clearRect, "x",
-                target.empty() ? secondaryText() : primaryText());
+    void drawWheel(cv::Mat& m, const Page& card) {
+        const auto& t = theme();
+        cardHeader(m, card, tr("滚轮方案", "Mouse wheel", "滾輪方案"),
+            tr("单图与连续阅读各自一套，互不影响", "Separate for single images and continuous reading", "單圖與連續閱讀各自一套，互不影響"));
+        drawSegments(m, SettingsPage::wheelMode(card), { tr("单图", "Single image", "單圖"), tr("连续阅读", "Reading", "連續閱讀") },
+            editingReaderWheel ? 1 : 0, Target::WheelMode, 0);
+        for (int i = 0; i < 4; ++i) {
+            const auto row = SettingsPage::wheelRow(card, i);
+            if (i > 0) divider(m, row);
+            font(SettingsTheme::FONT_BODY);
+            textLeft(m, inView(SettingsPage::labelRect(row, true)), wheelName(i), t.text);
+            const auto current = editingReaderWheel ? ShortcutConfig::getReaderWheelAction(GlobalVar::settingParameter.reserve, i) :
+                ShortcutConfig::getWheelAction(GlobalVar::settingParameter.reserve, i);
+            std::vector<std::string> labels;
+            for (int a = 0; a < static_cast<int>(ShortcutConfig::WheelAction::Count); ++a)
+                labels.emplace_back(wheelActionName(static_cast<ShortcutConfig::WheelAction>(a)));
+            drawSegments(m, SettingsPage::segmentGroup(row, true), labels, static_cast<int>(current), Target::WheelSegment, i);
         }
+    }
 
-        textDrawer.putAlignLeft(page, toCanvasRect(SettingLayout::SHORTCUT_WHEEL_TITLE),
-            tr("滚轮方案（点击选项切换）", "WHEEL (click to change)", "滾輪方案（點選項切換）"), theme().accentText);
-        for (int index = 0; index < 2; ++index) {
-            const auto rect = toCanvasRect(SettingLayout::shortcutWheelMode(index));
-            const bool selected = editingReaderWheel == (index == 1);
-            fillRoundedRect(page, rect, selected ? theme().CHECK : theme().BG_TAG, 5);
-            textDrawer.putAlignCenter(page, rect, index == 0 ?
-                tr("单图", "Single image", "單圖") : tr("连续阅读", "Continuous reading", "連續閱讀"),
-                selected ? 0xFFFFFFFFu : primaryText());
-        }
-        static constexpr std::array<const char*, 4> wheelZH{ "滚轮", "Ctrl + 滚轮", "Shift + 滚轮", "Alt + 滚轮" };
-        static constexpr std::array<const char*, 4> wheelEN{ "Wheel", "Ctrl + wheel", "Shift + wheel", "Alt + wheel" };
-        static constexpr std::array<const char*, 4> wheelTW{ "滾輪", "Ctrl + 滾輪", "Shift + 滾輪", "Alt + 滾輪" };
-        for (int index = 0; index < 4; ++index) {
-            const cv::Rect row = toCanvasRect(SettingLayout::shortcutWheelRow(index));
-            cv::line(page, { row.x, row.y }, { row.x + row.width, row.y },
-                jarkUtils::to_cv_scalar(theme().BG_TAG), 1);
-            textDrawer.putAlignLeft(page, { row.x + S(8), row.y, S(220), row.height },
-                tr(wheelZH[index], wheelEN[index], wheelTW[index]), primaryText());
-            const cv::Rect keyRect = toCanvasRect(SettingLayout::shortcutWheelCell(index));
-            fillRoundedRect(page, keyRect, theme().BG_DEEP, 5);
-            textDrawer.putAlignCenter(page, keyRect, wheelActionName(
-                editingReaderWheel ? ShortcutConfig::getReaderWheelAction(GlobalVar::settingParameter.reserve, index) :
-                    ShortcutConfig::getWheelAction(GlobalVar::settingParameter.reserve, index)),
-                theme().accentText);
-        }
-        const cv::Rect reset = toCanvasRect(SettingLayout::SHORTCUT_RESET_BUTTON);
-        fillRoundedRect(page, reset, theme().BG_TAG, 6);
-        textDrawer.putAlignCenter(page, reset, tr("恢复默认", "Restore defaults", "恢復預設"), primaryText());
-        textDrawer.putAlignLeft(page, toCanvasRect(SettingLayout::SHORTCUT_FIXED_MENU_HINT),
-            tr("固定菜单：Ctrl + 右键 / Shift + F10",
-                "Menu: Ctrl+right-click / Shift+F10",
-                "固定選單：Ctrl + 右鍵 / Shift + F10"), secondaryText());
-
-        textDrawer.putAlignLeft(page, toCanvasRect(SettingLayout::SHORTCUT_KEYBOARD_HEADER),
-            tr("键盘快捷键（点按键后按新组合，可带 Ctrl / Shift / Alt；× 取消）", "KEYBOARD (click a key, press a new combination; x clears it)", "鍵盤快速鍵（點按鍵後按新組合，可帶 Ctrl / Shift / Alt；× 取消）"),
-            theme().accentText);
-        for (int index = 0; index < static_cast<int>(shortcutItems.size()); ++index) {
-            const auto& item = shortcutItems[index];
-            const cv::Rect row = toCanvasRect(SettingLayout::shortcutKeyboardRow(index));
-            cv::line(page, { row.x, row.y }, { row.x + row.width, row.y },
-                jarkUtils::to_cv_scalar(theme().BG_TAG), 1);
-            textDrawer.putAlignLeft(page,
-                { row.x + S(8), row.y, S(SettingLayout::SHORTCUT_NAME_WIDTH), row.height },
-                tr(item.nameZH, item.nameEN, item.nameTW), primaryText());
-            const cv::Rect keyRect = toCanvasRect(SettingLayout::shortcutKeyCell(index));
+    void drawKeyboard(cv::Mat& m, const Page& card) {
+        const auto& t = theme();
+        cardHeader(m, card, tr("键盘快捷键", "Keyboard shortcuts", "鍵盤快速鍵"),
+            tr("点按键框后按新组合，可带 Ctrl / Shift / Alt", "Click a key box, then press a new combination", "點按鍵框後按新組合，可帶 Ctrl / Shift / Alt"));
+        drawButton(m, inView(SettingsPage::keyboardReset(card)), tr("恢复默认", "Reset", "恢復預設"), false, Hit{ Target::KeyReset }, true, IDR_SVG_SETTINGS_RESET);
+        const int s = scrollPx();
+        for (int i = 0; i < SettingsPage::KEYBOARD_ROWS; ++i) {
+            const auto row = SettingsPage::keyboardRow(card, i);
+            if (row.bottom() < s || row.y > s + SettingsPage::VIEW_HEIGHT) continue;
+            if (i > 0) divider(m, row);
+            const auto& item = shortcutItems[i];
+            if (hover.target == Target::KeyCap && hover.a == i) rowHover(m, row);
+            font(SettingsTheme::FONT_BODY);
+            textLeft(m, inView({ row.x + SettingsPage::ROW_PAD, row.y, 300, row.height }), tr(item.nameZH, item.nameEN, item.nameTW), t.text);
             const bool capturing = shortcutCapture && *shortcutCapture == item.action;
-            fillRoundedRect(page, keyRect, capturing ?
-                theme().CHECK : theme().BG_DEEP, 5);
-            const std::string keyText = capturing ? capturePrompt(chinese) :
-                ShortcutConfig::keyName(ShortcutConfig::getBinding(
-                    GlobalVar::settingParameter.reserve, item.action),
-                    GlobalVar::settingParameter.UI_LANG);
-            textDrawer.putAlignCenter(page, keyRect, keyText.c_str(),
-                capturing ? 0xFFFFFFFFu : secondaryText());
-
-            // 取消快捷键要有个看得见的入口，只靠「录制时按退格」没人找得到
-            const cv::Rect clearRect = toCanvasRect(SettingLayout::shortcutClearButton(index));
-            const bool assigned = ShortcutConfig::getBinding(
-                GlobalVar::settingParameter.reserve, item.action) != 0;
-            fillRoundedRect(page, clearRect, theme().BG_TAG, 5);
-            textDrawer.putAlignCenter(page, clearRect, "x",
-                assigned ? primaryText() : secondaryText());
+            const uint32_t binding = ShortcutConfig::getBinding(GlobalVar::settingParameter.reserve, item.action);
+            const auto cap = inView(SettingsPage::keyCap(card, i));
+            fillOutlined(m, cap, t.control, capturing ? t.accent : t.controlBorder, S(SettingsTheme::RADIUS_CONTROL), capturing ? 2 : 1);
+            const std::string keyText = capturing ? capturePrompt() :
+                binding ? ShortcutConfig::keyName(binding, GlobalVar::settingParameter.UI_LANG) : std::string(tr("未设置", "Not set", "未設定"));
+            font(SettingsTheme::FONT_SMALL, binding && !capturing);
+            textCenter(m, cap, keyText.c_str(), capturing ? t.accent : binding ? t.text : t.textMuted);
+            drawIconButton(m, inView(SettingsPage::keyClear(card, i)), IDR_SVG_SETTINGS_CLEAR, Hit{ Target::KeyClear, i }, binding != 0, true);
         }
+        font(SettingsTheme::FONT_SMALL);
+        textLeft(m, inView(SettingsPage::keyboardFooter(card)),
+            tr("固定菜单：Ctrl + 右键 / Shift + F10（不可更改）", "Menu: Ctrl + right-click / Shift + F10 (fixed)", "固定選單：Ctrl + 右鍵 / Shift + F10（不可更改）"), t.textMuted);
     }
 
-    bool donateExpanded = false;
+    // ---- 关于 --------------------------------------------------------------
     std::array<bool, 2> donateQrLoaded{ false, false };
     std::array<cv::Mat, 2> donateQrCache{};
-
-    // 收款码按需解一次就留着：关于页会反复重绘，每次 imdecode 两张 480x480
-    // 纯属浪费。解不出来（资源缺失）时留空，入口那行字也就不画了——宁可没有，
-    // 不要画一个点下去什么都不出来的东西。
     const cv::Mat& donateQrMat(int index) {
         static const std::array<int, 2> ids{ IDB_PNG_DONATE_ALIPAY, IDB_PNG_DONATE_WECHAT };
         auto& cached = donateQrCache[index];
         if (!donateQrLoaded[index]) {
             donateQrLoaded[index] = true;
             const auto rc = jarkUtils::GetResource(ids[index], L"PNG");
-            if (rc.ptr != nullptr && rc.size > 0) {
-                cached = cv::imdecode(
-                    cv::Mat(1, static_cast<int>(rc.size), CV_8UC1, (uint8_t*)rc.ptr),
-                    cv::IMREAD_COLOR);
-            }
+            if (rc.ptr != nullptr && rc.size > 0)
+                cached = cv::imdecode(cv::Mat(1, static_cast<int>(rc.size), CV_8UC1, (uint8_t*)rc.ptr), cv::IMREAD_COLOR);
         }
         return cached;
     }
+    bool donateCodesAvailable() { return !donateQrMat(0).empty() && !donateQrMat(1).empty(); }
+    static uint32_t donateHeartColor() { return GlobalVar::isCurrentUIDarkMode ? 0xFFFF6B6B : 0xFFD93025; }
 
-    bool donateCodesAvailable() {
-        return !donateQrMat(0).empty() && !donateQrMat(1).empty();
-    }
-
-    // 收款码那一面：标题、两张码、平台名、返回提示。整张卡片都是热区。
-    void refreshDonateFace(cv::Mat& page, const cv::Rect& hero) {
-        textDrawer.putAlignCenter(page, toCanvasRect(SettingLayout::ABOUT_DONATE_TITLE),
-            tr("请作者喝杯咖啡", "Buy the author a coffee", "請作者喝杯咖啡"), primaryText());
-
-        constexpr std::array<const char*, 2> zhNames{ "支付宝", "微信" };
-        constexpr std::array<const char*, 2> enNames{ "Alipay", "WeChat Pay" };
-        constexpr std::array<const char*, 2> twNames{ "支付寶", "微信" };
-        for (int index = 0; index < 2; ++index) {
-            const cv::Rect slot = toCanvasRect(SettingLayout::aboutDonateQr(index));
-            const cv::Mat& code = donateQrMat(index);
-            if (code.empty())
-                continue;
-            // 二维码底色必须是白的：深色主题下直接贴上去，四周的静区会糊进
-            // 深色卡片里，扫码器找不到边界。所以先铺一块白底再贴。
-            cv::rectangle(page, slot, cv::Scalar(255, 255, 255, 255), -1);
-            cv::Mat resized;
-            cv::resize(code, resized, { slot.width, slot.height }, 0, 0, cv::INTER_AREA);
-            cv::Mat rgba;
-            cv::cvtColor(resized, rgba, cv::COLOR_BGR2BGRA);
-            rgba.copyTo(page(slot));
-            textDrawer.putAlignCenter(page,
-                toCanvasRect(SettingLayout::aboutDonateCaption(index)),
-                tr(zhNames[index], enNames[index], twNames[index]), secondaryText());
-        }
-
-        textDrawer.putAlignCenter(page, toCanvasRect(SettingLayout::ABOUT_DONATE_BACK),
-            tr("点一下返回", "Click anywhere to go back", "點一下返回"), secondaryText());
-        (void)hero;
-    }
-
-    void refreshAboutTab(cv::Mat& page) {
-        const bool chinese = isChineseUI();
-        const cv::Rect hero = toCanvasRect(SettingLayout::ABOUT_HERO_CARD);
-        drawCard(page, hero);
+    void drawAbout(cv::Mat& m, const Page& card) {
+        const auto& t = theme();
+        auto line = [&](int y, int h, const char* text, uint32_t color, int size, bool bold = false) {
+            font(size, bold);
+            textCenter(m, inView({ card.x + 24, card.y + y, card.width - 48, h }), text, color);
+        };
         if (donateExpanded && donateCodesAvailable()) {
-            refreshDonateFace(page, hero);
-            const auto projectButtonBack = toCanvasRect(SettingLayout::ABOUT_PROJECT_BUTTON);
-            const auto upstreamButtonBack = toCanvasRect(SettingLayout::ABOUT_UPSTREAM_BUTTON);
-            fillRoundedRect(page, projectButtonBack, theme().CHECK, 8);
-            fillRoundedRect(page, upstreamButtonBack, theme().BG_TAG, 8);
-            textDrawer.putAlignCenter(page, projectButtonBack,
-                tr("访问本项目", "Open this project", "造訪本專案"), 0xFFFFFFFFu);
-            textDrawer.putAlignCenter(page, upstreamButtonBack,
-                tr("访问上游项目", "Open upstream", "造訪上游專案"), primaryText());
-            return;
+            line(20, 32, tr("请作者喝杯咖啡", "Buy the author a coffee", "請作者喝杯咖啡"), t.text, SettingsTheme::FONT_BODY, true);
+            constexpr std::array<const char*, 2> zh{ "支付宝", "微信" }, en{ "Alipay", "WeChat Pay" }, tw{ "支付寶", "微信" };
+            for (int i = 0; i < 2; ++i) {
+                const auto slot = inView(SettingsPage::aboutQr(card, i));
+                const cv::Mat& code = donateQrMat(i);
+                // 二维码底必须是白的：深色卡片上直接贴，静区会融进背景，扫码器找不到边界。
+                fillRounded(m, { slot.x - S(8), slot.y - S(8), slot.width + S(16), slot.height + S(16) }, 0xFFFFFFFF, S(SettingsTheme::RADIUS_CARD));
+                const cv::Rect clip = slot & cv::Rect(0, 0, m.cols, m.rows);
+                if (!clip.empty()) {
+                    cv::Mat resized, rgba;
+                    cv::resize(code, resized, { slot.width, slot.height }, 0, 0, cv::INTER_AREA);
+                    cv::cvtColor(resized, rgba, cv::COLOR_BGR2BGRA);
+                    rgba(cv::Rect(clip.x - slot.x, clip.y - slot.y, clip.width, clip.height)).copyTo(m(clip));
+                }
+                font(SettingsTheme::FONT_SMALL);
+                const auto qrPage = SettingsPage::aboutQr(card, i);
+                textCenter(m, inView({ qrPage.x, qrPage.bottom() + 12, qrPage.width, 20 }), tr(zh[i], en[i], tw[i]), t.textMuted);
+            }
+            line(SettingsPage::aboutQr(card, 0).bottom() - card.y + 40, 20, tr("点卡片任意处返回", "Click the card to go back", "點卡片任意處返回"), t.textMuted, SettingsTheme::FONT_SMALL);
+        } else {
+            const int iconSize = S(64);
+            const auto iconRect = inView({ card.centerX() - 32, card.y + 32, 64, 64 });
+            const auto logo = jarkUtils::iconToMat(IDI_YEIMAGEVIEWER, iconSize);
+            if (!logo.empty()) jarkUtils::overlayImg(m, logo, iconRect.x, iconRect.y);
+            line(108, 32, "YeImageViewer", t.text, SettingsTheme::FONT_HERO, true);
+            // 版本号 · 提交号前 7 位 · 编译时间：反馈问题时一眼对上是哪一次构建
+            const auto versionText = std::format("{}  ·  {}  ·  {}", jarkUtils::wstringToUtf8(appVersion), BuildInfo::commitId(), BuildInfo::buildTime());
+            font(SettingsTheme::FONT_SMALL);
+            const int vw = textDrawer.measureWidth(versionText.c_str()) + S(32);
+            const auto pill = inView({ card.centerX(), card.y + 150, 0, 28 });
+            fillRounded(m, { pill.x - vw / 2, pill.y, vw, pill.height }, t.control, pill.height / 2);
+            textCenter(m, { pill.x - vw / 2, pill.y, vw, pill.height }, versionText.c_str(), t.text);
+            line(194, 22, tr("基于 JarkViewer 开发  ·  GNU GPL v3", "Based on JarkViewer  ·  GNU GPL v3", "基於 JarkViewer 開發  ·  GNU GPL v3"), t.textMuted, SettingsTheme::FONT_SMALL);
+            line(218, 22, tr("作者  yakoye", "Author  yakoye", "作者  yakoye"), t.textMuted, SettingsTheme::FONT_SMALL);
+            divider(m, { card.x + 72, card.y + 256, card.width - 144, 1 });
+            line(268, 20, std::format("{}: {}", getUIString(19), BuildInfo::buildTime()).c_str(), t.textMuted, SettingsTheme::FONT_SMALL);
+            line(290, 20, std::format("Commit ID: {}", BuildInfo::commitId()).c_str(), t.textMuted, SettingsTheme::FONT_SMALL);
+            if (donateCodesAvailable()) {
+                const auto link = SettingsPage::aboutDonateLink(card);
+                const auto r = inView(link);
+                const bool hot = hover.target == Target::DonateToggle;
+                if (hot) fillRounded(m, { r.x + r.width / 2 - S(150), r.y, S(300), r.height }, t.hover, S(SettingsTheme::RADIUS_CONTROL));
+                font(SettingsTheme::FONT_BODY);
+                const char* words = tr("觉得不错？赞赏一下作者~", "Like it? Buy the author a coffee~", "覺得不錯？讚賞一下作者~");
+                const int ww = textDrawer.measureWidth(words), iw = S(16), gap = S(8);
+                const int x0 = r.x + (r.width - ww - iw - gap) / 2;
+                drawIcon(m, IDR_SVG_SETTINGS_HEART, { x0, r.y + (r.height - iw) / 2, iw, iw }, donateHeartColor());
+                textLeft(m, { x0 + iw + gap, r.y, r.width - (x0 - r.x) - iw - gap, r.height }, words, t.accent);
+            }
         }
-        // 用真正的应用图标，和任务栏、快捷方式、文件关联看到的是同一个。
-        // 以前这里画的是一个圆角方块加字母「Y」，和图标对不上。
-        const int iconSize = S(64);
-        const cv::Rect icon{ hero.x + hero.width / 2 - iconSize / 2, hero.y + S(34),
-            iconSize, iconSize };
-        const auto logo = jarkUtils::iconToMat(IDI_YEIMAGEVIEWER, iconSize);
-        if (logo.empty()) {
-            // 取不到图标就退回原来的画法，关于页不至于开天窗
-            fillRoundedRect(page, icon, theme().CHECK, S(14));
-            textDrawer.putAlignCenter(page, icon, "Y", 0xFFFFFFFFu);
-        }
-        else {
-            jarkUtils::overlayImg(page, logo, icon.x, icon.y);
-        }
-        textDrawer.putAlignCenter(page, { hero.x + 40, hero.y + 112, hero.width - 80, 42 },
-            "YeImageViewer", primaryText());
-        // 版本号旁边就是提交号前 7 位和编译时间：反馈问题时一眼就能对上是哪一次构建。
-        const auto versionText = std::format("{}  ·  {}  ·  {}",
-            jarkUtils::wstringToUtf8(appVersion), BuildInfo::commitId(), BuildInfo::buildTime());
-        const int versionWidth = std::min(hero.width - 40,
-            std::max(144, textDrawer.measureWidth(versionText.c_str()) + 40));
-        const cv::Rect versionRect{ hero.x + hero.width / 2 - versionWidth / 2, hero.y + 160, versionWidth, 34 };
-        fillRoundedRect(page, versionRect, theme().BG_TAG, 17);
-        textDrawer.putAlignCenter(page, versionRect, versionText.c_str(), theme().accentText);
-        textDrawer.putAlignCenter(page, { hero.x + 30, hero.y + 208, hero.width - 60, 36 },
-            tr("基于 JarkViewer 开发  ·  GNU GPL v3", "Based on JarkViewer  ·  GNU GPL v3", "基於 JarkViewer 開發  ·  GNU GPL v3"),
-            secondaryText());
-        textDrawer.putAlignCenter(page, { hero.x + 30, hero.y + 254, hero.width - 60, 34 },
-            tr("作者  yakoye", "Author  yakoye", "作者  yakoye"), secondaryText());
-
-        cv::line(page, { hero.x + 30, hero.y + 300 },
-            { hero.x + hero.width - 30, hero.y + 300 },
-            jarkUtils::to_cv_scalar(theme().BG_TAG), 1);
-        const auto buildTimeText = std::format("{}: {}", getUIString(19), BuildInfo::buildTime());
-        const auto commitText = std::format("Commit ID: {}", BuildInfo::commitId());
-        textDrawer.putAlignCenter(page,
-            { hero.x + 30, hero.y + 310, hero.width - 60, 36 },
-            buildTimeText.c_str(), secondaryText());
-        textDrawer.putAlignCenter(page,
-            { hero.x + 30, hero.y + 350, hero.width - 60, 36 },
-            commitText.c_str(), secondaryText());
-
-        // 赞赏入口：红心一段、文字一段，分开画才能各上各的色。
-        // 解不出收款码就不画——没有能点开的东西，就别留个钩子。
-        if (donateCodesAvailable()) {
-            const cv::Rect linkRect = toCanvasRect(SettingLayout::ABOUT_DONATE_LINK);
-            // U+2665 不带变体选择符：加上 U+FE0F 是在要彩色 emoji，而这里是 GDI
-            // 单色绘制，要不到就画成一个豆腐块。
-            const char* const heart = "♥ ";
-            const char* const words = tr("觉得不错？赞赏一下作者~",
-                "Like it? Buy the author a coffee~",
-                "覺得不錯？讚賞一下作者~");
-            const int heartWidth = textDrawer.measureWidth(heart);
-            const int wordsWidth = textDrawer.measureWidth(words);
-            const int startX = linkRect.x +
-                std::max(0, (linkRect.width - heartWidth - wordsWidth) / 2);
-            const int rightEdge = linkRect.x + linkRect.width;
-            // 两段的右边界都给到整行末尾：按量出来的宽度卡死的话，差一两个像素就会
-            // 被 DT_END_ELLIPSIS 截成省略号。
-            textDrawer.putAlignLeft(page,
-                { startX, linkRect.y, rightEdge - startX, linkRect.height },
-                heart, donateHeartColor());
-            textDrawer.putAlignLeft(page,
-                { startX + heartWidth, linkRect.y,
-                  rightEdge - startX - heartWidth, linkRect.height },
-                words, donateWordsColor());
-        }
-
-        const auto projectButton = toCanvasRect(SettingLayout::ABOUT_PROJECT_BUTTON);
-        const auto upstreamButton = toCanvasRect(SettingLayout::ABOUT_UPSTREAM_BUTTON);
-        fillRoundedRect(page, projectButton, theme().CHECK, 8);
-        fillRoundedRect(page, upstreamButton, theme().BG_TAG, 8);
-        textDrawer.putAlignCenter(page, projectButton,
-            tr("访问本项目", "Open this project", "造訪本專案"), 0xFFFFFFFFu);
-        textDrawer.putAlignCenter(page, upstreamButton,
-            tr("访问上游项目", "Open upstream", "造訪上游專案"), primaryText());
+        drawButton(m, inView(SettingsPage::aboutButton(card, 0)), tr("访问本项目", "Project page", "造訪本專案"), true, Hit{ Target::AboutButton, 0 }, true, IDR_SVG_SETTINGS_EXTERNAL);
+        drawButton(m, inView(SettingsPage::aboutButton(card, 1)), tr("访问上游项目", "Upstream", "造訪上游專案"), false, Hit{ Target::AboutButton, 1 }, true, IDR_SVG_SETTINGS_EXTERNAL);
     }
 
-    void drawTabs() {
-        cv::rectangle(winCanvas, { 0, 0, S(winWidth), S(tabHeight) },
-            jarkUtils::to_cv_scalar(theme().BG), -1);
-        cv::line(winCanvas, { 0, S(tabHeight) - 1 }, { S(winWidth), S(tabHeight) - 1 },
-            jarkUtils::to_cv_scalar(theme().BG_TAG), std::max(1, S(1)));
-        for (int index = 0; index < 4; ++index) {
-            textDrawer.putAlignCenter(winCanvas,
-                { S(index * tabWidth), 0, S(tabWidth), S(tabHeight) }, getUIString(2 + index),
-                index == curTabIdx ? primaryText() : secondaryText());
-        }
-        cv::rectangle(winCanvas,
-            { S(curTabIdx * tabWidth + 18), S(tabHeight - 3), S(tabWidth - 36), S(3) },
-            jarkUtils::to_cv_scalar(theme().CHECK), -1);
-    }
-
-    void drawScrollbar(int contentHeight) {
-        const int thumbHeight = SettingLayout::scrollbarThumbHeight(contentHeight);
-        if (thumbHeight == 0)
-            return;
-        const int x = S(winWidth - SettingLayout::SCROLLBAR_RIGHT_MARGIN -
-            SettingLayout::SCROLLBAR_WIDTH);
-        const cv::Rect track{ x, S(tabHeight + 6), S(SettingLayout::SCROLLBAR_WIDTH),
-            S(SettingLayout::CONTENT_VIEW_HEIGHT - 12) };
-        fillRoundedRect(winCanvas, track, theme().scrollTrack, S(5));
-        const cv::Rect thumb{ x, S(SettingLayout::scrollbarThumbY(
-            contentHeight, scrollOffsets[curTabIdx])), S(SettingLayout::SCROLLBAR_WIDTH),
-            S(thumbHeight) };
-        fillRoundedRect(winCanvas, thumb, scrollGesture.dragging ? theme().scrollPressed :
-            scrollHovered ? theme().scrollHover : theme().scrollThumb, S(5));
+    void drawScrollbar(cv::Mat& m, const SettingsPage::Layout& l) {
+        const int h = SettingsPage::thumbHeight(l);
+        if (!h) return;
+        const auto& t = theme();
+        const bool hot = hover.target == Target::Thumb || hover.target == Target::Track || thumbDragging;
+        const int w = hot ? SettingsPage::SCROLLBAR_W : SettingsPage::SCROLLBAR_W - 3;
+        const Page thumb{ SettingsPage::SCROLLBAR_TRACK.right() - w, SettingsPage::thumbY(l, scrollPx()), w, h };
+        fillRounded(m, inWindow(thumb), thumbDragging ? t.scrollPressed : hot ? t.scrollHover : t.scrollThumb, S(w) / 2);
     }
 
     void drawingUI() override {
-        // 文字直接以目标分辨率渲染，不再画小了再拉伸；字号对齐系统界面字体。
-        textDrawer.setSize(uiFontPixelSize());
-        const int tab = std::clamp(static_cast<int>(curTabIdx), 0, 3);
-        const int contentHeight = contentHeightForTab(tab);
-        scrollOffsets[tab] = SettingLayout::clampScrollOffset(contentHeight, scrollOffsets[tab]);
-        cv::Mat page(S(contentHeight), S(winWidth), CV_8UC4,
-            jarkUtils::to_cv_scalar(theme().BG_DEEP));
-        switch (tab) {
-        case 0: refreshGeneralTab(page); break;
-        case 1: refreshAssociateTab(page); break;
-        case 2: refreshShortcutTab(page); break;
-        default: refreshAboutTab(page); break;
+        const auto now = std::chrono::steady_clock::now();
+        const double dt = lastFrame == std::chrono::steady_clock::time_point{} ? 16.0 :
+            std::chrono::duration<double, std::milli>(now - lastFrame).count();
+        lastFrame = now;
+        const auto l = currentLayout();
+        // 外部入口（F1/F3/F4、菜单、工具栏）指定的分类：一打开或窗口已开时被再次唤起，都直接定位过去。
+        const int entry = curTabIdx;
+        if (entry != appliedEntry) {
+            appliedEntry = entry;
+            scroll = scrollTarget = SettingsPage::scrollTargetFor(l, SettingsPage::sectionForEntry(entry));
         }
+        scrollTarget = SettingsPage::clampScroll(l, static_cast<int>(std::lround(scrollTarget)));
+        // 平滑滚动：每帧朝目标走一段（约 120 ms 走完 90%），拖滚动条时不做动画。
+        if (thumbDragging) scroll = scrollTarget;
+        else if (std::abs(scrollTarget - scroll) > 0.5) {
+            scroll += (scrollTarget - scroll) * (1.0 - std::exp(-std::clamp(dt, 1.0, 50.0) / 52.0));
+            isNeedRefreshUI = true;
+        } else scroll = scrollTarget;
+        const bool flashing = now < flashUntil;
+        if (flashing) isNeedRefreshUI = true;
 
-        winCanvas.setTo(jarkUtils::to_cv_scalar(theme().BG_DEEP));
-        drawTabs();
-        const int visibleHeight = std::min(SettingLayout::CONTENT_VIEW_HEIGHT,
-            contentHeight - scrollOffsets[tab]);
-        // 裁剪与落位都在物理像素上进行，高度按缩放后的实际行数取小，避免舍入越界。
-        const int visiblePixels = std::min({ S(visibleHeight),
-            page.rows - S(scrollOffsets[tab]), winCanvas.rows - S(tabHeight) });
-        if (visiblePixels > 0) {
-            page(cv::Rect{ 0, S(scrollOffsets[tab]), page.cols, visiblePixels }).copyTo(
-                winCanvas(cv::Rect{ 0, S(tabHeight), page.cols, visiblePixels }));
+        const auto& t = theme();
+        winCanvas.setTo(jarkUtils::to_cv_scalar(t.page));
+        cv::Mat view = winCanvas(cv::Rect(S(SettingsPage::SIDEBAR), 0, winCanvas.cols - S(SettingsPage::SIDEBAR), std::min(winCanvas.rows, S(SettingsPage::VIEW_HEIGHT))));
+        const int s = scrollPx();
+        auto visible = [&](const Page& r) { return r.bottom() >= s && r.y <= s + SettingsPage::VIEW_HEIGHT; };
+        for (int sec = 0; sec < SettingsPage::SECTION_COUNT; ++sec) {
+            const Page title{ SettingsPage::CARD_X, l.sectionTop[sec], SettingsPage::CARD_W, SettingsPage::TITLE_H };
+            if (!visible(title)) continue;
+            font(SettingsTheme::FONT_TITLE, true);
+            textLeft(view, inView(title), sectionName(static_cast<Section>(sec)), t.text);
         }
-        drawScrollbar(contentHeight);
+        for (const auto& card : l.cards)
+            if (visible(card.rect)) fillOutlined(view, inView(card.rect), t.card, t.cardBorder, S(SettingsTheme::RADIUS_CARD));
+        if (flashing && visible(flashRect))
+            fillRounded(view, inView({ flashRect.x + 4, flashRect.y + 2, flashRect.width - 8, flashRect.height - 4 }), t.highlight, S(SettingsTheme::RADIUS_CONTROL));
+        for (const auto& item : l.items) {
+            if (!visible(item.rect)) continue;
+            switch (item.block) {
+            case SettingsPage::Block::Option: drawOptionRow(view, item); break;
+            case SettingsPage::Block::Editors: drawEditors(view, item.rect); break;
+            case SettingsPage::Block::Targets: drawTargets(view, item.rect); break;
+            case SettingsPage::Block::Association: drawAssociation(view, item.rect); break;
+            case SettingsPage::Block::Wheel: drawWheel(view, item.rect); break;
+            case SettingsPage::Block::Keyboard: drawKeyboard(view, item.rect); break;
+            case SettingsPage::Block::About: drawAbout(view, item.rect); break;
+            }
+        }
+        drawScrollbar(winCanvas, l);
+        drawFooter(winCanvas);
+        drawSidebar(winCanvas, l);
     }
 
-    bool isInside(int x, int y, const cv::Rect& rect) const {
-        return rect.x <= x && x < rect.x + rect.width &&
-            rect.y <= y && y < rect.y + rect.height;
+    // ---- 命中 --------------------------------------------------------------
+    Hit hitTest(int x, int y) {
+        const auto l = currentLayout();
+        if (x < SettingsPage::SIDEBAR) {
+            if (SettingsPage::SEARCH.contains(x, y)) {
+                if (!searchText.empty() && x >= SettingsPage::SEARCH.right() - 32) return { Target::SearchClear };
+                return { Target::Search };
+            }
+            if (!searchText.empty()) {
+                for (int i = 0; i < static_cast<int>(searchResults.size()); ++i)
+                    if (SettingsPage::resultItem(i).contains(x, y)) return { Target::Result, i };
+                return {};
+            }
+            for (int s = 0; s < SettingsPage::SECTION_COUNT; ++s)
+                if (SettingsPage::navItem(s).contains(x, y)) return { Target::Nav, s };
+            return {};
+        }
+        if (y >= SettingsPage::VIEW_HEIGHT) {
+            if (SettingsPage::DONE_BUTTON.contains(x, y)) return { Target::Done };
+            return {};
+        }
+        if (SettingsPage::SCROLLBAR_HIT.contains(x, y) && SettingsPage::thumbHeight(l)) {
+            const int ty = SettingsPage::thumbY(l, scrollPx());
+            return { y >= ty && y < ty + SettingsPage::thumbHeight(l) ? Target::Thumb : Target::Track };
+        }
+        const int py = y + scrollPx();
+        for (const auto& item : l.items) {
+            if (!item.rect.contains(x, py)) continue;
+            const auto& card = item.rect;
+            switch (item.block) {
+            case SettingsPage::Block::Option: {
+                const auto& row = SettingsPage::OPTION_ROWS[item.index];
+                if (row.kind == SettingsPage::Kind::Toggle) return { Target::OptionRow, item.index };
+                if (row.kind == SettingsPage::Kind::Slider) {
+                    const auto track = SettingsPage::sliderTrack(card);
+                    if (Page{ track.x - 12, card.y, track.width + 24, card.height }.contains(x, py)) return { Target::Slider, item.index };
+                    return {};
+                }
+                const auto group = SettingsPage::segmentGroup(card, isStacked(item));
+                if (group.contains(x, py)) return { Target::Segment, item.index, SettingsPage::segmentAt(group, row.options, x) };
+                return {};
+            }
+            case SettingsPage::Block::Editors: {
+                if (SettingsPage::editorAdd(card).contains(x, py)) return { Target::EditorAdd };
+                for (int i = 0; i < static_cast<int>(GlobalVar::externalEditors.size()); ++i) {
+                    if (SettingsPage::editorName(card, i).contains(x, py)) return { Target::EditorName, i };
+                    if (SettingsPage::editorPath(card, i).contains(x, py)) return { Target::EditorPath, i };
+                    if (SettingsPage::editorRemove(card, i).contains(x, py)) return { Target::EditorRemove, i };
+                }
+                return {};
+            }
+            case SettingsPage::Block::Targets:
+                for (int i = 0; i < 2; ++i) {
+                    if (SettingsPage::targetPath(card, i).contains(x, py)) return { Target::TargetPath, i };
+                    if (SettingsPage::targetChoose(card, i).contains(x, py)) return { Target::TargetChoose, i };
+                    if (SettingsPage::targetClear(card, i).contains(x, py)) return { Target::TargetClear, i };
+                }
+                return {};
+            case SettingsPage::Block::Association: {
+                if (SettingsPage::associationFilter(card).contains(x, py)) return { Target::AssocFilter };
+                const int n = static_cast<int>(filteredExtensions().size());
+                for (int i = 0; i < n; ++i) if (SettingsPage::associationTag(card, i).contains(x, py)) return { Target::AssocTag, i };
+                for (int i = 0; i < 4; ++i) if (SettingsPage::associationButton(card, i).contains(x, py)) return { Target::AssocButton, i };
+                return {};
+            }
+            case SettingsPage::Block::Wheel: {
+                const auto mode = SettingsPage::wheelMode(card);
+                if (mode.contains(x, py)) return { Target::WheelMode, 0, SettingsPage::segmentAt(mode, 2, x) };
+                for (int i = 0; i < 4; ++i) {
+                    const auto group = SettingsPage::segmentGroup(SettingsPage::wheelRow(card, i), true);
+                    if (group.contains(x, py)) return { Target::WheelSegment, i, SettingsPage::segmentAt(group, 4, x) };
+                }
+                return {};
+            }
+            case SettingsPage::Block::Keyboard: {
+                if (SettingsPage::keyboardReset(card).contains(x, py)) return { Target::KeyReset };
+                for (int i = 0; i < SettingsPage::KEYBOARD_ROWS; ++i) {
+                    if (SettingsPage::keyClear(card, i).contains(x, py)) return { Target::KeyClear, i };
+                    if (SettingsPage::keyboardRow(card, i).contains(x, py)) return { Target::KeyCap, i };
+                }
+                return {};
+            }
+            case SettingsPage::Block::About: {
+                for (int i = 0; i < 2; ++i) if (SettingsPage::aboutButton(card, i).contains(x, py)) return { Target::AboutButton, i };
+                if (donateExpanded) return { Target::DonateToggle };   // 背面整张卡片都能点回去
+                if (donateCodesAvailable() && SettingsPage::aboutDonateLink(card).contains(x, py)) return { Target::DonateToggle };
+                return {};
+            }
+            }
+        }
+        return {};
     }
 
+    // 测试定位用：某个命中目标在页面上的矩形（Option/Segment/Slider 的 b 是选项）
+    std::optional<Page> targetRect(const Hit& hit) {
+        const auto l = currentLayout();
+        auto block = [&](SettingsPage::Block b) -> std::optional<Page> {
+            if (const auto* item = findBlock(l, b)) return item->rect; return std::nullopt; };
+        switch (hit.target) {
+        case Target::Search: return SettingsPage::SEARCH;
+        case Target::Nav: return SettingsPage::navItem(hit.a);
+        case Target::Done: return SettingsPage::DONE_BUTTON;
+        case Target::OptionRow: case Target::Segment: case Target::Slider: {
+            const auto* item = findOption(l, hit.a);
+            if (!item) return std::nullopt;
+            const auto& row = SettingsPage::OPTION_ROWS[hit.a];
+            if (row.kind == SettingsPage::Kind::Toggle) return SettingsPage::toggleTrack(item->rect);
+            if (row.kind == SettingsPage::Kind::Slider) {
+                const auto track = SettingsPage::sliderTrack(item->rect);
+                const int x = SettingsPage::sliderKnobX(track, row.options, hit.b);
+                return Page{ x, track.y - 6, 1, 16 };
+            }
+            return SettingsPage::segment(SettingsPage::segmentGroup(item->rect, isStacked(*item)), row.options, hit.b);
+        }
+        case Target::EditorAdd: if (auto c = block(SettingsPage::Block::Editors)) return SettingsPage::editorAdd(*c); break;
+        case Target::EditorName: if (auto c = block(SettingsPage::Block::Editors)) return SettingsPage::editorName(*c, hit.a); break;
+        case Target::EditorPath: if (auto c = block(SettingsPage::Block::Editors)) return SettingsPage::editorPath(*c, hit.a); break;
+        case Target::EditorRemove: if (auto c = block(SettingsPage::Block::Editors)) return SettingsPage::editorRemove(*c, hit.a); break;
+        case Target::TargetPath: if (auto c = block(SettingsPage::Block::Targets)) return SettingsPage::targetPath(*c, hit.a); break;
+        case Target::TargetChoose: if (auto c = block(SettingsPage::Block::Targets)) return SettingsPage::targetChoose(*c, hit.a); break;
+        case Target::TargetClear: if (auto c = block(SettingsPage::Block::Targets)) return SettingsPage::targetClear(*c, hit.a); break;
+        case Target::AssocFilter: if (auto c = block(SettingsPage::Block::Association)) return SettingsPage::associationFilter(*c); break;
+        case Target::AssocTag: if (auto c = block(SettingsPage::Block::Association)) return SettingsPage::associationTag(*c, hit.a); break;
+        case Target::AssocButton: if (auto c = block(SettingsPage::Block::Association)) return SettingsPage::associationButton(*c, hit.a); break;
+        case Target::WheelMode: if (auto c = block(SettingsPage::Block::Wheel)) return SettingsPage::segment(SettingsPage::wheelMode(*c), 2, hit.b); break;
+        case Target::WheelSegment: if (auto c = block(SettingsPage::Block::Wheel))
+            return SettingsPage::segment(SettingsPage::segmentGroup(SettingsPage::wheelRow(*c, hit.a), true), 4, hit.b); break;
+        case Target::KeyReset: if (auto c = block(SettingsPage::Block::Keyboard)) return SettingsPage::keyboardReset(*c); break;
+        case Target::KeyCap: if (auto c = block(SettingsPage::Block::Keyboard)) return SettingsPage::keyCap(*c, hit.a); break;
+        case Target::KeyClear: if (auto c = block(SettingsPage::Block::Keyboard)) return SettingsPage::keyClear(*c, hit.a); break;
+        case Target::AboutButton: if (auto c = block(SettingsPage::Block::About)) return SettingsPage::aboutButton(*c, hit.a); break;
+        case Target::DonateToggle: if (auto c = block(SettingsPage::Block::About)) return donateExpanded ? *c : SettingsPage::aboutDonateLink(*c); break;
+        default: break;
+        }
+        return std::nullopt;
+    }
+
+    // ---- 动作 --------------------------------------------------------------
     void updateWindowAttribute() {
-        if (!hwnd)
-            return;
+        if (!hwnd) return;
         BOOL themeMode = GlobalVar::isCurrentUIDarkMode;
-        DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE::DWMWA_USE_IMMERSIVE_DARK_MODE,
-            &themeMode, sizeof(BOOL));
+        DwmSetWindowAttribute(hwnd, DWMWINDOWATTRIBUTE::DWMWA_USE_IMMERSIVE_DARK_MODE, &themeMode, sizeof(BOOL));
     }
-
-    void handleGeneralTab(int x, int y) {
-        for (auto& toggle : generalTabCheckBoxList) {
-            if (!isInside(x, y, toggle.rect))
-                continue;
-            *toggle.valuePtr = !*toggle.valuePtr;
-            if (toggle.valuePtr == &GlobalVar::settingParameter.enableColorManagement)
-                GlobalVar::isNeedReloadImageCache = true;
-            if (toggle.valuePtr == &GlobalVar::settingParameter.isOneToOnePreferred) {
-                GlobalVar::settingParameter.reserve[ViewingOptions::SCALE] = *toggle.valuePtr ? 1u : 0u;
-                ViewingOptions::changed |= 1 | 32;
-            }
-            isNeedRefreshUI = true;
-            return;
-        }
-
-        constexpr int labelWidth = 138;
-        for (auto& radio : generalTabRadioList) {
-            if (radio.sliderLevels) continue;
-            const cv::Rect segments{ radio.rect.x + labelWidth, radio.rect.y + 5,
-                radio.rect.width - labelWidth, radio.rect.height - 10 };
-            if (!isInside(x, y, segments))
-                continue;
-            const int optionCount = static_cast<int>(radio.stringIDs.size()) - 1;
-            const int itemWidth = segments.width / optionCount;
-            const int selected = std::clamp((x - segments.x) / itemWidth, 0, optionCount - 1);
-            *radio.valuePtr = selected;
-            if (radio.stringIDs.front() >= 87) {
-                const auto id = radio.stringIDs.front();
-                uint32_t changes = 4;
-                if (id == 87 || id == 88 || id == 90 || id == 93 || id == 96 || id == 112) changes = 1;
-                if (id == 105 || id == 106 || id == 109) changes = 2;
-                if (id == 93) changes |= 8;
-                if (id == 88) changes |= 16;
-                if (id == 90) changes |= 32;
-                if (id == 90) GlobalVar::settingParameter.isOneToOnePreferred = selected == 1;
-                ViewingOptions::changed |= changes;
-            }
-            if (radio.stringIDs.front() == 24) {
-                GlobalVar::isCurrentUIDarkMode = GlobalVar::settingParameter.UI_Mode == 0 ?
-                    GlobalVar::isSystemDarkMode : GlobalVar::settingParameter.UI_Mode == 2;
-                GlobalVar::currentTheme = GlobalVar::isCurrentUIDarkMode ? deepTheme : lightTheme;
-                updateWindowAttribute();
-                GlobalVar::isNeedUpdateTheme = true;
-            }
-            isNeedRefreshUI = true;
-            return;
-        }
-    }
-
-    void saveExternalEditors() {
-        ExternalEditorConfig::save(GlobalVar::externalEditorsPath,
-            GlobalVar::externalEditors);
-    }
+    void saveExternalEditors() { ExternalEditorConfig::save(GlobalVar::externalEditorsPath, GlobalVar::externalEditors); }
+    void saveFileTargets() { FileTargetConfig::save(GlobalVar::externalEditorsPath, GlobalVar::fileTargets); }
 
     void commitEditorName() {
         if (!editorNameCapture || *editorNameCapture >= GlobalVar::externalEditors.size()) {
-            editorNameCapture.reset();
-            editorNameBuffer.clear();
-            return;
+            editorNameCapture.reset(); editorNameBuffer.clear(); return;
         }
         auto& editor = GlobalVar::externalEditors[*editorNameCapture];
-        editor.name = ExternalEditorConfig::resolvedName(editorNameBuffer,
-            editor.path);
-        editorNameCapture.reset();
-        editorNameBuffer.clear();
+        editor.name = ExternalEditorConfig::resolvedName(editorNameBuffer, editor.path);
+        editorNameCapture.reset(); editorNameBuffer.clear();
         saveExternalEditors();
         isNeedRefreshUI = true;
     }
 
-    void handleExternalEditor(const SettingCommand::Command& command) {
-        if (command.kind == SettingCommand::Kind::GeneralEditorAdd) {
-            if (GlobalVar::externalEditors.size() >= ExternalEditorConfig::MAX_EDITORS)
-                return;
-            const std::wstring selected = jarkUtils::SelectExecutable(m_hwnd);
-            if (selected.empty())
-                return;
-            ExternalEditorConfig::Entry entry{
-                ExternalEditorConfig::defaultName(selected), selected };
-            if (ExternalEditorConfig::add(GlobalVar::externalEditors, entry)) {
-                const auto added = std::find_if(GlobalVar::externalEditors.begin(),
-                    GlobalVar::externalEditors.end(), [&](const auto& editor) {
-                        return _wcsicmp(editor.path.c_str(), selected.c_str()) == 0;
-                    });
-                editorNameCapture = static_cast<std::size_t>(
-                    std::distance(GlobalVar::externalEditors.begin(), added));
-                editorNameBuffer = added->name;
-                saveExternalEditors();
+    void addEditor() {
+        if (GlobalVar::externalEditors.size() >= ExternalEditorConfig::MAX_EDITORS) return;
+        const std::wstring selected = jarkUtils::SelectExecutable(m_hwnd);
+        if (selected.empty()) return;
+        ExternalEditorConfig::Entry entry{ ExternalEditorConfig::defaultName(selected), selected };
+        if (ExternalEditorConfig::add(GlobalVar::externalEditors, entry)) {
+            const auto added = std::find_if(GlobalVar::externalEditors.begin(), GlobalVar::externalEditors.end(),
+                [&](const auto& editor) { return _wcsicmp(editor.path.c_str(), selected.c_str()) == 0; });
+            editorNameCapture = static_cast<std::size_t>(std::distance(GlobalVar::externalEditors.begin(), added));
+            editorNameBuffer = added->name;
+            saveExternalEditors();
+            invalidateLayout();
+        }
+    }
+
+    std::wstring pickTargetFolder(int index) {
+        const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        const bool shouldUninitialize = SUCCEEDED(initialized);
+        IFileOpenDialog* dialog = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))) || !dialog) {
+            if (shouldUninitialize) CoUninitialize();
+            return {};
+        }
+        std::wstring result;
+        DWORD options = 0;
+        if (SUCCEEDED(dialog->GetOptions(&options)))
+            dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM);
+        dialog->SetTitle(index == 1 ? trW(L"选择移动默认文件夹", L"Choose the default move folder", L"選擇移動預設資料夾") :
+            trW(L"选择复制默认文件夹", L"Choose the default copy folder", L"選擇複製預設資料夾"));
+        if (SUCCEEDED(dialog->Show(m_hwnd))) {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(dialog->GetResult(&item)) && item) {
+                PWSTR rawPath = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &rawPath)) && rawPath) { result.assign(rawPath); CoTaskMemFree(rawPath); }
+                item->Release();
             }
         }
-        else if (command.index >= 0 &&
-            command.index < static_cast<int>(GlobalVar::externalEditors.size())) {
-            const std::size_t index = static_cast<std::size_t>(command.index);
-            if (command.kind == SettingCommand::Kind::GeneralEditorRename) {
-                editorNameCapture = index;
-                editorNameBuffer = GlobalVar::externalEditors[index].name;
-            }
-            else if (command.kind == SettingCommand::Kind::GeneralEditorPath) {
-                const std::wstring selected = jarkUtils::SelectExecutable(m_hwnd);
-                if (!selected.empty()) {
-                    GlobalVar::externalEditors[index].path = selected;
-                    saveExternalEditors();
+        dialog->Release();
+        if (shouldUninitialize) CoUninitialize();
+        return result;
+    }
+
+    void editTarget(int index, Target how) {
+        const auto operation = targetOperation(index);
+        if (how == Target::TargetClear) FileTargetConfig::clearActive(GlobalVar::fileTargets, operation);
+        else {
+            std::wstring selected;
+            if (how == Target::TargetPath) {
+                const auto entered = TextInputDialog::show(m_hwnd, FileTargetConfig::activeTarget(GlobalVar::fileTargets, operation),
+                    index == 1 ? trW(L"移动默认文件夹", L"Default move folder", L"移動預設資料夾") : trW(L"复制默认文件夹", L"Default copy folder", L"複製預設資料夾"),
+                    trW(L"完整路径（不存在时自动创建文件夹）：", L"Folder path (created automatically if missing):", L"完整路徑（不存在時自動建立資料夾）："), 32767);
+                if (!entered) return;
+                selected = RenamePolicy::trim(*entered);
+                // 设置的是固定位置，不能把相对路径记成随运行目录变化的目标。
+                if (selected.empty()) return;
+                const std::filesystem::path path(selected);
+                if (!path.is_absolute() || selected.find_first_of(L"\"<>|?*") != std::wstring::npos) {
+                    MessageBoxW(m_hwnd, trW(L"请输入有效的完整文件夹路径。", L"Enter a valid absolute folder path.", L"請輸入有效的完整資料夾路徑。"),
+                        getUIStringW(14), MB_OK | MB_ICONWARNING);
+                    return;
                 }
-            }
-            else if (command.kind == SettingCommand::Kind::GeneralEditorRemove) {
-                GlobalVar::externalEditors.erase(
-                    GlobalVar::externalEditors.begin() + index);
-                editorNameCapture.reset();
-                editorNameBuffer.clear();
-                saveExternalEditors();
-                scrollOffsets[0] = SettingLayout::clampScrollOffset(
-                    contentHeightForTab(0), scrollOffsets[0]);
-            }
+            } else selected = pickTargetFolder(index);
+            if (selected.empty()) return;
+            FileTargetConfig::addTarget(GlobalVar::fileTargets, selected, operation);
         }
+        saveFileTargets();
         isNeedRefreshUI = true;
     }
 
-    template<typename T>
-    void toggle(std::set<T>& values, const T& value) {
-        if (!values.insert(value).second)
-            values.erase(value);
+    // 关联勾选清单每次改动就写回设置结构（旧版只在离开关联页/关窗时写，从外部切页会漏写）。
+    void storeCheckedExtensions() {
+        std::string list;
+        for (const auto& ext : checkedExt) { if (!list.empty()) list += ','; list += ext; }
+        const std::size_t capacity = sizeof(GlobalVar::settingParameter.extCheckedListStr);
+        memset(GlobalVar::settingParameter.extCheckedListStr, 0, capacity);
+        if (!list.empty()) memcpy(GlobalVar::settingParameter.extCheckedListStr, list.data(), std::min(list.size(), capacity - 1));
     }
 
-    FileAssociationResult SetupFileAssociations(const std::vector<std::wstring>& extChecked,
-        const std::vector<std::wstring>& extUnchecked) {
-        FileAssociationManager manager;
-        return manager.ManageFileAssociations(extChecked, extUnchecked);
-    }
-
-    void handleAssociateTab(int x, int y) {
-        const cv::Rect search = toCvRect(SettingLayout::ASSOCIATION_SEARCH);
-        if (isInside(x, y, search)) {
-            associationSearchActive = true;
-            isNeedRefreshUI = true;
-            return;
-        }
-        associationSearchActive = false;
-
-        const auto visible = filteredExtensions();
-        for (int index = 0; index < static_cast<int>(visible.size()); ++index) {
-            const cv::Rect rect = toCvRect(SettingLayout::associationExtensionRect(index));
-            if (isInside(x, y, rect)) {
-                toggle(checkedExt, std::string(visible[index]));
-                isNeedRefreshUI = true;
-                return;
-            }
-        }
-
-        const auto buttons = associationButtonRects();
-        if (isInside(x, y, buttons[0])) {
-            const auto defaults = jarkUtils::splitString(SettingParameter::defaultExtList, ",");
+    void associationButton(int index) {
+        if (index == 0) {
             checkedExt.clear();
-            for (const auto& ext : defaults) {
-                if (!ext.empty())
-                    checkedExt.insert(ext);
-            }
-            isNeedRefreshUI = true;
-        }
-        else if (isInside(x, y, buttons[1])) {
-            checkedExt.insert(allSupportExt.begin(), allSupportExt.end());
-            isNeedRefreshUI = true;
-        }
-        else if (isInside(x, y, buttons[2])) {
-            checkedExt.clear();
-            isNeedRefreshUI = true;
-        }
-        else if (isInside(x, y, buttons[3])) {
-            std::vector<std::wstring> checkedExtW, uncheckedExtW;
-            for (const auto& ext : allSupportExt) {
-                (checkedExt.contains(ext) ? checkedExtW : uncheckedExtW).emplace_back(
-                    jarkUtils::utf8ToWstring(ext));
-            }
-            const auto result = SetupFileAssociations(checkedExtW, uncheckedExtW);
+            for (const auto& ext : jarkUtils::splitString(SettingParameter::defaultExtList, ",")) if (!ext.empty()) checkedExt.insert(ext);
+        } else if (index == 1) checkedExt.insert(allSupportExt.begin(), allSupportExt.end());
+        else if (index == 2) checkedExt.clear();
+        else {
+            std::vector<std::wstring> checkedW, uncheckedW;
+            for (const auto& ext : allSupportExt) (checkedExt.contains(ext) ? checkedW : uncheckedW).emplace_back(jarkUtils::utf8ToWstring(ext));
+            FileAssociationManager manager;
+            const auto result = manager.ManageFileAssociations(checkedW, uncheckedW);
             if (!result.associationSucceeded)
                 MessageBoxW(m_hwnd, getUIStringW(3), getUIStringW(1), MB_OK | MB_ICONERROR);
             else if (result.defaultSelectionRequired) {
@@ -1133,440 +1171,398 @@ private:
                     L"所選格式已登記到開啟方式。\nWindows 10/11 需要您在系統設定中確認預設應用程式。\n\n現在開啟預設應用程式設定嗎？");
                 if (result.thumbnailOperationFailed) message += L"\n\n" + std::wstring(getUIStringW(41));
                 if (MessageBoxW(m_hwnd, message.c_str(), getUIStringW(1), MB_YESNO | MB_ICONINFORMATION) == IDYES) {
-                    const auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(m_hwnd, L"open",
-                        L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOWNORMAL));
+                    const auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(m_hwnd, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOWNORMAL));
                     if (opened <= 32) MessageBoxW(m_hwnd,
                         trW(L"无法打开系统设置，请手动进入 Windows 设置 → 应用 → 默认应用。",
                             L"Could not open Settings. Open Windows Settings > Apps > Default apps manually.",
                             L"無法開啟系統設定，請手動進入 Windows 設定 → 應用程式 → 預設應用程式。"),
                         getUIStringW(1), MB_OK | MB_ICONWARNING);
                 }
-            }
-            else MessageBoxW(m_hwnd, result.thumbnailOperationFailed ? getUIStringW(41) :
+            } else MessageBoxW(m_hwnd, result.thumbnailOperationFailed ? getUIStringW(41) :
                 trW(L"已取消所选文件类型的登记。", L"Selected file types have been unregistered.", L"已取消所選檔案類型的登記。"),
                 getUIStringW(1), MB_OK | (result.thumbnailOperationFailed ? MB_ICONWARNING : MB_ICONINFORMATION));
         }
-    }
-
-    void finishAssociateTab() {
-        std::string checkedList;
-        for (const auto& ext : checkedExt) {
-            if (!checkedList.empty())
-                checkedList += ',';
-            checkedList += ext;
-        }
-        const std::size_t capacity = sizeof(GlobalVar::settingParameter.extCheckedListStr);
-        memset(GlobalVar::settingParameter.extCheckedListStr, 0, capacity);
-        if (!checkedList.empty()) {
-            memcpy(GlobalVar::settingParameter.extCheckedListStr, checkedList.data(),
-                std::min(checkedList.size(), capacity - 1));
-        }
-    }
-
-    void handleAboutTab(int x, int y) {
-        if (isInside(x, y, toCvRect(SettingLayout::ABOUT_PROJECT_BUTTON)))
-            jarkUtils::openUrl(RepositoryLink.data());
-        else if (isInside(x, y, toCvRect(SettingLayout::ABOUT_UPSTREAM_BUTTON)))
-            jarkUtils::openUrl(upstreamRepository.data());
-    }
-
-    void toggleDonateFace() {
-        if (!donateCodesAvailable())
-            return;
-        donateExpanded = !donateExpanded;
+        storeCheckedExtensions();
         isNeedRefreshUI = true;
     }
 
-    void handleShortcutTab(int x, int y) {
-        for (int index = 0; index < 2; ++index) {
-            if (isInside(x, y, toCvRect(SettingLayout::shortcutWheelMode(index)))) {
-                editingReaderWheel = index == 1;
-                shortcutCapture.reset(); isNeedRefreshUI = true; return;
+    void activate(const Hit& hit) {
+        if (editorNameCapture && !(hit.target == Target::EditorName && hit.a == static_cast<int>(*editorNameCapture))) commitEditorName();
+        if (hit.target != Target::Search && hit.target != Target::SearchClear && hit.target != Target::Result) setSearchFocus(false);
+        if (hit.target != Target::AssocFilter) associationFocused = false;
+        if (hit.target != Target::KeyCap) shortcutCapture.reset();
+        if (hit.target != Target::Slider) sliderFocused = -1;
+        const auto l = currentLayout();
+        switch (hit.target) {
+        case Target::Search: setSearchFocus(true); break;
+        case Target::SearchClear: searchText.clear(); updateSearchResults(); setSearchFocus(true); break;
+        case Target::Nav: scrollTarget = SettingsPage::scrollTargetFor(l, static_cast<Section>(hit.a)); break;
+        case Target::Result: if (hit.a < static_cast<int>(searchResults.size())) { searchSelection = hit.a; jumpTo(searchResults[hit.a].first); } break;
+        case Target::Done: PostMessageW(m_hwnd, WM_CLOSE, 0, 0); break;
+        case Target::OptionRow: {
+            const int legacy = SettingsPage::OPTION_ROWS[hit.a].legacy;
+            applyOption(legacy, optionValue(legacy) ? 0 : 1);
+            break;
+        }
+        case Target::Segment: applyOption(SettingsPage::OPTION_ROWS[hit.a].legacy, hit.b); break;
+        case Target::EditorAdd: addEditor(); break;
+        case Target::EditorName:
+            editorNameCapture = static_cast<std::size_t>(hit.a);
+            editorNameBuffer = GlobalVar::externalEditors[hit.a].name;
+            break;
+        case Target::EditorPath: {
+            const std::wstring selected = jarkUtils::SelectExecutable(m_hwnd);
+            if (!selected.empty()) { GlobalVar::externalEditors[hit.a].path = selected; saveExternalEditors(); }
+            break;
+        }
+        case Target::EditorRemove:
+            GlobalVar::externalEditors.erase(GlobalVar::externalEditors.begin() + hit.a);
+            editorNameCapture.reset(); editorNameBuffer.clear();
+            saveExternalEditors(); invalidateLayout();
+            break;
+        case Target::TargetPath: case Target::TargetChoose: case Target::TargetClear: editTarget(hit.a, hit.target); break;
+        case Target::AssocFilter: associationFocused = true; break;
+        case Target::AssocTag: {
+            const auto visible = filteredExtensions();
+            if (hit.a < static_cast<int>(visible.size())) {
+                const std::string ext(visible[hit.a]);
+                if (!checkedExt.insert(ext).second) checkedExt.erase(ext);
+                storeCheckedExtensions();
             }
+            break;
         }
-        for (int index = 0; index < 4; ++index) {
-            const cv::Rect row = toCvRect(SettingLayout::shortcutWheelRow(index));
-            if (!isInside(x, y, row))
-                continue;
-            const auto current = editingReaderWheel ? ShortcutConfig::getReaderWheelAction(
-                GlobalVar::settingParameter.reserve, index) : ShortcutConfig::getWheelAction(
-                    GlobalVar::settingParameter.reserve, index);
-            const auto next = static_cast<ShortcutConfig::WheelAction>(
-                (static_cast<uint32_t>(current) + 1) %
-                static_cast<uint32_t>(ShortcutConfig::WheelAction::Count));
-            if (editingReaderWheel) ShortcutConfig::setReaderWheelAction(GlobalVar::settingParameter.reserve, index, next);
-            else ShortcutConfig::setWheelAction(GlobalVar::settingParameter.reserve, index, next);
-            shortcutCapture.reset();
+        case Target::AssocButton: associationButton(hit.a); break;
+        case Target::WheelMode: editingReaderWheel = hit.b == 1; break;
+        case Target::WheelSegment: {
+            const auto action = static_cast<ShortcutConfig::WheelAction>(hit.b);
+            if (editingReaderWheel) ShortcutConfig::setReaderWheelAction(GlobalVar::settingParameter.reserve, hit.a, action);
+            else ShortcutConfig::setWheelAction(GlobalVar::settingParameter.reserve, hit.a, action);
+            break;
+        }
+        case Target::KeyReset: ShortcutConfig::reset(GlobalVar::settingParameter.reserve, std::size(GlobalVar::settingParameter.reserve)); break;
+        case Target::KeyCap: shortcutCapture = shortcutItems[hit.a].action; break;
+        case Target::KeyClear: ShortcutConfig::setBinding(GlobalVar::settingParameter.reserve, shortcutItems[hit.a].action, 0); break;
+        case Target::AboutButton: jarkUtils::openUrl(hit.a == 0 ? RepositoryLink.data() : upstreamRepository.data()); break;
+        case Target::DonateToggle: if (donateCodesAvailable()) donateExpanded = !donateExpanded; break;
+        default: break;
+        }
+        isNeedRefreshUI = true;
+    }
+
+    // ---- 窗口消息 ------------------------------------------------------------
+    void onPaint(HDC hdc) override { if (!winCanvas.empty()) blitMat(hdc, winCanvas); }
+
+    void setSliderFromMouse(int optionIndex) {
+        const auto l = currentLayout();
+        if (const auto* item = findOption(l, optionIndex)) {
+            const auto& row = SettingsPage::OPTION_ROWS[optionIndex];
+            applyOption(row.legacy, SettingsPage::sliderLevelAt(SettingsPage::sliderTrack(item->rect), row.options, m_x));
+        }
+    }
+
+    void onLButtonDown() override {
+        const auto hit = hitTest(m_x, m_y);
+        pressed = hit;
+        if (hit.target == Target::Thumb) {
+            const auto l = currentLayout();
+            thumbDragging = true; thumbGrab = m_y - SettingsPage::thumbY(l, scrollPx());
+            SetCapture(m_hwnd);
+        } else if (hit.target == Target::Track) {
+            const auto l = currentLayout();
+            const int page = SettingsPage::VIEW_HEIGHT - 48;
+            scrollTarget = SettingsPage::clampScroll(l, scrollPx() + (m_y < SettingsPage::thumbY(l, scrollPx()) ? -page : page));
+        } else if (hit.target == Target::Slider) {
+            sliderDragging = hit.a; sliderFocused = hit.a;
+            SetCapture(m_hwnd);
+            setSliderFromMouse(hit.a);
+        }
+        isNeedRefreshUI = true;
+    }
+
+    void onMouseMove(WPARAM flags) override {
+        if (thumbDragging) {
+            if (!(flags & MK_LBUTTON)) { endDrags(); return; }
+            const auto l = currentLayout();
+            scrollTarget = scroll = SettingsPage::scrollForThumb(l, m_y - thumbGrab);
             isNeedRefreshUI = true;
             return;
         }
-        if (isInside(x, y, toCvRect(SettingLayout::SHORTCUT_RESET_BUTTON))) {
-            ShortcutConfig::reset(GlobalVar::settingParameter.reserve,
-                std::size(GlobalVar::settingParameter.reserve));
-            shortcutCapture.reset();
-            isNeedRefreshUI = true;
+        if (sliderDragging >= 0) { if (flags & MK_LBUTTON) setSliderFromMouse(sliderDragging); else endDrags(); return; }
+        const auto hit = hitTest(m_x, m_y);
+        if (!(hit == hover)) { hover = hit; isNeedRefreshUI = true; }
+    }
+
+    void endDrags() {
+        thumbDragging = false; sliderDragging = -1;
+        if (GetCapture() == m_hwnd) ReleaseCapture();
+        isNeedRefreshUI = true;
+    }
+
+    void onLButtonUp() override {
+        if (thumbDragging || sliderDragging >= 0) { endDrags(); pressed = {}; return; }
+        const auto hit = hitTest(m_x, m_y);
+        const auto down = pressed;
+        pressed = {};
+        // 和按下时是同一个目标才算一次点击：按住拖到别处松开不触发
+        if (hit == down && hit.target != Target::Thumb && hit.target != Target::Track && hit.target != Target::Slider) activate(hit);
+        else if (hit.target == Target::None) activate(hit);
+        isNeedRefreshUI = true;
+    }
+
+    void onMouseLeave() override { hover = {}; isNeedRefreshUI = true; }
+    void onCaptureLost() override { thumbDragging = false; sliderDragging = -1; isNeedRefreshUI = true; }
+    void onFocusLost() override { endDrags(); }
+
+    void onMouseWheel(int delta) override {
+        if (m_x < SettingsPage::SIDEBAR) return;
+        const auto l = currentLayout();
+        scrollTarget = SettingsPage::clampScroll(l, static_cast<int>(std::lround(scrollTarget)) - delta * SettingsPage::WHEEL_STEP / WHEEL_DELTA);
+        if (delta != 0 && std::abs(delta) < WHEEL_DELTA) scrollTarget = SettingsPage::clampScroll(l, static_cast<int>(std::lround(scrollTarget)) - (delta > 0 ? 1 : -1));
+        sliderFocused = -1;
+        // 鼠标没动、内容在底下滚走了，悬停目标也要跟着换
+        hover = hitTest(m_x, m_y);
+        isNeedRefreshUI = true;
+    }
+
+    void recordShortcut(WPARAM key) {
+        if (ShortcutConfig::isModifierKey(static_cast<uint32_t>(key))) { isNeedRefreshUI = true; return; }
+        uint32_t modifiers = 0;
+        if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) modifiers |= ShortcutConfig::MODIFIER_CONTROL;
+        if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) modifiers |= ShortcutConfig::MODIFIER_SHIFT;
+        if ((GetKeyState(VK_MENU) & 0x8000) != 0) modifiers |= ShortcutConfig::MODIFIER_ALT;
+        if (ContextMenuPolicy::isFixedMenuKey(static_cast<uint32_t>(key), (modifiers & ShortcutConfig::MODIFIER_CONTROL) != 0,
+            (modifiers & ShortcutConfig::MODIFIER_SHIFT) != 0, (modifiers & ShortcutConfig::MODIFIER_ALT) != 0)) {
+            MessageBoxW(m_hwnd, trW(L"Shift + F10 是固定菜单快捷键，请选择其他组合。", L"Shift + F10 opens the menu. Choose another shortcut.",
+                L"Shift + F10 是固定選單快速鍵，請選擇其他組合。"), getUIStringW(39), MB_OK | MB_ICONINFORMATION);
             return;
         }
-        for (int index = 0; index < static_cast<int>(shortcutItems.size()); ++index) {
-            // 清空按钮在行内，先判它
-            if (isInside(x, y, toCvRect(SettingLayout::shortcutClearButton(index)))) {
-                ShortcutConfig::setBinding(GlobalVar::settingParameter.reserve,
-                    shortcutItems[index].action, 0);
-                shortcutCapture.reset();
-                isNeedRefreshUI = true;
-                return;
-            }
-            if (!isInside(x, y, toCvRect(SettingLayout::shortcutKeyboardRow(index))))
-                continue;
-            shortcutCapture = shortcutItems[index].action;
-            isNeedRefreshUI = true;
-            return;
-        }
+        // Esc 和退格也要能录：「关闭图片」的默认键就是 Esc。取消录制是点别处，清空是点 ×。
+        ShortcutConfig::setBinding(GlobalVar::settingParameter.reserve, *shortcutCapture,
+            ShortcutConfig::binding(static_cast<uint16_t>(key), modifiers));
         shortcutCapture.reset();
         isNeedRefreshUI = true;
     }
 
-    void cancelScroll() {
-        scrollGesture.cancel();
-        if (GetCapture() == m_hwnd) ReleaseCapture();
-        isNeedRefreshUI = true;
-    }
-
-    void onPaint(HDC hdc) override {
-        if (!winCanvas.empty())
-            blitMat(hdc, winCanvas);
-    }
-
-    void cancelSlider() {
-        activeSlider = -1;
-        if (GetCapture() == m_hwnd) ReleaseCapture();
-    }
-
-    void updateSlider(int index) {
-        auto& control = generalTabRadioList[index];
-        *control.valuePtr = SensitivitySliderLayout::levelAt(SettingLayout::GENERAL_RADIOS[index], m_x);
-        isNeedRefreshUI = true;
-    }
-
-    void onLButtonDown() override {
-        scrollGesture.release();
-        const int height = contentHeightForTab(curTabIdx);
-        if (SettingCommand::contains(SettingLayout::SCROLLBAR_HIT, m_x, m_y) &&
-            SettingLayout::maxScrollOffset(height) > 0) {
-            cancelSlider(); focusedSlider = -1;
-            scrollOffsets[curTabIdx] = scrollGesture.begin(curTabIdx, height,
-                scrollOffsets[curTabIdx], m_y);
-            if (scrollGesture.dragging) SetCapture(m_hwnd);
-            isNeedRefreshUI = true;
-            return;
-        }
-        const auto command = SettingCommand::resolve(curTabIdx, m_x, m_y, scrollOffsets[curTabIdx]);
-        if (curTabIdx == 0 && command.kind == SettingCommand::Kind::GeneralSlider) {
-            focusedSlider = command.index;
-            SetCapture(m_hwnd);
-            activeSlider = command.index;
-            updateSlider(activeSlider);
-        } else focusedSlider = -1;
-    }
-
-    void onMouseMove(WPARAM flags) override {
-        const bool hover = SettingLayout::maxScrollOffset(contentHeightForTab(curTabIdx)) > 0 &&
-            SettingCommand::contains(SettingLayout::SCROLLBAR_HIT, m_x, m_y);
-        if (hover != scrollHovered) { scrollHovered = hover; isNeedRefreshUI = true; }
-        if (scrollGesture.dragging) {
-            if (!(flags & MK_LBUTTON) || scrollGesture.tab != curTabIdx) cancelScroll();
-            else { scrollOffsets[curTabIdx] = scrollGesture.move(m_y); isNeedRefreshUI = true; }
-            return;
-        }
-        if (activeSlider >= 0 && (flags & MK_LBUTTON)) updateSlider(activeSlider);
-    }
-
-    void onMouseLeave() override { scrollHovered = false; isNeedRefreshUI = true; }
-    void onCaptureLost() override { activeSlider = -1; scrollGesture.cancel(); isNeedRefreshUI = true; }
-    void onFocusLost() override { cancelScroll(); cancelSlider(); focusedSlider = -1; }
-
-    void onLButtonUp() override {
-        if (scrollGesture.held) {
-            if (scrollGesture.dragging && scrollGesture.tab == curTabIdx)
-                scrollOffsets[curTabIdx] = scrollGesture.move(m_y);
-            scrollGesture.release();
-            if (GetCapture() == m_hwnd) ReleaseCapture();
-            isNeedRefreshUI = true;
-            return;
-        }
-        if (activeSlider >= 0) { updateSlider(activeSlider); cancelSlider(); return; }
-        const auto visibleExtensionCount = curTabIdx == 1 ?
-            static_cast<int>(filteredExtensions().size()) : 0;
-        const auto command = SettingCommand::resolve(curTabIdx, m_x, m_y,
-            scrollOffsets[curTabIdx], visibleExtensionCount,
-            curTabIdx == 1 ? associationButtonsY() : 0,
-            static_cast<int>(GlobalVar::externalEditors.size()),
-            donateExpanded);
-
-        if (editorNameCapture &&
-            !(command.kind == SettingCommand::Kind::GeneralEditorRename &&
-                command.index == static_cast<int>(*editorNameCapture))) {
-            commitEditorName();
-        }
-
-        if (command.kind == SettingCommand::Kind::Tab) {
-            const int newTab = command.index;
-            if (newTab != curTabIdx) {
-                if (curTabIdx == 1)
-                    finishAssociateTab();
-                curTabIdx = newTab;
-                associationSearchActive = false;
-                shortcutCapture.reset();
-                isNeedRefreshUI = true;
-            }
-            return;
-        }
-
-        if (command.kind == SettingCommand::Kind::Scrollbar) {
-            return;
-        }
-
-        const int contentX = m_x;
-        const int contentY = m_y - tabHeight + scrollOffsets[curTabIdx];
-        switch (command.kind) {
-        case SettingCommand::Kind::GeneralSlider:
-            // 只接受从按下开始并持有捕获的滑杆手势；失焦／捕获丢失后的释放不能再改值。
-            break;
-        case SettingCommand::Kind::GeneralToggle:
-        case SettingCommand::Kind::GeneralRadioOption:
-            handleGeneralTab(contentX, contentY);
-            break;
-        case SettingCommand::Kind::GeneralEditorAdd:
-        case SettingCommand::Kind::GeneralEditorRename:
-        case SettingCommand::Kind::GeneralEditorPath:
-        case SettingCommand::Kind::GeneralEditorRemove:
-            handleExternalEditor(command);
-            break;
-        case SettingCommand::Kind::AssociationSearch:
-        case SettingCommand::Kind::AssociationExtension:
-        case SettingCommand::Kind::AssociationDefaults:
-        case SettingCommand::Kind::AssociationAll:
-        case SettingCommand::Kind::AssociationNone:
-        case SettingCommand::Kind::AssociationApply:
-            handleAssociateTab(contentX, contentY);
-            break;
-        case SettingCommand::Kind::ShortcutTargetEdit:
-        case SettingCommand::Kind::ShortcutTargetChoose:
-        case SettingCommand::Kind::ShortcutTargetClear:
-            handleShortcutTarget(command);
-            break;
-        case SettingCommand::Kind::ShortcutWheel:
-        case SettingCommand::Kind::ShortcutWheelMode:
-        case SettingCommand::Kind::ShortcutReset:
-        case SettingCommand::Kind::ShortcutBinding:
-        case SettingCommand::Kind::ShortcutClear:
-            handleShortcutTab(contentX, contentY);
-            break;
-        case SettingCommand::Kind::AboutProject:
-        case SettingCommand::Kind::AboutUpstream:
-            handleAboutTab(contentX, contentY);
-            break;
-        case SettingCommand::Kind::AboutDonateToggle:
-            toggleDonateFace();
-            break;
-        default:
-            break;
-        }
-    }
-
-    void onMouseWheel(int delta) override {
-        cancelScroll();
-        cancelSlider(); focusedSlider = -1;
-        const int contentHeight = contentHeightForTab(curTabIdx);
-        if (SettingLayout::maxScrollOffset(contentHeight) == 0)
-            return;
-        scrollOffsets[curTabIdx] = SettingLayout::clampScrollOffset(contentHeight,
-            scrollOffsets[curTabIdx] - (delta > 0 ? 72 : -72));
-        isNeedRefreshUI = true;
-    }
-
     void onKeyDown(WPARAM key) override {
-        if (curTabIdx == 0 && focusedSlider >= 0) {
-            auto& control = generalTabRadioList[focusedSlider];
-            int level = static_cast<int>(*control.valuePtr);
+        if (shortcutCapture) { recordShortcut(key); return; }
+        const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        if (ctrl && key == 'F') { setSearchFocus(true); return; }
+        if (sliderFocused >= 0) {
+            const auto& row = SettingsPage::OPTION_ROWS[sliderFocused];
+            int level = optionValue(row.legacy);
             if (key == VK_LEFT || key == VK_DOWN) --level;
             else if (key == VK_RIGHT || key == VK_UP) ++level;
             else if (key == VK_HOME) level = 0;
-            else if (key == VK_END) level = control.sliderLevels - 1;
-            else { cancelSlider(); focusedSlider = -1; return; }
-            *control.valuePtr = std::clamp(level, 0, control.sliderLevels - 1);
-            isNeedRefreshUI = true;
+            else if (key == VK_END) level = row.options - 1;
+            else { sliderFocused = -1; isNeedRefreshUI = true; }
+            if (sliderFocused >= 0) { applyOption(row.legacy, std::clamp(level, 0, row.options - 1)); return; }
+        }
+        if (editorNameCapture) {
+            if (key == VK_ESCAPE) { editorNameCapture.reset(); editorNameBuffer.clear(); isNeedRefreshUI = true; return; }
+            if (key == VK_RETURN) { commitEditorName(); return; }
             return;
         }
-        if (curTabIdx == 0 && editorNameCapture) {
+        if (searchFocused) {
+            const int n = static_cast<int>(searchResults.size());
             if (key == VK_ESCAPE) {
-                editorNameCapture.reset();
-                editorNameBuffer.clear();
-                isNeedRefreshUI = true;
-                return;
+                if (!searchText.empty()) { searchText.clear(); updateSearchResults(); }
+                else setSearchFocus(false);
+                isNeedRefreshUI = true; return;
             }
-            if (key == VK_RETURN) {
-                commitEditorName();
-                return;
-            }
-        }
-        if (curTabIdx == 2 && shortcutCapture) {
-            // Esc 和退格也要能录进去：「关闭图片」的默认键就是 Esc。
-            // 取消录制改为点别处，清空快捷键改为点行尾的 ×，都不再占用按键。
-            if (ShortcutConfig::isModifierKey(static_cast<uint32_t>(key))) {
-                isNeedRefreshUI = true;   // 把正按住的修饰键回显到格子里
-                return;
-            }
-            uint32_t modifiers = 0;
-            if ((GetKeyState(VK_CONTROL) & 0x8000) != 0)
-                modifiers |= ShortcutConfig::MODIFIER_CONTROL;
-            if ((GetKeyState(VK_SHIFT) & 0x8000) != 0)
-                modifiers |= ShortcutConfig::MODIFIER_SHIFT;
-            if ((GetKeyState(VK_MENU) & 0x8000) != 0)
-                modifiers |= ShortcutConfig::MODIFIER_ALT;
-            if (ContextMenuPolicy::isFixedMenuKey(static_cast<uint32_t>(key),
-                (modifiers & ShortcutConfig::MODIFIER_CONTROL) != 0,
-                (modifiers & ShortcutConfig::MODIFIER_SHIFT) != 0,
-                (modifiers & ShortcutConfig::MODIFIER_ALT) != 0)) {
-                MessageBoxW(m_hwnd,
-                    trW(L"Shift + F10 是固定菜单快捷键，请选择其他组合。",
-                        L"Shift + F10 opens the menu. Choose another shortcut.",
-                        L"Shift + F10 是固定選單快速鍵，請選擇其他組合。"),
-                    getUIStringW(39), MB_OK | MB_ICONINFORMATION);
-                return;
-            }
-            ShortcutConfig::setBinding(GlobalVar::settingParameter.reserve,
-                *shortcutCapture,
-                ShortcutConfig::binding(static_cast<uint16_t>(key), modifiers));
-            shortcutCapture.reset();
-            isNeedRefreshUI = true;
+            if (key == VK_DOWN && n) { searchSelection = (searchSelection + 1) % n; isNeedRefreshUI = true; return; }
+            if (key == VK_UP && n) { searchSelection = (searchSelection + n - 1) % n; isNeedRefreshUI = true; return; }
+            if (key == VK_RETURN && n) { jumpTo(searchResults[searchSelection].first); return; }
             return;
         }
-        if (key == VK_ESCAPE) {
-            lastCloseReason = 1;
-            PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+        if (associationFocused) {
+            if (key == VK_ESCAPE || key == VK_RETURN) { associationFocused = false; isNeedRefreshUI = true; }
+            return;
         }
-        else if (key == VK_TAB) {
-            if (curTabIdx == 1)
-                finishAssociateTab();
-            curTabIdx = (curTabIdx + 1) % 4;
-            associationSearchActive = false;
-            shortcutCapture.reset();
-            isNeedRefreshUI = true;
+        const auto l = currentLayout();
+        const int current = static_cast<int>(std::lround(scrollTarget));
+        switch (key) {
+        case VK_ESCAPE: lastCloseReason = 1; PostMessageW(m_hwnd, WM_CLOSE, 0, 0); return;
+        case VK_PRIOR: scrollTarget = SettingsPage::clampScroll(l, current - (SettingsPage::VIEW_HEIGHT - 48)); break;
+        case VK_NEXT: scrollTarget = SettingsPage::clampScroll(l, current + (SettingsPage::VIEW_HEIGHT - 48)); break;
+        case VK_HOME: scrollTarget = 0; break;
+        case VK_END: scrollTarget = SettingsPage::maxScroll(l); break;
+        case VK_UP: scrollTarget = SettingsPage::clampScroll(l, current - SettingsPage::WHEEL_STEP); break;
+        case VK_DOWN: scrollTarget = SettingsPage::clampScroll(l, current + SettingsPage::WHEEL_STEP); break;
+        case VK_TAB: {
+            const int next = (static_cast<int>(SettingsPage::activeSection(l, scrollPx())) + ((GetKeyState(VK_SHIFT) & 0x8000) ? SettingsPage::SECTION_COUNT - 1 : 1)) % SettingsPage::SECTION_COUNT;
+            scrollTarget = SettingsPage::scrollTargetFor(l, static_cast<Section>(next));
+            break;
         }
+        default: return;
+        }
+        isNeedRefreshUI = true;
     }
 
     bool onSysKeyDown(WPARAM key) override {
-        // Alt 组合键走的是 WM_SYSKEYDOWN，不收下就永远录不到带 Alt 的快捷键。
-        // 只在录制时收，且 Alt+F4 始终交还系统——录快捷键时也得能关掉窗口。
-        if (curTabIdx != 2 || !shortcutCapture)
-            return false;
-        if (key == VK_F4 && (GetKeyState(VK_MENU) & 0x8000) != 0)
-            return false;
+        // Alt 组合键走 WM_SYSKEYDOWN：只在录制时收下，Alt+F4 始终交还系统。
+        if (!shortcutCapture) return false;
+        if (key == VK_F4 && (GetKeyState(VK_MENU) & 0x8000) != 0) return false;
         onKeyDown(key);
         return true;
     }
 
     void onChar(WPARAM character) override {
-        if (curTabIdx == 0 && editorNameCapture) {
+        if (editorNameCapture) {
+            if (character == 8) { if (!editorNameBuffer.empty()) editorNameBuffer.pop_back(); }
+            else if (character >= 32 && editorNameBuffer.size() < 80) editorNameBuffer.push_back(static_cast<wchar_t>(character));
+            else return;
+            isNeedRefreshUI = true; return;
+        }
+        if (searchFocused) {
             if (character == 8) {
-                if (!editorNameBuffer.empty())
-                    editorNameBuffer.pop_back();
-            }
-            else if (character == 13 || character == 27) {
-                return;
-            }
-            else if (character >= 32 && editorNameBuffer.size() < 80) {
-                editorNameBuffer.push_back(static_cast<wchar_t>(character));
-            }
-            else {
-                return;
-            }
+                // 按 UTF-8 字符删，不是按字节删
+                while (!searchText.empty() && (static_cast<unsigned char>(searchText.back()) & 0xC0) == 0x80) searchText.pop_back();
+                if (!searchText.empty()) searchText.pop_back();
+            } else if (character >= 32 && character != 127 && searchText.size() < 64) {
+                searchText += jarkUtils::wstringToUtf8(std::wstring(1, static_cast<wchar_t>(character)));
+            } else return;
+            searchSelection = 0;
+            updateSearchResults();
+            isNeedRefreshUI = true; return;
+        }
+        if (associationFocused) {
+            if (character == 8) { if (!associationFilter.empty()) associationFilter.pop_back(); }
+            else if (character < 128 && (std::isalnum(static_cast<unsigned char>(character)) || character == '.'))
+                associationFilter.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(character))));
+            else return;
+            invalidateLayout();
             isNeedRefreshUI = true;
-            return;
         }
-        if (curTabIdx != 1 || !associationSearchActive)
-            return;
-        if (character == 8) {
-            if (!associationFilter.empty())
-                associationFilter.pop_back();
-        }
-        else if (character < 128 && (std::isalnum(static_cast<unsigned char>(character)) ||
-            character == '.')) {
-            associationFilter.push_back(static_cast<char>(
-                std::tolower(static_cast<unsigned char>(character))));
-        }
-        else {
-            return;
-        }
-        scrollOffsets[1] = 0;
-        isNeedRefreshUI = true;
     }
 
     void onRButtonUp() override {
-        if (GlobalVar::settingParameter.rightClickAction == 1) {
-            lastCloseReason = 2;
-            PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
-        }
+        if (GlobalVar::settingParameter.rightClickAction == 1) { lastCloseReason = 2; PostMessageW(m_hwnd, WM_CLOSE, 0, 0); }
     }
 
     void rebuildCanvasForDpi() {
-        winCanvas = cv::Mat(S(winHeight), S(winWidth), CV_8UC4,
-            jarkUtils::to_cv_scalar(theme().BG_DEEP));
+        winCanvas = cv::Mat(S(SettingsPage::HEIGHT), S(SettingsPage::WIDTH), CV_8UC4, jarkUtils::to_cv_scalar(theme().page));
+        iconCache.clear();
+        invalidateLayout();
+    }
+    void onDpiChanged() override { endDrags(); rebuildCanvasForDpi(); }
+
+public:
+    // 窗口测试定位控件（docs/设置界面重构设计.md 第 6 节）：wParam 低 16 位 = 目标种类，高 16 位 = 序号，
+    // lParam = 选项。先把目标滚到可见，返回其中心的客户区物理坐标 MAKELONG(x, y)；找不到返回 -1，
+    // 开关类已经是要的值时返回 -2（测试据此不点）。
+    static constexpr UINT WM_SETTINGS_LOCATE = WM_APP + 0x51;
+    enum class LocateKind : int {
+        LegacyRadio = 1, LegacyCheckbox = 2, Nav = 3, KeyCap = 4, KeyClear = 5, WheelSegment = 6, WheelMode = 7, KeyReset = 8,
+        TargetPath = 9, TargetChoose = 10, TargetClear = 11, AssocButton = 12, AssocTag = 13, AssocFilter = 14,
+        EditorAdd = 15, EditorName = 16, EditorPath = 17, EditorRemove = 18, AboutButton = 19, DonateToggle = 20,
+        Search = 21, Done = 22,
+    };
+private:
+    LRESULT locate(int kind, int index, int option) {
+        Hit hit{};
+        switch (static_cast<LocateKind>(kind)) {
+        case LocateKind::LegacyRadio: case LocateKind::LegacyCheckbox: {
+            int legacy = kind == static_cast<int>(LocateKind::LegacyRadio) ? index : SettingsPage::CHECKBOX + index;
+            // 旧复选框 4（优先 1:1）已并入「默认缩放规则」：勾上 = 实际大小，取消 = 图片适应窗口。
+            if (legacy == SettingsPage::CHECKBOX + 4) { legacy = 13; option = option ? 1 : 0; }
+            const int row = SettingsPage::optionRowIndex(legacy);
+            if (row < 0) return -1;
+            const auto& def = SettingsPage::OPTION_ROWS[row];
+            if (def.kind == SettingsPage::Kind::Toggle) {
+                if ((optionValue(legacy) != 0) == (option != 0)) return -2;
+                hit = { Target::OptionRow, row };
+            } else hit = { def.kind == SettingsPage::Kind::Slider ? Target::Slider : Target::Segment, row, option };
+            break;
+        }
+        case LocateKind::Nav: hit = { Target::Nav, index }; break;
+        case LocateKind::KeyCap: hit = { Target::KeyCap, index }; break;
+        case LocateKind::KeyClear: hit = { Target::KeyClear, index }; break;
+        case LocateKind::WheelSegment: hit = { Target::WheelSegment, index, option }; break;
+        case LocateKind::WheelMode: hit = { Target::WheelMode, 0, index }; break;
+        case LocateKind::KeyReset: hit = { Target::KeyReset }; break;
+        case LocateKind::TargetPath: hit = { Target::TargetPath, index }; break;
+        case LocateKind::TargetChoose: hit = { Target::TargetChoose, index }; break;
+        case LocateKind::TargetClear: hit = { Target::TargetClear, index }; break;
+        case LocateKind::AssocButton: hit = { Target::AssocButton, index }; break;
+        case LocateKind::AssocTag: hit = { Target::AssocTag, index }; break;
+        case LocateKind::AssocFilter: hit = { Target::AssocFilter }; break;
+        case LocateKind::EditorAdd: hit = { Target::EditorAdd }; break;
+        case LocateKind::EditorName: hit = { Target::EditorName, index }; break;
+        case LocateKind::EditorPath: hit = { Target::EditorPath, index }; break;
+        case LocateKind::EditorRemove: hit = { Target::EditorRemove, index }; break;
+        case LocateKind::AboutButton: hit = { Target::AboutButton, index }; break;
+        case LocateKind::DonateToggle: hit = { Target::DonateToggle }; break;
+        case LocateKind::Search: hit = { Target::Search }; break;
+        case LocateKind::Done: hit = { Target::Done }; break;
+        default: return -1;
+        }
+        const auto rect = targetRect(hit);
+        if (!rect) return -1;
+        Page r = *rect;
+        const bool fixed = hit.target == Target::Search || hit.target == Target::Nav || hit.target == Target::Done;
+        if (!fixed) {
+            const auto l = currentLayout();
+            const int target = SettingsPage::scrollToReveal(l, scrollPx(), r);
+            scroll = scrollTarget = target;
+            r.y -= target;
+        }
+        isNeedRefreshUI = true;
+        return MAKELONG(S(r.centerX()), S(r.centerY()));
     }
 
-    // 拖到另一块缩放不同的显示器时，窗口尺寸已按新 DPI 调整，画布也要跟着重建，
-    // 否则内容只会占满旧尺寸那一块，右侧和下方露出空白。
-    void onDpiChanged() override {
-        cancelScroll(); cancelSlider();
-        rebuildCanvasForDpi();
-        textDrawer.setSize(uiFontPixelSize());
+    LRESULT onCustomMessage(UINT message, WPARAM wParam, LPARAM lParam) override {
+        if (message == WM_SETTINGS_LOCATE)
+            return locate(static_cast<int>(LOWORD(wParam)), static_cast<int>(HIWORD(wParam)), static_cast<int>(lParam));
+        return MatWindow::onCustomMessage(message, wParam, lParam);
+    }
+
+    void Init(int tabIdx = 0) {
+        curTabIdx = std::clamp(tabIdx, 0, 3);
+        appliedEntry = -1;
+        if (allSupportExt.empty()) {
+            std::set<wstring> allW;
+            allW.insert(ImageDatabase::supportExt.begin(), ImageDatabase::supportExt.end());
+            allW.insert(ImageDatabase::supportRaw.begin(), ImageDatabase::supportRaw.end());
+            for (const auto& ext : allW) allSupportExt.emplace_back(jarkUtils::wstringToUtf8(ext));
+        }
+        checkedExt.clear();
+        for (const auto& ext : jarkUtils::splitString(GlobalVar::settingParameter.extCheckedListStr, ",")) if (!ext.empty()) checkedExt.insert(ext);
+        winCanvas = cv::Mat(SettingsPage::HEIGHT, SettingsPage::WIDTH, CV_8UC4, jarkUtils::to_cv_scalar(theme().page));
+        rebuildSearch();
     }
 
     void windowsMainLoop(HWND placementWindow) {
         lastCloseReason = 0;
-        if (!createWindow(winWidth, winHeight, windowsClassName, getUIStringW(39), placementWindow)) {
+        if (!createWindow(SettingsPage::WIDTH, SettingsPage::HEIGHT, windowsClassName, getUIStringW(39), placementWindow)) {
             ++createFailures;
             lastCreateError = GetLastError();
             return;
         }
         hwnd = m_hwnd;
         const auto shownAt = std::chrono::steady_clock::now();
-        // 建好窗口才知道所在显示器的 DPI。画布按物理像素重建，MatWindow 贴图时源和
-        // 目标尺寸一致就是 1:1 拷贝，不会再经过拉伸。
         rebuildCanvasForDpi();
         runMessageLoop();
-        lastLifetimeMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - shownAt).count());
-        if (editorNameCapture)
-            commitEditorName();
-        if (curTabIdx == 1)
-            finishAssociateTab();
+        lastLifetimeMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - shownAt).count());
+        if (editorNameCapture) commitEditorName();
+        storeCheckedExtensions();
     }
 
     static void persistSettings() {
-        if (GlobalVar::settingPath.empty())
-            return;
-        memcpy(GlobalVar::settingParameter.header, GlobalVar::settingHeader.data(),
-            GlobalVar::settingHeader.length());
-        // 只改前 4096 字节，不能用 wb 截断：复制/移动目标、外部编辑器和旋转记录
-        // 都在同一文件的文本尾部。设置窗口里刚选完目标再关闭，尤其会立刻走到这里。
+        if (GlobalVar::settingPath.empty()) return;
+        memcpy(GlobalVar::settingParameter.header, GlobalVar::settingHeader.data(), GlobalVar::settingHeader.length());
+        // 只改前 4096 字节，不能用 wb 截断：复制/移动目标、外部编辑器和旋转记录都在同一文件的文本尾部。
         FILE* file = _wfopen(GlobalVar::settingPath.c_str(), L"r+b");
-        if (!file)
-            file = _wfopen(GlobalVar::settingPath.c_str(), L"w+b");
-        if (file) {
-            fwrite(&GlobalVar::settingParameter, 1, sizeof(SettingParameter), file);
-            fclose(file);
-        }
-        ExternalEditorConfig::save(GlobalVar::externalEditorsPath,
-            GlobalVar::externalEditors);
+        if (!file) file = _wfopen(GlobalVar::settingPath.c_str(), L"w+b");
+        if (file) { fwrite(&GlobalVar::settingParameter, 1, sizeof(SettingParameter), file); fclose(file); }
+        ExternalEditorConfig::save(GlobalVar::externalEditorsPath, GlobalVar::externalEditors);
     }
 
     struct Offscreen {};
     explicit Setting(Offscreen) { Init(0); }
 
 public:
-    // 同一绘制入口离屏验证，不建窗口、不加载或保存用户配置。
+    // 离屏自检：用生产绘制入口按 DPI × 主题 × 语言 × 每个分类渲染，核对骨架像素并存 PNG 供目视检查。
+    // 不建窗口、不读写用户配置。
     static bool layoutSelfTest(const std::filesystem::path& output) {
         std::filesystem::create_directories(output);
         std::ofstream report(output / L"result.txt");
@@ -1574,45 +1570,42 @@ public:
         const auto saved = GlobalVar::settingParameter;
         const bool savedDark = GlobalVar::isCurrentUIDarkMode;
         const int savedTab = curTabIdx;
-        auto check = [&](bool okay, const std::string& label) {
-            (okay ? passed : failed)++;
-            report << (okay ? "PASS " : "FAIL ") << label << '\n';
-        };
+        auto check = [&](bool okay, const std::string& label) { (okay ? passed : failed)++; report << (okay ? "PASS " : "FAIL ") << label << '\n'; };
         try {
-            Setting panel{Offscreen{}};
-            for (int dpi : {96, 144, 192, 288}) for (bool dark : {false, true})
-                for (int language = 0; language < 3; ++language) {
-                    GlobalVar::isCurrentUIDarkMode = dark;
-                    GlobalVar::settingParameter.UI_LANG = language;
-                    panel.m_dpi = dpi; panel.rebuildCanvasForDpi();
-                    for (int tab = 0; tab < 4; ++tab) {
-                        curTabIdx = tab;
-                        const int height = panel.contentHeightForTab(tab);
-                        const int maximum = SettingLayout::maxScrollOffset(height);
-                        for (int position = 0; position < (maximum ? 3 : 1); ++position) {
-                            panel.scrollOffsets[tab] = maximum * position / 2;
-                            panel.scrollHovered = position == 1;
-                            panel.scrollGesture.dragging = position == 2;
-                            panel.drawingUI();
-                            const auto colors = panel.theme();
-                            auto pixel = [&](int x, int y) {
-                                return panel.winCanvas.ptr<uint32_t>(panel.S(y))[panel.S(x)];
-                            };
-                            bool okay = panel.winCanvas.cols == panel.S(winWidth) &&
-                                panel.winCanvas.rows == panel.S(winHeight) && pixel(10, 100) == colors.BG_DEEP;
-                            if (maximum) {
-                                const int y = SettingLayout::scrollbarThumbY(height, panel.scrollOffsets[tab]) +
-                                    SettingLayout::scrollbarThumbHeight(height) / 2;
-                                okay &= pixel(610, y) == (position == 2 ? colors.scrollPressed :
-                                    position == 1 ? colors.scrollHover : colors.scrollThumb);
-                            } else okay &= pixel(610, 100) == colors.BG_DEEP;
-                            const auto label = std::format("dpi{}-dark{}-lang{}-tab{}-position{}", dpi, dark, language, tab, position);
-                            check(okay, label);
-                            if (dpi == 192 && language == 0 && position == 0)
-                                check(cv::imwrite((output / (label + ".png")).string(), panel.winCanvas), "保存200%生产绘制 " + label);
-                        }
-                    }
+            Setting panel{ Offscreen{} };
+            for (int dpi : { 96, 144, 192, 288 }) for (bool dark : { false, true }) for (int language = 0; language < 3; ++language) {
+                GlobalVar::isCurrentUIDarkMode = dark;
+                GlobalVar::settingParameter.UI_LANG = language;
+                panel.m_dpi = dpi;
+                panel.rebuildCanvasForDpi();
+                panel.rebuildSearch();
+                for (int s = 0; s < SettingsPage::SECTION_COUNT; ++s) {
+                    const auto l = panel.currentLayout();
+                    panel.appliedEntry = curTabIdx;
+                    panel.scroll = panel.scrollTarget = SettingsPage::scrollTargetFor(l, static_cast<Section>(s));
+                    panel.drawingUI();
+                    const auto& colors = panel.theme();
+                    auto pixel = [&](int x, int y) { return panel.winCanvas.ptr<uint32_t>(panel.S(y))[panel.S(x)]; };
+                    bool okay = panel.winCanvas.cols == panel.S(SettingsPage::WIDTH) && panel.winCanvas.rows == panel.S(SettingsPage::HEIGHT);
+                    okay &= pixel(4, SettingsPage::HEIGHT - 4) == colors.sidebar;
+                    okay &= pixel(SettingsPage::SIDEBAR + 4, SettingsPage::HEIGHT - 4) == colors.page;
+                    okay &= static_cast<int>(SettingsPage::activeSection(l, panel.scrollPx())) == s || SettingsPage::scrollTargetFor(l, static_cast<Section>(s)) == SettingsPage::maxScroll(l);
+                    const auto label = std::format("dpi{}-dark{}-lang{}-section{}", dpi, dark, language, s);
+                    check(okay, label);
+                    if (dpi == 144 && language != 2)
+                        check(cv::imwrite((output / (label + ".png")).string(), panel.winCanvas), "保存生产绘制 " + label);
                 }
+                // 搜索：三种语言的标签都能搜到
+                panel.searchText = language == 1 ? "theme" : "主题";
+                panel.updateSearchResults();
+                check(!panel.searchResults.empty(), std::format("search-dpi{}-dark{}-lang{}", dpi, dark, language));
+                if (dpi == 144 && language == 0) {
+                    panel.drawingUI();
+                    check(cv::imwrite((output / std::format("search-dark{}.png", dark)).string(), panel.winCanvas), "保存搜索截图");
+                }
+                panel.searchText.clear();
+                panel.updateSearchResults();
+            }
         } catch (const std::exception& error) { check(false, error.what()); }
         GlobalVar::settingParameter = saved;
         GlobalVar::isCurrentUIDarkMode = savedDark;
@@ -1623,6 +1616,7 @@ public:
 
     static inline volatile bool isWorking = false;
     static inline volatile HWND hwnd = nullptr;
+    // 外部入口：0 常规 / 1 文件关联 / 2 快捷键 / 3 关于（main.cpp 的 F1/F3/F4、菜单、工具栏写它）
     static inline volatile int curTabIdx = 0;
 
     explicit Setting(int tabIdx = 0, HWND placementWindow = nullptr) {
@@ -1637,15 +1631,10 @@ public:
     }
 
     static void requestExit() {
-        if (hwnd) {
-            lastCloseReason = 3;
-            PostMessageW(hwnd, WM_CLOSE, 0, 0);
-        }
+        if (hwnd) { lastCloseReason = 3; PostMessageW(hwnd, WM_CLOSE, 0, 0); }
     }
 
-    // 「设置窗口未打开」的诊断（窗口测试超时时读探针）：建窗口失败几次、最后的错误码、
-    // 上一个设置窗口活了多久、是谁关的（0 其他/标题栏/外部 WM_CLOSE，1 Esc，2 右键，3 主程序退出）。
-    // 2026-11-30 全量闸门里出过一次「请求和线程都到了、窗口却没有」，当时分不清是没建成还是建了又被关。
+    // 「设置窗口未打开」诊断（窗口测试超时读探针）：建窗失败次数、错误码、上个窗口存活时长、关闭原因。
     static inline std::atomic<int> createFailures{0};
     static inline std::atomic<unsigned long> lastCreateError{0};
     static inline std::atomic<int> lastLifetimeMs{-1};

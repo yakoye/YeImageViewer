@@ -72,9 +72,6 @@
     <ClInclude Include="include\ShortcutConfig.h">
       <Filter>include</Filter>
     </ClInclude>
-    <ClInclude Include="include\SettingCommand.h">
-      <Filter>include</Filter>
-    </ClInclude>
     <ClInclude Include="include\printer.h">
       <Filter>include</Filter>
     </ClInclude>

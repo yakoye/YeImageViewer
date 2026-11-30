@@ -1,4 +1,4 @@
-#include "jarkUtils.h"
+﻿#include "jarkUtils.h"
 
 // 界面字符串表最大条目数
 constexpr uint32_t STRING_MAX_NUM = 1024;
@@ -19,20 +19,20 @@ std::string_view UIStringTable[STRING_MAX_NUM][3] = {
     {"快捷键", "Shortcuts", "快速鍵"},
     {"关于", "About", "關於"},
     {"常见格式", "Common Formats", "常見格式"},
-    {"选择常用", "Select Common", "選擇常用"},
-    {"全选", "Select All", "全選"},
-    {"全不选", "Clear All", "全不選"},
+    {"选择常用", "Common formats", "選擇常用"},
+    {"全选", "Select all", "全選"},
+    {"全不选", "Clear all", "全不選"},
     {"立即关联", "Apply", "立即關聯"},  // 10
     {"本软件原生绿色单文件，请把软件放置到合适位置再关联文件格式，若软件位置变化则需重新关联。\n若不再使用本软件，请点击【全不选】再点击【立即关联】即可移除所有关联关系。", "This software is a portable single file.  Please place the software in an appropriate location before associating file formats.\nIf you no longer to use this software,  please click \"Clear All\" and then click \"Apply\" to remove all associations." , "本軟體是原生綠色單一檔案，請先把軟體放到合適位置再關聯檔案格式；軟體位置變動後需要重新關聯。\n若不再使用本軟體，請點選【全不選】再點選【立即關聯】即可移除所有關聯。"},
-    {"旋转动画", "Rotate Animation", "旋轉動畫"},
-    {"缩放动画", "Zoom Animation", "縮放動畫"},
-    {"删除前提示", "Confirm Before Delete", "刪除前提示"},
-    {"ICC色彩管理", "ICC Color Management", "ICC色彩管理"},
+    {"旋转动画", "Rotate animation", "旋轉動畫"},
+    {"缩放动画", "Zoom animation", "縮放動畫"},
+    {"删除前提示", "Confirm before deleting", "刪除前提示"},
+    {"ICC色彩管理", "ICC color management", "ICC色彩管理"},
     {"切换动画模式", "Switch Animation Mode", "切換動畫模式"},
     {"幻灯片顺序", "Slideshow Order", "投影片順序"},
     {"幻灯片间隔(秒)", "Slideshow Interval (seconds)", "投影片間隔(秒)"},
     {"编译时间 UTC+8", "[Build time UTC+8]", "編譯時間 UTC+8"},
-    {"切图动画", "SwitchAnim", "切圖動畫"},  // 20
+    {"切图动画", "Image switch animation", "切圖動畫"},  // 20
     {"无动画", "Off", "無動畫"},
     {"上下滑动", "Vertical", "上下滑動"},
     {"左右滑动", "Horizontal", "左右滑動"},
@@ -48,7 +48,7 @@ std::string_view UIStringTable[STRING_MAX_NUM][3] = {
     {"图像格式不支持", "Image format not supported", "不支援的影像格式"},
     {"YeImageViewer 看图", "YeImageViewer", "YeImageViewer 看圖"},
     {"错误", "Error", "錯誤"},
-    {"鼠标右键", "RightClick", "滑鼠右鍵"},
+    {"鼠标右键", "Right-click", "滑鼠右鍵"},
     {"菜单", "Menu", "選單"},
     {"退出程序", "Exit", "結束程式"},
     {"路径", "Path", "路徑"},
@@ -68,57 +68,57 @@ std::string_view UIStringTable[STRING_MAX_NUM][3] = {
     {"\n方向: ", "\nExif.Image.Orientation: ", "\n方向: "},
     {"优先1:1显示", "Prefer 1:1 Display", "優先 1:1 顯示"},
     {"Esc关闭图片", "Close Image with Esc", "Esc關閉圖片"},  // 已停用：改为快捷键「关闭图片」，占位保持后面的索引不变
-    {"记住最后使用的显示器", "Remember Last Monitor", "記住最後使用的螢幕"},
+    {"记住最后使用的显示器", "Remember last monitor", "記住最後使用的螢幕"},
     {"打开图片方式", "Open Image As", "開啟圖片方式"},
     {"沉浸预览", "Immersive", "沉浸預覽"},
     {"窗口适应图片", "Fit to Image", "視窗適應圖片"},
     {"记住上次大小", "Last Size", "記住上次大小"},  // 60
-    {"双击图片", "Double-Click", "按兩下圖片"},
-    {"切换全屏", "Toggle Fullscreen", "切換全螢幕"},
-    {"最大化/还原", "Maximize/Restore", "最大化/還原"},
-    {"无动作", "Do Nothing", "無動作"},
-    {"两侧翻页箭头", "Edge Paging Arrows", "兩側翻頁箭頭"},
+    {"双击图片", "Double-click image", "按兩下圖片"},
+    {"切换全屏", "Toggle fullscreen", "切換全螢幕"},
+    {"最大化/还原", "Maximize/restore", "最大化/還原"},
+    {"无动作", "Do nothing", "無動作"},
+    {"两侧翻页箭头", "Edge paging arrows", "兩側翻頁箭頭"},
     {"隐藏", "Hidden", "隱藏"},
     {"显示", "Shown", "顯示"},
-    {"拖动图片", "Dragging the Image", "拖曳圖片"},
-    {"仅平移图片", "Always Pan", "僅平移圖片"},
-    {"未放大时移动窗口", "Move Window", "未放大時移動視窗"},  // 70
+    {"拖动图片", "Dragging an image", "拖曳圖片"},
+    {"仅平移图片", "Pan the image", "僅平移圖片"},
+    {"未放大时移动窗口", "Move window if not zoomed", "未放大時移動視窗"},  // 70
     {"正在加载", "Loading", "正在載入"},
     {"原图加载中", "Loading full image", "原圖載入中"},
     {"信息面板直方图", "Info Histogram", "資訊面板直方圖"},
-    {"信息面板透明度", "Info Opacity", "資訊面板透明度"},
+    {"信息面板透明度", "Info panel opacity", "資訊面板透明度"},
     {"最透", "Light", "最透"},
     {"较透", "Medium", "較透"},
     {"默认", "Strong", "預設"},
     {"不透明", "Opaque", "不透明"},
-    {"实况自动播放", "Live Autoplay", "實況自動播放"},
+    {"实况自动播放", "Live Photo autoplay", "實況自動播放"},
     {"静音", "Muted", "靜音"},
-    {"有声", "With Sound", "有聲"},
+    {"有声", "With sound", "有聲"},
     {"实况", "LIVE", "實況"},  // 实况照片左上角的标记
     {"图片适应窗口", "Fit in Window", "圖片適應視窗"},  // 打开方式第四项：图片缩进窗口，一眼看完
-    {"下一张", "Next Image", "下一張"},  // 双击动作第四项
-    {"全屏信息条", "Fullscreen Info Bar", "全螢幕資訊列"},  // 全屏时左上角显示标题那一行
+    {"下一张", "Next image", "下一張"},  // 双击动作第四项
+    {"全屏信息条", "Fullscreen info bar", "全螢幕資訊列"},  // 全屏时左上角显示标题那一行
     {"繁體中文", "繁體中文", "繁體中文"},  // 86  语言单选的第三项
     {"普通窗口尺寸", "Window size", "一般視窗大小"},
-    {"启动窗口形态", "Start window", "啟動視窗模式"},
+    {"启动窗口形态", "Startup window", "啟動視窗模式"},
     {"普通窗口", "Framed", "一般視窗"},
     {"默认缩放规则", "Default zoom", "預設縮放規則"}, // 90
     {"实际大小", "Actual size", "實際大小"},
     {"记忆每图", "Per-image", "記憶每圖"},
-    {"锁定看图方式", "Lock viewing", "鎖定觀看方式"},
+    {"锁定看图方式", "Lock viewing mode", "鎖定觀看方式"},
     {"关闭", "Off", "關閉"},
     {"开启", "On", "開啟"},
-    {"适应时放大小图", "Upscale small", "適應時放大小圖"},
-    {"循环浏览图片", "Wrap images", "循環瀏覽圖片"},
+    {"适应时放大小图", "Upscale small images", "適應時放大小圖"},
+    {"循环浏览图片", "Loop through images", "循環瀏覽圖片"},
     {"图片缩放质量", "Zoom quality", "圖片縮放品質"},
     {"高质量", "High quality", "高品質"},
     {"快速", "Fast", "快速"}, // 100
     {"像素清晰", "Pixel sharp", "像素清晰"},
-    {"动图控制栏", "Frame controls", "動圖控制列"},
+    {"动图控制栏", "Animation controls", "動圖控制列"},
     {"自动隐藏", "Auto-hide", "自動隱藏"},
     {"常显", "Always", "常顯"},
-    {"连续阅读", "Continuous read", "連續閱讀"},
-    {"阅读方向", "Reading axis", "閱讀方向"},
+    {"连续阅读", "Continuous reading", "連續閱讀"},
+    {"阅读方向", "Reading direction", "閱讀方向"},
     {"纵向", "Vertical", "縱向"},
     {"横向", "Horizontal", "橫向"},
     {"每组页数", "Pages per group", "每組頁數"},
@@ -126,7 +126,7 @@ std::string_view UIStringTable[STRING_MAX_NUM][3] = {
     {"双页", "Double", "雙頁"},
     {"长图显示", "Tall images", "長圖顯示"},
     {"原始比例顶部", "100% from top", "原始比例頂部"},
-    {"长图水平居中", "Center tall image", "長圖水平置中"},
+    {"长图水平居中", "Center tall images", "長圖水平置中"},
     {"图片拖拽加速", "Image drag speed", "圖片拖曳加速"},
     {"1倍", "1x", "1倍"},
     {"2倍", "2x", "2倍"},
@@ -148,15 +148,15 @@ std::string_view UIStringTable[STRING_MAX_NUM][3] = {
     {"上拖放大", "Up enlarges", "上拖放大"},
     {"下拖放大", "Down enlarges", "下拖放大"},
     {"右拖缩放灵敏度", "Right-drag sensitivity", "右拖縮放靈敏度"},
-    {"变换后提示保存", "Show save actions", "變換後提示儲存"},
-    {"图片信息样式", "Image information style", "圖片資訊樣式"},
+    {"变换后提示保存", "Offer to save after transform", "變換後提示儲存"},
+    {"图片信息样式", "Info style", "圖片資訊樣式"},
     {"完整面板", "Full panel", "完整面板"},
     {"纯文字", "Text only", "純文字"},
-    {"进入大窗口时", "On expanded view", "進入大視窗時"}, // 140
+    {"进入大窗口时", "When the window grows", "進入大視窗時"}, // 140
     {"保持倍率", "Keep zoom", "保持倍率"},
     {"浏览变换记忆", "Remember transforms", "瀏覽變換記憶"},
     {"不记忆", "Off", "不記憶"},
-    {"仅旋转", "Rotation", "僅旋轉"},
+    {"仅旋转", "Rotation only", "僅旋轉"},
     {"旋转和镜像", "Rotate + mirror", "旋轉和鏡像"},
 };
 
@@ -237,6 +237,12 @@ const char* const getUIString(const uint32_t stringidx) {
     if (stringidx >= STRING_MAX_NUM)
         return "NULL";
     return UIStringTable[stringidx][currentLanguage()].data();
+}
+
+const char* const getUIStringIn(const uint32_t stringidx, const uint32_t language) {
+    if (stringidx >= STRING_MAX_NUM)
+        return "NULL";
+    return UIStringTable[stringidx][language < UI_LANG_COUNT ? language : 0].data();
 }
 
 const wchar_t* const getUIStringW(const uint32_t stringidx) {

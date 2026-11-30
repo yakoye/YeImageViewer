@@ -252,7 +252,7 @@ void TextDrawer::drawNativeText(cv::Mat& img, cv::Rect rect, const char* str,
             static_cast<std::size_t>(clippedRect.width) * 4);
     }
 
-    HFONT font = CreateFontW(-fontSize, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+    HFONT font = CreateFontW(-fontSize, 0, 0, 0, fontWeight, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_NATURAL_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     HGDIOBJ oldFont = SelectObject(memoryDc, font);
@@ -368,7 +368,7 @@ int TextDrawer::measureWidth(const char* str, bool reserveEllipsis) const {
     if (!dc)
         return 0;
     // 字体参数与 drawNativeText 保持一致，量出的宽度才与实际绘制相符
-    HFONT font = CreateFontW(-fontSize, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+    HFONT font = CreateFontW(-fontSize, 0, 0, 0, fontWeight, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_NATURAL_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     HGDIOBJ oldFont = SelectObject(dc, font);

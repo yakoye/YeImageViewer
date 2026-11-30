@@ -34,6 +34,23 @@
 #define IDR_SVG_PAUSE_ICON              159
 #define IDB_PNG_DONATE_ALIPAY           169
 #define IDB_PNG_DONATE_WECHAT           170
+#define IDR_SVG_SETTINGS_GENERAL                 180
+#define IDR_SVG_SETTINGS_VIEWING                 181
+#define IDR_SVG_SETTINGS_MOTION                  182
+#define IDR_SVG_SETTINGS_DISPLAY                 183
+#define IDR_SVG_SETTINGS_READING                 184
+#define IDR_SVG_SETTINGS_FILES                   185
+#define IDR_SVG_SETTINGS_ASSOCIATION             186
+#define IDR_SVG_SETTINGS_SHORTCUTS               187
+#define IDR_SVG_SETTINGS_ABOUT                   188
+#define IDR_SVG_SETTINGS_SEARCH                  189
+#define IDR_SVG_SETTINGS_CLEAR                   190
+#define IDR_SVG_SETTINGS_CHECK                   191
+#define IDR_SVG_SETTINGS_PLUS                    192
+#define IDR_SVG_SETTINGS_TRASH                   193
+#define IDR_SVG_SETTINGS_RESET                   194
+#define IDR_SVG_SETTINGS_EXTERNAL                195
+#define IDR_SVG_SETTINGS_HEART                   196
 #define IDC_STATIC                      -1
 
 // Next default values for new objects
@@ -41,7 +58,7 @@
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NO_MFC                     1
-#define _APS_NEXT_RESOURCE_VALUE        173
+#define _APS_NEXT_RESOURCE_VALUE        197
 #define _APS_NEXT_COMMAND_VALUE         32772
 #define _APS_NEXT_CONTROL_VALUE         1000
 #define _APS_NEXT_SYMED_VALUE           110

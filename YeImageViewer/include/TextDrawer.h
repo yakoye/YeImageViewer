@@ -17,6 +17,9 @@ public:
     void setLineGap(float percent);
     void setSize(int newSize);
     int getSize() const { return fontSize; }
+    // 字重（FW_NORMAL / FW_SEMIBOLD …）。只影响走系统 ClearType 的那条路径和 measureWidth。
+    void setWeight(int weight) { fontWeight = weight; }
+    int getWeight() const { return fontWeight; }
 
     // str : UTF-8
     void putText(cv::Mat& img, const int x, const int y, const char* str, intUnion color,
@@ -47,6 +50,7 @@ private:
     stbtt_fontinfo info{};
 
     int fontSize = 16;
+    int fontWeight = 400;
 
     vector<uint8_t> wordBuff;
     vector<uint8_t> fontFileBuffer;

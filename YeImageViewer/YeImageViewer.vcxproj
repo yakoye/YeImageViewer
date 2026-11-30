@@ -190,10 +190,6 @@
     <ClInclude Include="include\Printer.h" />
     <ClInclude Include="include\RenamePolicy.h" />
     <ClInclude Include="include\RotationStore.h" />
-    <ClInclude Include="include\SettingCommand.h" />
-    <ClInclude Include="include\SettingLayout.h" />
-    <ClInclude Include="include\SettingPalette.h" />
-    <ClInclude Include="include\SettingScrollbar.h" />
     <ClInclude Include="include\ShortcutConfig.h" />
     <ClInclude Include="include\Setting.h" />
     <ClInclude Include="include\stringRes.h" />
@@ -219,6 +215,8 @@
     <ClInclude Include="include\CloseFadePolicy.h" />
     <ClInclude Include="include\ImmersiveTransition.h" />
     <ClInclude Include="include\ImageInvert.h" />
+    <ClInclude Include="include\SettingsPage.h" />
+    <ClInclude Include="include\SettingsTheme.h" />
     <ClInclude Include="include\TooltipPolicy.h" />
     <ClInclude Include="include\ZoomEditPolicy.h" />
     <ClInclude Include="Resource.h" />

@@ -390,6 +390,13 @@ protected:
             return 0;
         }
 
+        if (msg >= WM_APP)
+            return onCustomMessage(msg, wParam, lParam);
+        return DefWindowProcW(m_hwnd, msg, wParam, lParam);
+    }
+
+    // 子类自定义的 WM_APP 段消息（例如设置窗口给窗口测试用的控件定位）。默认交给系统。
+    virtual LRESULT onCustomMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         return DefWindowProcW(m_hwnd, msg, wParam, lParam);
     }
 

@@ -43,9 +43,8 @@
 #include "RightDragZoom.h"
 #include "RotationStore.h"
 #include "RenamePolicy.h"
-#include "SettingCommand.h"
-#include "SettingLayout.h"
-#include "SettingScrollbar.h"
+#include "SettingsPage.h"
+#include "SettingsTheme.h"
 #include "KeyboardPanMotion.h"
 #include "UiLanguage.h"
 #include "ShortcutConfig.h"
@@ -115,6 +114,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <map>
 #include <regex>
 
 #include <unordered_set>
@@ -2175,383 +2175,154 @@ void expectEscapeBehavior() {
         EscapeBehavior::resolve(false, false, false) == EscapeBehavior::Action::Ignore);
 }
 
-void expectSettingLayout() {
-    std::array<uint32_t,777> oldView{};
-    oldView[320]=ViewingOptions::MAGIC;oldView[321]=1;
-    oldView[322]=1;oldView[324]=2;oldView[330]=1;oldView[338]=123;
-    ViewingOptions::initialize(oldView.data(),oldView.size());
-    passOrFail("观看规则v1迁移只补新字段，保留锁定、缩放、阅读和保留槽",
-        oldView[321]==2&&oldView[322]==1&&oldView[324]==2&&oldView[330]==1&&oldView[338]==123&&oldView[336]==0&&oldView[337]==1);
-    oldView[336]=1;oldView[337]=2;const auto viewOnce=oldView;
-    ViewingOptions::initialize(oldView.data(),oldView.size());
-    passOrFail("新观看设置重复初始化保持用户选择",oldView==viewOnce);
+void expectSettingsPage() {
+    using namespace SettingsPage;
+    // ---- 条目表：旧版 30 行选项 + 5 个复选框，一个不少，一个不重复（优先 1:1 并入默认缩放规则）----
+    std::array<int, 30> radioSeen{};
+    std::array<int, 6> checkSeen{};
+    for (const auto& row : OPTION_ROWS) {
+        if (row.legacy >= CHECKBOX) ++checkSeen[row.legacy - CHECKBOX];
+        else ++radioSeen[row.legacy];
+    }
+    passOrFail("every old display/input row appears exactly once in the new settings page",
+        std::all_of(radioSeen.begin(), radioSeen.end(), [](int n) { return n == 1; }));
+    passOrFail("old behaviour toggles appear once; 'prefer 1:1' is merged into the default zoom rule",
+        checkSeen[0] == 1 && checkSeen[1] == 1 && checkSeen[2] == 1 && checkSeen[3] == 1 && checkSeen[4] == 0 && checkSeen[5] == 1);
 
-    std::array<uint32_t,777> viewMigration{};
-    ViewingOptions::initialize(viewMigration.data(),viewMigration.size());
-    passOrFail("进入放大窗口的策略默认保留倍率，浏览变换默认仅记忆旋转",
-        viewMigration[336]==0 && viewMigration[337]==1);
-    passOrFail("拖动三行去掉后常规页共 30 行单选",SettingLayout::GENERAL_RADIO_COUNT==30);
-
-
-    for (const auto& colors : {SettingPalette::Light, SettingPalette::Dark}) {
-        auto neutral=[](uint32_t c){return ((c>>16)&255)==((c>>8)&255)&&((c>>8)&255)==(c&255);};
-        passOrFail("设置底色和滚动条采用中性色", neutral(colors.BG)&&neutral(colors.BG_DEEP)&&neutral(colors.scrollThumb));
-        passOrFail("设置文字与选中按钮文字达到4.5对比度",
-            ContrastRatio::between(colors.FG_DEEP,colors.BG)>=4.5 &&
-            ContrastRatio::between(colors.FG,colors.BG_DEEP)>=4.5 &&
-            ContrastRatio::between(colors.accentText,colors.BG_TAG)>=4.5 &&
-            ContrastRatio::between(0xFFFFFFFF,colors.CHECK)>=4.5);
-        passOrFail("滚动条三态可辨识且与轨道对比至少3",
-            colors.scrollThumb!=colors.scrollHover&&colors.scrollHover!=colors.scrollPressed&&
-            ContrastRatio::between(colors.scrollThumb,colors.scrollTrack)>=3);
-    }
-    for (int height : {569, 600, 1800, 4000, 20000}) {
-        const int maximum=SettingLayout::maxScrollOffset(height);
-        SettingScrollbar::Gesture drag;
-        const int offset=maximum/3, top=SettingLayout::scrollbarThumbY(height,offset);
-        passOrFail("拖动滚动条按下和零位移保持原偏移",drag.begin(0,height,offset,top+4)==offset&&drag.dragging&&drag.move(top+4)==offset);
-        passOrFail("滚动拖出窗口仍限制到顶部和底部",drag.move(-100000)==0&&drag.move(100000)==maximum);
-        int previous=-1;bool monotonic=true;
-        for(int y=top-20;y<top+200;++y){const int value=drag.move(y);monotonic&=value>=previous;previous=value;}
-        passOrFail("滚动拖动逐像素单调无反跳",monotonic);
-        drag.cancel();passOrFail("取消拖动保留吞松键状态",!drag.dragging&&drag.held);
-        drag.release();passOrFail("松键结束滚动手势",!drag.held&&!drag.dragging);
-        const int bottom=SettingLayout::scrollbarThumbY(height,0)+SettingLayout::scrollbarThumbHeight(height);
-        passOrFail("点击轨道按一页移动而非比例跳动",drag.begin(2,height,0,bottom)==std::min(maximum,SettingLayout::CONTENT_VIEW_HEIGHT-24)&&!drag.dragging);
-    }
-    SettingScrollbar::Gesture empty;
-    passOrFail("无溢出页面不启动滚动手势",empty.begin(3,300,0,100)==0&&!empty.held);
-    passOrFail("设置滚动条可见宽度至少8DIP", SettingLayout::SCROLLBAR_WIDTH >= 8);
-    passOrFail("刚超出视口的滚动滑块不溢出轨道",
-        SettingLayout::scrollbarThumbHeight(SettingLayout::CONTENT_VIEW_HEIGHT + 1) <=
-            SettingLayout::CONTENT_VIEW_HEIGHT - 12);
-
-    const auto hasCenter = [](const SettingLayout::Rect& rect, int contentHeight) {
-        const int centerX = rect.x + rect.width / 2;
-        const int centerY = rect.y + rect.height / 2;
-        return SettingLayout::isInsidePage(rect, contentHeight) &&
-            rect.x <= centerX && centerX < rect.x + rect.width &&
-            rect.y <= centerY && centerY < rect.y + rect.height;
-    };
-    passOrFail("settings use the native Windows menu-sized font",
-        SettingLayout::FONT_SIZE == 16 &&
-        TextRenderingPolicy::LOGICAL_FONT_SIZE == SettingLayout::FONT_SIZE &&
-        SettingLayout::ABOUT_TITLE_FONT_SIZE == SettingLayout::FONT_SIZE &&
-        SettingLayout::FONT_SIZE * 2 <= SettingLayout::GENERAL_CHECK_BOXES.front().height);
-    passOrFail("settings keep the fixed 620 by 620 client size on every tab",
-        SettingLayout::CANVAS_WIDTH == 620 &&
-        SettingLayout::CANVAS_HEIGHT == 620 &&
-        SettingLayout::TAB_WIDTH * 4 == SettingLayout::CANVAS_WIDTH);
-    passOrFail("settings controls remain separated inside the fixed canvas",
-        SettingLayout::generalControlsAreSeparated());
-    bool everySettingControlHasHitTarget = true;
-    for (const auto& rect : SettingLayout::GENERAL_CHECK_BOXES)
-        everySettingControlHasHitTarget &= hasCenter(rect, SettingLayout::GENERAL_CONTENT_HEIGHT);
-    for (const auto& rect : SettingLayout::GENERAL_RADIOS)
-        everySettingControlHasHitTarget &= hasCenter(rect, SettingLayout::GENERAL_CONTENT_HEIGHT);
-    for (int index = 0; index < 10; ++index) {
-        everySettingControlHasHitTarget &=
-            hasCenter(SettingLayout::generalEditorName(index), SettingLayout::GENERAL_CONTENT_HEIGHT) &&
-            hasCenter(SettingLayout::generalEditorPath(index), SettingLayout::GENERAL_CONTENT_HEIGHT) &&
-            hasCenter(SettingLayout::generalEditorRemove(index), SettingLayout::GENERAL_CONTENT_HEIGHT);
-    }
-    everySettingControlHasHitTarget &= hasCenter(
-        SettingLayout::generalEditorAdd(10), SettingLayout::GENERAL_CONTENT_HEIGHT);
-    everySettingControlHasHitTarget &= hasCenter(SettingLayout::ASSOCIATION_SEARCH, 600);
-    for (int index = 0; index < 4; ++index)
-        everySettingControlHasHitTarget &= hasCenter(
-            SettingLayout::associationButtonRect(index, 400), 500);
-    for (int index = 0; index < 4; ++index)
-        everySettingControlHasHitTarget &= hasCenter(
-            SettingLayout::shortcutWheelRow(index), SettingLayout::SHORTCUT_CONTENT_HEIGHT);
-    for (int index = 0; index < 2; ++index) {
-        everySettingControlHasHitTarget &=
-            hasCenter(SettingLayout::shortcutTargetPath(index),
-                SettingLayout::SHORTCUT_CONTENT_HEIGHT) &&
-            hasCenter(SettingLayout::shortcutTargetChoose(index),
-                SettingLayout::SHORTCUT_CONTENT_HEIGHT) &&
-            hasCenter(SettingLayout::shortcutTargetClear(index),
-                SettingLayout::SHORTCUT_CONTENT_HEIGHT);
-    }
-    everySettingControlHasHitTarget &= hasCenter(
-        SettingLayout::SHORTCUT_RESET_BUTTON, SettingLayout::SHORTCUT_CONTENT_HEIGHT);
-    for (int index = 0; index < SettingLayout::SHORTCUT_KEYBOARD_ROW_COUNT; ++index)
-        everySettingControlHasHitTarget &= hasCenter(
-            SettingLayout::shortcutKeyboardRow(index), SettingLayout::SHORTCUT_CONTENT_HEIGHT);
-    everySettingControlHasHitTarget &= hasCenter(
-        SettingLayout::ABOUT_PROJECT_BUTTON, SettingLayout::ABOUT_CONTENT_HEIGHT) &&
-        hasCenter(SettingLayout::ABOUT_UPSTREAM_BUTTON, SettingLayout::ABOUT_CONTENT_HEIGHT);
-    passOrFail("every settings switch segment button and shortcut row has a tested hit target",
-        everySettingControlHasHitTarget);
-    bool everySettingControlRoutes = true;
-    for (int index = 0; index < static_cast<int>(SettingLayout::GENERAL_CHECK_BOXES.size()); ++index) {
-        const auto rect = SettingLayout::GENERAL_CHECK_BOXES[index];
-        const auto command = SettingCommand::resolve(0, rect.x + rect.width / 2,
-            SettingLayout::TAB_HEIGHT + rect.y + rect.height / 2, 0);
-        everySettingControlRoutes &= command.kind == SettingCommand::Kind::GeneralToggle &&
-            command.index == index;
-    }
-    // 这张表不是从 SettingCommand 抄来的，是从 Setting.h 的 generalTabRadioList
-    // 数出来的：每组的 stringIDs 第一项是标签，剩下的才是选项。
-    //   {20,21,22,23} {24,25,26,27} {28,30,31,86} {36,37,38}
-    //   {57,58,59,60,83} {61,62,63,64,84} {65,66,67} {68,69,70}
-    //   {73,66,67} {74,75,76,77,78} {79,80,81} {85,66,67}
-    // 两边必须相等——先前这条测试直接照抄了 SettingCommand 那张表，于是
-    // 「加繁體中文时漏改选项数」这种错两边一起错，测试照样绿。
-    // 直接从界面声明读取条数，而不是手抄另一张可同时写错的期望表。
-    std::array<int, SettingLayout::GENERAL_RADIO_COUNT> radioOptions{};
-    const auto settingSourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() /
-        "YeImageViewer/include/Setting.h";
+    // 选项条数直接从 Setting.h 的 optionDef 读，不手抄一张可能同时写错的期望表。
+    const auto settingSourcePath = std::filesystem::path(__FILE__).parent_path().parent_path() / "YeImageViewer/include/Setting.h";
     const auto settingBytes = readFile(settingSourcePath.string());
     const std::string settingSource(settingBytes.begin(), settingBytes.end());
-    const std::regex radioPattern(R"(GENERAL_RADIOS\[(\d+)\]\)\s*,\s*\{([^}]+)\})");
-    for (auto match=std::sregex_iterator(settingSource.begin(),settingSource.end(),radioPattern);
-        match!=std::sregex_iterator(); ++match) {
-        const auto index = static_cast<size_t>(std::stoul((*match)[1].str()));
+    const std::regex defPattern(R"(case (\d+): return \{ \d+, \{([^}]*)\})");
+    std::map<int, int> declared;
+    for (auto match = std::sregex_iterator(settingSource.begin(), settingSource.end(), defPattern); match != std::sregex_iterator(); ++match) {
         const auto ids = (*match)[2].str();
-        if (index < radioOptions.size()) radioOptions[index] = static_cast<int>(std::count(ids.begin(),ids.end(),','));
+        const bool empty = ids.find_first_not_of(" ") == std::string::npos;
+        declared[std::stoi((*match)[1].str())] = empty ? 0 : static_cast<int>(std::count(ids.begin(), ids.end(), ',')) + 1;
     }
-    for (std::size_t index = 0; index < radioOptions.size(); ++index) {
-        if (SensitivitySliderLayout::isSlider(static_cast<int>(index))) {
-            const std::regex sliderPattern("GENERAL_RADIOS\\[" + std::to_string(index) +
-                "\\]\\)\\s*,\\s*\\{[^}]+\\},\\s*&[^}]+,\\s*(\\d+)\\s*\\}");
-            std::smatch slider;
-            if (std::regex_search(settingSource, slider, sliderPattern)) radioOptions[index] = std::stoi(slider[1].str());
-        }
-        if (radioOptions[index] != SettingCommand::GENERAL_RADIO_OPTION_COUNTS[index]) {
-            everySettingControlRoutes = false;
-            std::cerr << "FAIL general radio row " << index << " has " << radioOptions[index]
-                << " labelled options but SettingCommand counts "
-                << SettingCommand::GENERAL_RADIO_OPTION_COUNTS[index] << '\n';
-        }
+    bool countsMatch = declared.size() == 30;
+    for (const auto& row : OPTION_ROWS) {
+        if (row.legacy >= CHECKBOX) continue;
+        if (row.kind == Kind::Slider) countsMatch &= declared[row.legacy] == 0 && row.options == 20;
+        else countsMatch &= declared[row.legacy] == row.options;
+        if (row.kind == Kind::Toggle) countsMatch &= row.options == 2;
     }
-    for (int rowIndex = 0; rowIndex < static_cast<int>(SettingLayout::GENERAL_RADIOS.size()); ++rowIndex) {
-        const auto row = SettingLayout::GENERAL_RADIOS[rowIndex];
-        if (radioOptions[rowIndex] <= 0) { everySettingControlRoutes = false; continue; }
-        const int segmentX = row.x + 138;
-        const int segmentWidth = (row.width - 138) / radioOptions[rowIndex];
-        for (int option = 0; option < radioOptions[rowIndex]; ++option) {
-            const bool slider = SensitivitySliderLayout::isSlider(rowIndex);
-            const auto command = SettingCommand::resolve(0,
-                slider ? SensitivitySliderLayout::position(row, option) : segmentX + option * segmentWidth + segmentWidth / 2,
-                SettingLayout::TAB_HEIGHT + row.y + row.height / 2, 0);
-            everySettingControlRoutes &= command.kind == (slider ? SettingCommand::Kind::GeneralSlider : SettingCommand::Kind::GeneralRadioOption) &&
-                command.index == rowIndex && command.option == option;
-        }
-    }
-    {
-        const int generalMaxScroll = SettingLayout::maxScrollOffset(
-            SettingLayout::generalContentHeight(10));
-        for (int index = 0; index < 10; ++index) {
-            constexpr std::array<SettingCommand::Kind, 3> editorKinds{
-                SettingCommand::Kind::GeneralEditorRename,
-                SettingCommand::Kind::GeneralEditorPath,
-                SettingCommand::Kind::GeneralEditorRemove };
-            const std::array<SettingLayout::Rect, 3> editorRects{
-                SettingLayout::generalEditorName(index),
-                SettingLayout::generalEditorPath(index),
-                SettingLayout::generalEditorRemove(index) };
-            for (int part = 0; part < 3; ++part) {
-                const auto rect = editorRects[part];
-                const int generalScroll = std::clamp(
-                    rect.y + rect.height / 2 -
-                        SettingLayout::CONTENT_VIEW_HEIGHT / 2,
-                    0, generalMaxScroll);
-                const auto command = SettingCommand::resolve(0,
-                    rect.x + rect.width / 2,
-                    SettingLayout::TAB_HEIGHT + rect.y + rect.height / 2 - generalScroll,
-                    generalScroll, 0, 0, 10);
-                everySettingControlRoutes &= command.kind == editorKinds[part] &&
-                    command.index == index;
-            }
-        }
-        const auto add = SettingLayout::generalEditorAdd(10);
-        const int generalScroll = generalMaxScroll;
-        everySettingControlRoutes &= SettingCommand::resolve(0,
-            add.x + add.width / 2,
-            SettingLayout::TAB_HEIGHT + add.y + add.height / 2 - generalScroll,
-            generalScroll, 0, 0, 10).kind ==
-            SettingCommand::Kind::GeneralEditorAdd;
-    }
-    constexpr int associationCount = 24;
-    constexpr int associationButtonsY = 185;
-    everySettingControlRoutes &= SettingCommand::resolve(1,
-        SettingLayout::ASSOCIATION_SEARCH.x + 10,
-        SettingLayout::TAB_HEIGHT + SettingLayout::ASSOCIATION_SEARCH.y + 10,
-        0, associationCount, associationButtonsY).kind == SettingCommand::Kind::AssociationSearch;
-    for (int index = 0; index < associationCount; ++index) {
-        const int column = index % SettingLayout::ASSOCIATION_GRID_COLUMNS;
-        const int row = index / SettingLayout::ASSOCIATION_GRID_COLUMNS;
-        const auto command = SettingCommand::resolve(1,
-            SettingLayout::ASSOCIATION_GRID_X + column *
-                (SettingLayout::ASSOCIATION_TAG_WIDTH + SettingLayout::ASSOCIATION_TAG_GAP_X) + 2,
-            SettingLayout::TAB_HEIGHT + SettingLayout::ASSOCIATION_GRID_Y + row *
-                (SettingLayout::ASSOCIATION_TAG_HEIGHT + SettingLayout::ASSOCIATION_TAG_GAP_Y) + 2,
-            0, associationCount, associationButtonsY);
-        everySettingControlRoutes &= command.kind == SettingCommand::Kind::AssociationExtension &&
-            command.index == index;
-    }
-    constexpr std::array<SettingCommand::Kind, 4> associationKinds{
-        SettingCommand::Kind::AssociationDefaults, SettingCommand::Kind::AssociationAll,
-        SettingCommand::Kind::AssociationNone, SettingCommand::Kind::AssociationApply };
-    for (int index = 0; index < 4; ++index) {
-        const auto rect = SettingLayout::associationButtonRect(index, associationButtonsY);
-        everySettingControlRoutes &= SettingCommand::resolve(1, rect.x + rect.width / 2,
-            SettingLayout::TAB_HEIGHT + rect.y + rect.height / 2, 0,
-            associationCount, associationButtonsY).kind == associationKinds[index];
-    }
-    for (int index = 0; index < 4; ++index) {
-        const auto row = SettingLayout::shortcutWheelRow(index);
-        const auto command = SettingCommand::resolve(2, row.x + row.width / 2,
-            SettingLayout::TAB_HEIGHT + row.y + row.height / 2, 0);
-        everySettingControlRoutes &= command.kind == SettingCommand::Kind::ShortcutWheel &&
-            command.index == index;
-    }
-    for (int index = 0; index < 2; ++index) {
-        const auto path = SettingLayout::shortcutTargetPath(index);
-        const auto mode = SettingLayout::shortcutWheelMode(index);
-        everySettingControlRoutes &= SettingCommand::resolve(2, mode.x + mode.width / 2,
-            SettingLayout::TAB_HEIGHT + mode.y + mode.height / 2, 0) ==
-            SettingCommand::Command{SettingCommand::Kind::ShortcutWheelMode, index, -1};
-        const auto choose = SettingLayout::shortcutTargetChoose(index);
-        const auto clear = SettingLayout::shortcutTargetClear(index);
-        everySettingControlRoutes &= SettingCommand::resolve(2,
-            path.x + path.width / 2,
-            SettingLayout::TAB_HEIGHT + path.y + path.height / 2, 0) ==
-            SettingCommand::Command{ SettingCommand::Kind::ShortcutTargetEdit, index, -1 };
-        everySettingControlRoutes &= SettingCommand::resolve(2,
-            choose.x + choose.width / 2,
-            SettingLayout::TAB_HEIGHT + choose.y + choose.height / 2, 0) ==
-            SettingCommand::Command{ SettingCommand::Kind::ShortcutTargetChoose, index, -1 };
-        everySettingControlRoutes &= SettingCommand::resolve(2,
-            clear.x + clear.width / 2,
-            SettingLayout::TAB_HEIGHT + clear.y + clear.height / 2, 0) ==
-            SettingCommand::Command{ SettingCommand::Kind::ShortcutTargetClear, index, -1 };
-    }
-    {
-        const auto reset = SettingLayout::SHORTCUT_RESET_BUTTON;
-        everySettingControlRoutes &= SettingCommand::resolve(2,
-            reset.x + reset.width / 2,
-            SettingLayout::TAB_HEIGHT + reset.y + reset.height / 2, 0).kind ==
-            SettingCommand::Kind::ShortcutReset;
-    }
-    for (int index = 0; index < SettingLayout::SHORTCUT_KEYBOARD_ROW_COUNT; ++index) {
-        const auto row = SettingLayout::shortcutKeyboardRow(index);
-        const auto command = SettingCommand::resolve(2, row.x + row.width / 2,
-            SettingLayout::TAB_HEIGHT + row.y + row.height / 2, 0);
-        everySettingControlRoutes &= command.kind == SettingCommand::Kind::ShortcutBinding &&
-            command.index == index;
-    }
-    for (int tab = 0; tab < 4; ++tab) {
-        const auto command = SettingCommand::resolve(0,
-            tab * SettingLayout::TAB_WIDTH + SettingLayout::TAB_WIDTH / 2,
-            SettingLayout::TAB_HEIGHT / 2, 0);
-        everySettingControlRoutes &= command.kind == SettingCommand::Kind::Tab &&
-            command.index == tab;
-    }
-    everySettingControlRoutes &= SettingCommand::resolve(3,
-        SettingLayout::ABOUT_PROJECT_BUTTON.x + SettingLayout::ABOUT_PROJECT_BUTTON.width / 2,
-        SettingLayout::TAB_HEIGHT + SettingLayout::ABOUT_PROJECT_BUTTON.y +
-            SettingLayout::ABOUT_PROJECT_BUTTON.height / 2, 0).kind ==
-            SettingCommand::Kind::AboutProject;
-    everySettingControlRoutes &= SettingCommand::resolve(3,
-        SettingLayout::ABOUT_UPSTREAM_BUTTON.x + SettingLayout::ABOUT_UPSTREAM_BUTTON.width / 2,
-        SettingLayout::TAB_HEIGHT + SettingLayout::ABOUT_UPSTREAM_BUTTON.y +
-            SettingLayout::ABOUT_UPSTREAM_BUTTON.height / 2, 0).kind ==
-            SettingCommand::Kind::AboutUpstream;
-    passOrFail("every Settings tab switch segment association shortcut and About button routes to its production command",
-        everySettingControlRoutes);
+    passOrFail("option counts in the page model match the labels declared in Setting.h", countsMatch);
 
-    // 赞赏入口的热区随状态变：收起时只有底下那行小字能点，展开时整张卡片都能点
-    // 回去。两边写反的后果都很难看——要么点卡片空白处莫名其妙翻过去，要么翻过去
-    // 之后只有一小条能翻回来。
-    const auto aboutHit = [](int x, int y, bool expanded) {
-        return SettingCommand::resolve(3, x, SettingLayout::TAB_HEIGHT + y, 0, 0, 0, 0,
-            expanded).kind;
-        };
-    const auto& donateLink = SettingLayout::ABOUT_DONATE_LINK;
-    const auto& heroCard = SettingLayout::ABOUT_HERO_CARD;
-    passOrFail("the donate line is the only hot spot while the About card is face up",
-        aboutHit(donateLink.x + donateLink.width / 2,
-            donateLink.y + donateLink.height / 2, false) ==
-            SettingCommand::Kind::AboutDonateToggle &&
-        aboutHit(heroCard.x + heroCard.width / 2, heroCard.y + 40, false) ==
-            SettingCommand::Kind::None);
-    passOrFail("the whole About card turns back once the donation codes are showing",
-        aboutHit(heroCard.x + heroCard.width / 2, heroCard.y + 40, true) ==
-            SettingCommand::Kind::AboutDonateToggle &&
-        aboutHit(SettingLayout::aboutDonateQr(1).x + 4,
-            SettingLayout::aboutDonateQr(1).y + 4, true) ==
-            SettingCommand::Kind::AboutDonateToggle);
-    passOrFail("the repository buttons keep working on both faces of the About card",
-        aboutHit(SettingLayout::ABOUT_PROJECT_BUTTON.x + 10,
-            SettingLayout::ABOUT_PROJECT_BUTTON.y + 10, true) ==
-            SettingCommand::Kind::AboutProject &&
-        aboutHit(SettingLayout::ABOUT_UPSTREAM_BUTTON.x + 10,
-            SettingLayout::ABOUT_UPSTREAM_BUTTON.y + 10, true) ==
-            SettingCommand::Kind::AboutUpstream);
+    // ---- 布局 ----
+    Input input; input.editorCount = 3; input.extensionCount = 83;
+    for (int i = 0; i < OPTION_ROW_COUNT; ++i) input.stacked[i] = OPTION_ROWS[i].options > 3;
+    const auto layout = build(input);
+    bool ordered = true;
+    for (int s = 1; s < SECTION_COUNT; ++s) ordered &= layout.sectionTop[s] > layout.sectionTop[s - 1];
+    passOrFail("sections are laid out top to bottom in navigation order", ordered && layout.sectionTop[0] == PAD_TOP);
+    bool cardsInside = true, cardsApart = true;
+    for (std::size_t i = 0; i < layout.cards.size(); ++i) {
+        const auto& c = layout.cards[i].rect;
+        cardsInside &= c.x == CARD_X && c.width == CARD_W && c.bottom() <= layout.contentHeight;
+        if (i) cardsApart &= c.y >= layout.cards[i - 1].rect.bottom();
+    }
+    passOrFail("cards share one column and never overlap", cardsInside && cardsApart);
+    bool itemsInCards = true;
+    for (const auto& item : layout.items) {
+        bool inside = false;
+        for (const auto& c : layout.cards) inside |= item.rect.y >= c.rect.y && item.rect.bottom() <= c.rect.bottom() && c.section == item.section;
+        itemsInCards &= inside;
+    }
+    passOrFail("every row sits inside a card of its own section", itemsInCards);
+    passOrFail("the content is taller than the view, so it scrolls continuously", maxScroll(layout) > 0);
 
-    // 赞赏那行的两段颜色：红心必须是红的、文字必须是蓝的，而且各自压在卡片底色上
-    // 都要读得清。颜色写错不会报错也不会崩，只会让那行字在某一套主题下糊进背景里，
-    // 或者让「红心」变成一个灰心。
-    using namespace SettingLayout;
-    passOrFail("the donate heart stays red and the words stay blue in both themes",
-        ContrastRatio::isClearlyRed(ABOUT_DONATE_HEART_DARK) &&
-        ContrastRatio::isClearlyRed(ABOUT_DONATE_HEART_LIGHT) &&
-        ContrastRatio::isClearlyBlue(ABOUT_DONATE_WORDS_DARK) &&
-        ContrastRatio::isClearlyBlue(ABOUT_DONATE_WORDS_LIGHT));
-    // 文字按正文的 4.5:1 要求；红心是个图形，按非文字内容的 3:1
-    passOrFail("the donate line stays readable on the About card in both themes",
-        ContrastRatio::between(ABOUT_DONATE_WORDS_DARK, ABOUT_CARD_BACKGROUND_DARK) >= 4.5 &&
-        ContrastRatio::between(ABOUT_DONATE_WORDS_LIGHT, ABOUT_CARD_BACKGROUND_LIGHT) >= 4.5 &&
-        ContrastRatio::between(ABOUT_DONATE_HEART_DARK, ABOUT_CARD_BACKGROUND_DARK) >= 3.0 &&
-        ContrastRatio::between(ABOUT_DONATE_HEART_LIGHT, ABOUT_CARD_BACKGROUND_LIGHT) >= 3.0);
-    // 两段必须是两个颜色——合成一段同色绘制的话，这个入口就只是一行普通灰字了
-    passOrFail("the heart and the words are drawn in two different colours",
-        ABOUT_DONATE_HEART_DARK != ABOUT_DONATE_WORDS_DARK &&
-        ABOUT_DONATE_HEART_LIGHT != ABOUT_DONATE_WORDS_LIGHT);
+    // ---- Scroll Spy ----
+    passOrFail("the first section is active at the top", activeSection(layout, 0) == Section::General);
+    bool spy = true;
+    for (int s = 0; s < SECTION_COUNT; ++s) {
+        const int target = scrollTargetFor(layout, static_cast<Section>(s));
+        spy &= activeSection(layout, target) == static_cast<Section>(s) || target == maxScroll(layout);
+    }
+    passOrFail("clicking a section scrolls to a position where that section is highlighted", spy);
+    passOrFail("at the very bottom the last section is highlighted", activeSection(layout, maxScroll(layout)) == Section::About);
+    bool spyMonotonic = true;
+    for (int y = 0, last = 0; y <= maxScroll(layout); y += 37) {
+        const int now = static_cast<int>(activeSection(layout, y));
+        spyMonotonic &= now >= last; last = now;
+    }
+    passOrFail("scrolling down never moves the highlight backwards", spyMonotonic);
+    const Rect deep{ CARD_X, layout.contentHeight - 300, CARD_W, 44 };
+    const int revealed = scrollToReveal(layout, 0, deep);
+    passOrFail("revealing a row brings it fully into the view",
+        deep.y >= revealed && deep.bottom() <= revealed + VIEW_HEIGHT && scrollToReveal(layout, revealed, deep) == revealed);
 
-    // 收款码在界面上必须大到还能扫。曾经按 184 逻辑像素画，支付宝那个码模块密，
-    // 每模块不到四个像素，边界糊成灰的——界面上看着是个二维码，扫码器认不出来。
-    // 模块数从资源图量（见 runTests.ps1 的「赞赏收款码」一环），这里只钉显示尺寸。
-    passOrFail("the donation codes are drawn large enough to still scan",
-        SettingLayout::ABOUT_DONATE_QR_SIZE >= 220 &&
-        SettingLayout::aboutDonateQr(0).width == SettingLayout::ABOUT_DONATE_QR_SIZE &&
-        SettingLayout::aboutDonateQr(1).width == SettingLayout::ABOUT_DONATE_QR_SIZE);
-    passOrFail("general settings pair switches and keep segmented rows full width",
-        SettingLayout::GENERAL_CHECK_BOXES[0].y == SettingLayout::GENERAL_CHECK_BOXES[1].y &&
-        SettingLayout::GENERAL_CHECK_BOXES[0].x < SettingLayout::GENERAL_CHECK_BOXES[1].x &&
-        SettingLayout::GENERAL_RADIOS[0].x == SettingLayout::GENERAL_RADIOS[1].x &&
-        SettingLayout::GENERAL_RADIOS[0].width == SettingLayout::GENERAL_RADIOS[1].width &&
-        SettingLayout::GENERAL_RADIOS[0].y < SettingLayout::GENERAL_RADIOS[1].y);
-    passOrFail("remember-monitor and animation controls have a visible vertical gap",
-        SettingLayout::GENERAL_CHECK_BOXES.back().y +
-            SettingLayout::GENERAL_CHECK_BOXES.back().height <
-            SettingLayout::GENERAL_RADIOS.front().y);
-    passOrFail("shortcut settings expose every configurable keyboard action",
-        SettingLayout::SHORTCUT_KEYBOARD_ROW_COUNT ==
-            static_cast<int>(ShortcutConfig::Action::Count) &&
-        SettingLayout::shortcutKeyboardRow(0).y <
-            SettingLayout::shortcutKeyboardRow(SettingLayout::SHORTCUT_KEYBOARD_ROW_COUNT - 1).y &&
-        SettingLayout::shortcutItemsAreSeparated());
-    passOrFail("only overflowing settings pages enable a compact scrollbar",
-        SettingLayout::maxScrollOffset(SettingLayout::GENERAL_CONTENT_HEIGHT) > 0 &&
-        SettingLayout::maxScrollOffset(SettingLayout::ABOUT_CONTENT_HEIGHT) == 0 &&
-        SettingLayout::maxScrollOffset(SettingLayout::SHORTCUT_CONTENT_HEIGHT) > 0 &&
-        SettingLayout::scrollbarThumbHeight(SettingLayout::SHORTCUT_CONTENT_HEIGHT) >= 32 &&
-        SettingLayout::scrollbarThumbHeight(SettingLayout::SHORTCUT_CONTENT_HEIGHT) <
-            SettingLayout::CONTENT_VIEW_HEIGHT);
-    passOrFail("about build details follow the author and repository buttons stay at the bottom",
-        SettingLayout::aboutLayoutIsOrdered() &&
-        SettingLayout::ABOUT_HERO_CARD.y + SettingLayout::ABOUT_HERO_CARD.height <
-            SettingLayout::ABOUT_PROJECT_BUTTON.y &&
-        SettingLayout::ABOUT_PROJECT_BUTTON.y +
-            SettingLayout::ABOUT_PROJECT_BUTTON.height ==
-            SettingLayout::ABOUT_CONTENT_HEIGHT - SettingLayout::PAGE_PADDING);
-    passOrFail("settings scroll offsets are clamped to the content bounds",
-        SettingLayout::clampScrollOffset(SettingLayout::SHORTCUT_CONTENT_HEIGHT, -10) == 0 &&
-        SettingLayout::clampScrollOffset(SettingLayout::SHORTCUT_CONTENT_HEIGHT, 10000) ==
-            SettingLayout::maxScrollOffset(SettingLayout::SHORTCUT_CONTENT_HEIGHT));
+    // ---- 控件几何 ----
+    bool controls = true;
+    for (const auto& item : layout.items) {
+        if (item.block != Block::Option) continue;
+        const auto& row = OPTION_ROWS[item.index];
+        const auto& r = item.rect;
+        auto inside = [&](const Rect& c) { return c.x >= r.x && c.right() <= r.right() && c.y >= r.y && c.bottom() <= r.bottom(); };
+        if (row.kind == Kind::Toggle) controls &= inside(toggleTrack(r));
+        if (row.kind == Kind::Slider) {
+            const auto track = sliderTrack(r);
+            controls &= inside(track) && inside(sliderValue(r));
+            for (int level = 0; level < row.options; ++level)
+                controls &= sliderLevelAt(track, row.options, sliderKnobX(track, row.options, level)) == level;
+        }
+        if (row.kind == Kind::Segmented) {
+            const bool stacked = r.height == STACK_H;
+            const auto group = segmentGroup(r, stacked);
+            controls &= inside(group) && segment(group, row.options, row.options - 1).right() == group.right();
+            for (int o = 0; o < row.options; ++o)
+                controls &= segmentAt(group, row.options, segment(group, row.options, o).centerX()) == o;
+            if (!stacked) controls &= labelRect(r, false).right() <= group.x;
+        }
+    }
+    passOrFail("every toggle, segment and slider level sits in its row and round-trips through hit testing", controls);
+
+    auto blockRect = [&](Block b) { for (const auto& i : layout.items) if (i.block == b) return i.rect; return Rect{}; };
+    const auto keyboard = blockRect(Block::Keyboard);
+    bool keys = true;
+    for (int i = 0; i < KEYBOARD_ROWS; ++i) {
+        const auto row = keyboardRow(keyboard, i), cap = keyCap(keyboard, i), clear = keyClear(keyboard, i);
+        keys &= row.bottom() <= keyboardFooter(keyboard).y && cap.right() <= clear.x && clear.right() <= row.right() && cap.y >= row.y && cap.bottom() <= row.bottom();
+    }
+    passOrFail("all 37 shortcut rows fit the keyboard card with key box and clear button side by side", keys);
+    const auto association = blockRect(Block::Association);
+    bool tags = associationTag(association, 82).bottom() <= associationNote(association).y;
+    for (int i = 0; i < 4; ++i) tags &= associationButton(association, i).bottom() <= association.bottom();
+    tags &= associationButton(association, 2).right() < associationButton(association, 3).x;
+    passOrFail("83 format tags, the note and the four buttons all fit the association card", tags);
+    const auto about = blockRect(Block::About);
+    passOrFail("about buttons and both QR codes stay inside the about card",
+        aboutButton(about, 0).right() < aboutButton(about, 1).x && aboutButton(about, 1).bottom() <= about.bottom() &&
+        aboutQr(about, 1).right() <= about.right() && aboutQr(about, 0).bottom() + 40 <= aboutButton(about, 0).y);
+    const auto editors = blockRect(Block::Editors);
+    passOrFail("editor name, path and remove controls do not overlap",
+        editorName(editors, 2).right() <= editorPath(editors, 2).x && editorPath(editors, 2).right() <= editorRemove(editors, 2).x &&
+        editorRemove(editors, 2).bottom() <= editors.bottom() - 40);
+    passOrFail("the footer and done button sit below the scrolling view",
+        FOOTER_RECT.y == VIEW_HEIGHT && DONE_BUTTON.y >= VIEW_HEIGHT && DONE_BUTTON.bottom() <= HEIGHT && DONE_BUTTON.right() <= WIDTH);
+    passOrFail("search box and all navigation items fit the sidebar",
+        SEARCH.right() <= SIDEBAR && navItem(SECTION_COUNT - 1).bottom() <= HEIGHT - 16 && resultItem(MAX_RESULTS - 1).bottom() <= HEIGHT);
+    passOrFail("external entries open General, Associations, Shortcuts and About",
+        sectionForEntry(0) == Section::General && sectionForEntry(1) == Section::Association &&
+        sectionForEntry(2) == Section::Shortcuts && sectionForEntry(3) == Section::About);
+
+    // ---- 搜索 ----
+    passOrFail("search matches any language, ignores ASCII case and needs every word",
+        matches("主题 Theme 主題", "theme") && matches("主题 Theme 主題", "THE") && matches("主题 Theme 主題", "主题") &&
+        matches("右键拖动缩放 Right-drag zoom", "right zoom") && !matches("主题 Theme", "theme x") && !matches("主题", "") && !matches("主题", "   "));
+
+    // ---- 主题对比度（WCAG）----
+    bool contrast = true;
+    for (const auto* c : { &SettingsTheme::Light, &SettingsTheme::Dark }) {
+        contrast &= ContrastRatio::between(c->text, c->card) >= 4.5 && ContrastRatio::between(c->text, c->page) >= 4.5 &&
+            ContrastRatio::between(c->text, c->sidebar) >= 4.5 && ContrastRatio::between(c->textMuted, c->card) >= 4.5 &&
+            ContrastRatio::between(c->textMuted, c->control) >= 4.5 && ContrastRatio::between(c->textMuted, c->page) >= 4.5 &&
+            ContrastRatio::between(c->onAccent, c->accent) >= 4.5 && ContrastRatio::between(c->accent, c->card) >= 3.0 &&
+            ContrastRatio::between(c->accent, c->navActive) >= 3.0 && ContrastRatio::between(c->text, c->navActive) >= 4.5 &&
+            ContrastRatio::between(c->text, c->highlight) >= 4.5 && ContrastRatio::between(c->text, c->segmentOn) >= 4.5 && ContrastRatio::between(c->text, c->hover) >= 4.5 &&
+            ContrastRatio::between(c->scrollThumb, c->page) >= 2.0 && ContrastRatio::between(c->danger, c->hover) >= 3.0;
+    }
+    passOrFail("settings theme text, accents and controls meet WCAG contrast in light and dark", contrast);
 }
 
 void expectExternalEditorConfig() {
@@ -5264,7 +5035,7 @@ int main(int argc, char* argv[]) {
     expectPresentationLayout();
     expectMonitorPlacement();
     expectEscapeBehavior();
-    expectSettingLayout();
+    expectSettingsPage();
     expectHomeScreenLayout();
     expectTextRendering();
     expectImageInfoPresentation();
