@@ -1826,9 +1826,17 @@ public:
         startupImagePath = std::move(path);
     }
 
+    // 预览按窗口所在屏幕的长边取（ImageDatabase::setPreviewEdge），换屏、改分辨率时跟着变
+    void updatePreviewEdge() {
+        MONITORINFO monitor{ sizeof(monitor) };
+        if (GetMonitorInfoW(MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST), &monitor))
+            imgDB.setPreviewEdge(std::max(monitor.rcMonitor.right - monitor.rcMonitor.left, monitor.rcMonitor.bottom - monitor.rcMonitor.top));
+    }
+
     void onWindowCreated() override {
         // 色彩管理要按窗口所在的显示器取 profile，这时候句柄已经有了
         imgDB.setColorManagementWindow(m_hWnd);
+        updatePreviewEdge();
 
         if (startupImagePath.empty())
             return;
@@ -2184,15 +2192,22 @@ public:
             return true;
         }
 
+        if (auto preview = imgDB.tryMakePreviewAsset(pendingImagePath)) {
+            // 已经显示过预览时，只有新的明显更清楚（长边至少翻倍）才再换：
+            // 大 JPEG 先顶上系统给的 160 像素小图，几百毫秒后缩小解码出来的清楚预览再换上。
+            const auto edgeOf = [](const cv::Mat& m) { return std::max(m.cols, m.rows); };
+            const bool sharper = !pendingPreviewShown || (curPar.imageAssetPtr && curPar.imageAssetPtr->isLoading &&
+                edgeOf(preview->primaryFrame) >= edgeOf(curPar.imageAssetPtr->primaryFrame) * 2);
+            if (sharper) {
+                pendingPreviewShown = true;
+                adoptImage(preview);
+                StartupTrace::mark("preview.shown");
+                operateQueue.push({ ActionENUM::refresh });
+                return true;
+            }
+        }
         if (pendingPreviewShown)
             return false;
-
-        if (auto preview = imgDB.tryMakePreviewAsset(pendingImagePath)) {
-            pendingPreviewShown = true;
-            adoptImage(preview);
-            operateQueue.push({ ActionENUM::refresh });
-            return true;
-        }
 
         // 超过这个时长仍没有预览，说明这个文件系统给不出缩略图，清空画面等真图
         constexpr int64_t PREVIEW_GRACE_MS = 250;
@@ -4255,6 +4270,7 @@ public:
             GlobalVar::settingParameter.reserve[ViewingOptions::LONG_IMAGE] == 0;
         winWidth = width;
         winHeight = height;
+        updatePreviewEdge();
         psdDock.layout(winWidth,winHeight,overlayDpi());
         readerDirty = true;
 

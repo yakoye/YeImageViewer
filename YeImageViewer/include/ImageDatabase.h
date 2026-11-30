@@ -5,6 +5,8 @@
 #include "HomeScreenLayout.h"
 #include "TextDrawer.h"
 #include "ShellThumbnail.h"
+#include "JpegPreview.h"
+#include "StartupTrace.h"
 #include "DecodeEstimate.h"
 
 #include "videoDecoder.h"
@@ -406,6 +408,24 @@ public:
         decodeEstimate.record(path, bytes, elapsedMs);
     }
 
+    // 调用方须持有 previewMutex
+    void trimPreviewCache() {
+        const auto bytes = [this] {
+            std::size_t total = 0;
+            for (const auto& [name, entry] : previewReady) total += entry.thumb.total() * entry.thumb.elemSize();
+            return total;
+        };
+        while (previewOrder.size() > 1 && (previewOrder.size() > PREVIEW_CACHE_MAX || bytes() > PREVIEW_CACHE_BYTES)) {
+            previewReady.erase(previewOrder.front());
+            previewOrder.pop_front();
+        }
+    }
+
+    // 主窗口告知所在屏幕的长边（物理像素），预览按它取，夹在 1024～2560。
+    void setPreviewEdge(int screenLongEdge) {
+        previewEdge = std::clamp(screenLongEdge, PREVIEW_MIN_EDGE, PREVIEW_MAX_EDGE);
+    }
+
     // 请求为该文件取一张模糊预览。已取过（无论成败）或已在队列中则直接返回。
     void requestPreview(const wstring& key) {
         // 主页占位用的是窗口标题而非路径，不是真文件，没必要去问系统要缩略图
@@ -627,8 +647,14 @@ private:
     // 预览图取自 Windows 缩略图服务，毫秒级返回，解码慢的大图靠它先顶上。
     // 取不到的文件也会在 previewReady 里留一条空记录，避免每次翻到都重试一遍。
 
-    static constexpr int PREVIEW_MAX_EDGE = 1024;
+    // 预览要多大：跟着窗口所在屏幕的长边走（主窗口通过 setPreviewEdge 告知），1024～2560。
+    // Windows 的缩略图缓存本来就有 2560 这一档，第二次要同一张图时直接从它的缓存出，三四十毫秒。
+    static constexpr int PREVIEW_MIN_EDGE = 1024;
+    static constexpr int PREVIEW_MAX_EDGE = 2560;
+    std::atomic<int> previewEdge{ PREVIEW_MIN_EDGE };
     static constexpr std::size_t PREVIEW_CACHE_MAX = 16;
+    // 预览变大以后按张数封顶不够：16 张 2560² 的 BGRA 是 400 MB。再按字节封顶。
+    static constexpr std::size_t PREVIEW_CACHE_BYTES = 160ull * 1024 * 1024;
 
     struct PreviewEntry {
         cv::Mat thumb;            // 取不到缩略图时为空
@@ -676,18 +702,39 @@ private:
             if (estimated < DecodeEstimate::MIN_SHOWN_MS)
                 estimated = 0;
 
-            cv::Mat thumb = ShellThumbnail::fetch(key, PREVIEW_MAX_EDGE);
+            const int edge = previewEdge.load();
+            cv::Mat thumb = ShellThumbnail::fetch(key, edge);
+            const int thumbEdge = thumb.empty() ? 0 : std::max(thumb.cols, thumb.rows);
+            // 大 JPEG 的系统预览常常只是自带的 EXIF 小图（160 像素那种），这时再自己按 1/8～1/2 缩小解一张
+            const bool tryJpeg = JpegPreview::isJpegPath(key) &&
+                (dims.width <= 0 || dims.height <= 0 || JpegPreview::wanted(thumbEdge, dims.width * dims.height, edge));
 
+            // 先把系统给的存上（哪怕很小，也比空着强），缩小解码出来以后再原地换成清楚的那张；
+            // 主窗口发现预览变清楚了会再换一次（见 main.cpp 的 adoptPendingImageIfReady）。
             {
                 std::lock_guard<std::mutex> lock(previewMutex);
                 previewQueued.erase(key);
                 previewReady[key] = PreviewEntry{ std::move(thumb), estimated,
-                static_cast<int>(dims.width), static_cast<int>(dims.height) };
+                    static_cast<int>(dims.width), static_cast<int>(dims.height) };
                 previewOrder.push_back(key);
+                trimPreviewCache();
+            }
 
-                while (previewOrder.size() > PREVIEW_CACHE_MAX) {
-                    previewReady.erase(previewOrder.front());
-                    previewOrder.pop_front();
+            if (tryJpeg) {
+                auto scaled = JpegPreview::decode(key, edge);
+                if (!scaled.image.empty() && JpegPreview::wanted(thumbEdge,
+                        static_cast<long long>(scaled.sourceWidth) * scaled.sourceHeight, edge)) {
+                    handleExifOrientation(scaled.orientation, scaled.image);
+                    const bool swapped = scaled.orientation >= 5;
+                    std::lock_guard<std::mutex> lock(previewMutex);
+                    if (auto it = previewReady.find(key); it != previewReady.end()) {
+                        it->second.thumb = std::move(scaled.image);
+                        // 和真图解完、按 EXIF 转正之后的尺寸一致
+                        it->second.sourceWidth = swapped ? scaled.sourceHeight : scaled.sourceWidth;
+                        it->second.sourceHeight = swapped ? scaled.sourceWidth : scaled.sourceHeight;
+                        trimPreviewCache();
+                    }
+                    StartupTrace::mark("preview.jpegScaled");
                 }
             }
         }

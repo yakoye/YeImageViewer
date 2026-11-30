@@ -78,6 +78,7 @@
 #include "ImmersiveTransition.h"
 #include "ImageInvert.h"
 #include "LayerHint.h"
+#include "JpegPreview.h"
 #include "TooltipPolicy.h"
 #include "ZoomEditPolicy.h"
 #include "StbImageDecoder.h"
@@ -791,6 +792,53 @@ void expectLayerHint() {
     const auto moved = place(1200, 800, 96, 160, 0, close);
     passOrFail("layer hint moves left of the immersive close button", !intersects(moved, close) && moved.x + moved.width <= close.x && moved.y == LOGICAL_MARGIN);
     passOrFail("layer hint is dropped when the window is too small", place(150, 40, 96, 160).empty());
+}
+
+void expectJpegPreview() {
+    using namespace JpegPreview;
+    passOrFail("jpeg preview only for big images whose system preview is too small",
+        wanted(160, 134'000'000, 2560) && !wanted(2560, 134'000'000, 2560) && !wanted(160, 8'000'000, 2560) && wanted(0, 20'000'000, 1024));
+    passOrFail("jpeg preview picks the cheapest scale that still covers 60% of the screen edge",
+        chooseDenominator(14173, 2560) == 8 && chooseDenominator(6400, 2560) == 4 && chooseDenominator(6000, 2560) == 2 && chooseDenominator(4000, 2560) == 2 && chooseDenominator(3000, 2560) == 2);
+    passOrFail("jpeg preview recognises jpeg extensions case-insensitively",
+        isJpegPath(L"C:/a/B.JPG") && isJpegPath(L"x.jpeg") && isJpegPath(L"x.jfif") && !isJpegPath(L"x.png") && !isJpegPath(L"x.jpg.png"));
+
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    // RGB：生成一张 4000x3000 的四色 JPEG，缩小解出来尺寸对、颜色对
+    cv::Mat source(3000, 4000, CV_8UC3);
+    source(cv::Rect(0, 0, 2000, 1500)).setTo(cv::Scalar(0, 0, 255));
+    source(cv::Rect(2000, 0, 2000, 1500)).setTo(cv::Scalar(0, 255, 0));
+    source(cv::Rect(0, 1500, 2000, 1500)).setTo(cv::Scalar(255, 0, 0));
+    source(cv::Rect(2000, 1500, 2000, 1500)).setTo(cv::Scalar(40, 120, 200));
+    std::vector<uchar> encoded;
+    cv::imencode(".jpg", source, encoded, { cv::IMWRITE_JPEG_QUALITY, 95 });
+    const auto file = std::filesystem::temp_directory_path() / L"ye-jpeg-preview-test.jpg";
+    std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(encoded.data()), static_cast<std::streamsize>(encoded.size()));
+    const auto rgb = decode(file.wstring(), 2560);
+    const auto closeTo = [](const cv::Mat& m, int x, int y, int b, int g, int r) {
+        const auto& p = m.at<cv::Vec4b>(y, x);
+        return std::abs(p[0] - b) <= 12 && std::abs(p[1] - g) <= 12 && std::abs(p[2] - r) <= 12 && p[3] == 255;
+    };
+    passOrFail("jpeg preview decodes at 1/2 scale with the stored size reported",
+        rgb.image.cols == 2000 && rgb.image.rows == 1500 && rgb.sourceWidth == 4000 && rgb.sourceHeight == 3000 && rgb.orientation == 1);
+    passOrFail("jpeg preview keeps colours and channel order",
+        !rgb.image.empty() && closeTo(rgb.image, 500, 400, 0, 0, 255) && closeTo(rgb.image, 1500, 400, 0, 255, 0) &&
+        closeTo(rgb.image, 500, 1100, 255, 0, 0) && closeTo(rgb.image, 1500, 1100, 40, 120, 200));
+    std::filesystem::remove(file);
+
+    // CMYK：四个象限分别是纯 C、纯 M、纯 Y、纯 K（无 ICC，走公式换算），缩小解出来是青、品红、黄、黑
+    const auto cmyk = decode(L"test/image-tools/cmyk-quadrants.jpg", 256);
+    const auto px = [&](int x, int y) { return cmyk.image.at<cv::Vec4b>(y, x); };
+    bool colours = !cmyk.image.empty();
+    if (colours) {
+        const int w = cmyk.image.cols, h = cmyk.image.rows;
+        const auto c = px(w / 4, h / 4), m = px(w * 3 / 4, h / 4), y = px(w / 4, h * 3 / 4), k = px(w * 3 / 4, h * 3 / 4);
+        colours = c[2] < 40 && c[1] > 215 && c[0] > 215 &&     // 青：R 低
+                  m[1] < 40 && m[2] > 215 && m[0] > 215 &&     // 品红：G 低
+                  y[0] < 40 && y[1] > 215 && y[2] > 215 &&     // 黄：B 低
+                  k[0] < 40 && k[1] < 40 && k[2] < 40;         // 黑
+    }
+    passOrFail("cmyk jpeg preview converts inks to the right colours", colours && cmyk.image.cols == 256 && cmyk.image.rows == 192);
 }
 
 void expectImageInvert() {
@@ -5040,6 +5088,7 @@ int main(int argc, char* argv[]) {
     expectImmersiveTransition();
     expectImageInvert();
     expectLayerHint();
+    expectJpegPreview();
     expectTooltipPolicy();
     expectZoomEditPolicy();
     expectSlideshowPolicy();
