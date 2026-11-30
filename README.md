@@ -14,6 +14,7 @@
 **Huabang ImageViewer**（花棒看图）是一款简约、快速的原生 Windows 图片查看器，支持常见静态图、动图、RAW、iOS Live Photo 和 Android Motion Photo，并提供 EXIF 查看、打印、简单编辑和文件关联功能。
 
 > **关于名字**：花棒（学名 *Hedysarum scoparium*）是作者家乡的一种沙生植物，耐旱、扎根深，开紫红色的花，本软件以它命名。
+> 花棒在蒙古语里有一个美丽的名字——“达蓝海丽斯”，翻译成汉语是“七十七层皮”的意思：为了抵御沙漠中的紫外线、避免被灼伤，花棒的皮会一层层褪去，寿命可达 70 多年。
 > 本项目**原名 YeImageViewer**，自 v1.41.0 起改名为 Huabang ImageViewer，仓库地址改为 https://github.com/yakoye/Huabang-ImageViewer 。
 > 从旧版升级不用做任何事：把新的 `huabang-imageviewer.exe` 放在原来的目录里运行，旧的 `YeImageViewer.db` 设置、取色历史和文件关联会自动接过来。
 

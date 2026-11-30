@@ -14,6 +14,7 @@
 **Huabang ImageViewer** is a minimal, fast native Windows image viewer. It supports common still images, animations, RAW files, iOS Live Photos, and Android Motion Photos, together with EXIF display, printing, simple editing, and file associations.
 
 > **About the name**: Huabang (花棒, *Hedysarum scoparium*) is a sand-dwelling desert shrub from the author's hometown — drought-hardy, deep-rooted, with purple-red flowers. The viewer is named after it.
+> In Mongolian it has a beautiful name, 达蓝海丽斯 (written in Chinese as "Dalanhailisi"), meaning "seventy-seven layers of bark": to withstand the desert's ultraviolet light and avoid being scorched, the shrub sheds its bark layer after layer, and it can live for more than 70 years.
 > This project was **formerly named YeImageViewer**; it was renamed to Huabang ImageViewer in v1.41.0 and now lives at https://github.com/yakoye/Huabang-ImageViewer .
 > Upgrading needs no extra steps: put the new `huabang-imageviewer.exe` in the old folder and run it — your old `YeImageViewer.db` settings, color history, and file associations carry over automatically.
 
