@@ -947,6 +947,10 @@ HMENU D3D11App::CreateContextMenu(HWND hwnd) {
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
     AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::toggleExifDisplay, getUIStringW(28));
+    AppendMenuW(hMenu, MF_STRING | (app && app->CanInvertDisplay() ? MF_ENABLED : MF_GRAYED),
+        (UINT_PTR)ContextMenu::invertDisplay,
+        app && app->IsDisplayInverted() ? trW(L"取消反色", L"Undo invert colors", L"取消反色") :
+            trW(L"反色显示", L"Invert colors", L"反色顯示"));
     HMENU readerMenu = CreatePopupMenu();
     const auto* readingOptions = GlobalVar::settingParameter.reserve;
     const bool readingOn = readingOptions[ViewingOptions::READING] != 0;

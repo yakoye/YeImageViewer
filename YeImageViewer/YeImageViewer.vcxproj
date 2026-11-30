@@ -218,6 +218,7 @@
     <ClInclude Include="include\ZoomPolicy.h" />
     <ClInclude Include="include\CloseFadePolicy.h" />
     <ClInclude Include="include\ImmersiveTransition.h" />
+    <ClInclude Include="include\ImageInvert.h" />
     <ClInclude Include="include\TooltipPolicy.h" />
     <ClInclude Include="include\ZoomEditPolicy.h" />
     <ClInclude Include="Resource.h" />

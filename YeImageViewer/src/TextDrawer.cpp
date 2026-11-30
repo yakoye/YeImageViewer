@@ -266,8 +266,12 @@ void TextDrawer::drawNativeText(cv::Mat& img, cv::Rect rect, const char* str,
         auto* source = reinterpret_cast<uint32_t*>(
             static_cast<uint8_t*>(bitmapBits) + (bitmapY + row) * rowBytes) + bitmapX;
         auto* destination = reinterpret_cast<uint32_t*>(img.ptr(clippedRect.y + row)) + clippedRect.x;
+        // 只写回字形真正改过的像素。原先整块矩形都写成 alpha=255：沉浸显示图外那层是预乘的
+        // 半透明黑（RGB 0、alpha 153），一行文字过去就留下一整条不透明的黑（论坛 126，
+        // 信息面板「纯文字」模式的黑色块）。GDI 不维护 alpha，用 RGB 有没有变来判断。
         for (int column = 0; column < clippedRect.width; ++column)
-            destination[column] = source[column] | 0xFF000000u;
+            if (((source[column] ^ destination[column]) & 0x00FFFFFFu) != 0)
+                destination[column] = source[column] | 0xFF000000u;
     }
 
     SelectObject(memoryDc, oldFont);

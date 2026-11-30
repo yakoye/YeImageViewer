@@ -20,6 +20,7 @@
     [switch]$ReaderPanOnly,
     [switch]$ShortcutAuditOnly,
     [switch]$TooltipOnly,
+    [switch]$InvertOnly,
     [switch]$RapidPanOnly,
     [switch]$InertiaOnly,
     [switch]$InertiaAxesOnly,
@@ -1353,6 +1354,30 @@ function Test-ToolbarTooltip {
     Hover 20 20
 }
 
+# 「反色显示」（右键菜单，论坛 126）：画面中心那个像素变成 255−c，再点一次原样回来。
+# 菜单命令号 = ContextMenu::invertDisplay（saveImageCopy=1400 起数到第 7 个）。
+function Test-InvertDisplay {
+    $s=Wait-State {param($v) $v.loading -eq '0' -and $v.viewSettled -eq '1'} '反色测试前图片未就绪'
+    Assert-True ($s.invertDisplay -eq '0') '启动时不反色'
+    $client=New-Object ViewingRegressionNative+RECT
+    [void][ViewingRegressionNative]::GetClientRect($window,[ref]$client)
+    $cx=[int]($client.Right/2); $cy=[int]($client.Bottom/2)
+    $before=Screen-Pixel $cx $cy
+    Command 1406
+    $null=Wait-State {param($v) $v.invertDisplay -eq '1'} '右键「反色显示」没有生效'
+    Start-Sleep -Milliseconds 250
+    $after=Screen-Pixel $cx $cy $true
+    $diff=[Math]::Max([Math]::Abs($after.R-(255-$before.R)),[Math]::Max([Math]::Abs($after.G-(255-$before.G)),[Math]::Abs($after.B-(255-$before.B))))
+    Assert-True ($diff -le 8) ("反色后画面中心变为 255−c：$($before.R),$($before.G),$($before.B) → $($after.R),$($after.G),$($after.B)")
+    Command 1406
+    $null=Wait-State {param($v) $v.invertDisplay -eq '0'} '再点一次没有取消反色'
+    Start-Sleep -Milliseconds 250
+    $back=Screen-Pixel $cx $cy $true
+    $diff=[Math]::Max([Math]::Abs($back.R-$before.R),[Math]::Max([Math]::Abs($back.G-$before.G),[Math]::Abs($back.B-$before.B)))
+    Assert-True ($diff -le 8) ("取消反色后恢复原色：$($back.R),$($back.G),$($back.B)")
+    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr](-2),0,0,0,0,0x0013)
+}
+
 # 关掉设置马上再开：窗口销毁后设置线程还要写设置文件，这段时间里 isWorking 仍为真，
 # 旧版本会去「激活」已经不存在的窗口，请求直接丢掉（全量闸门里偶发、单独跑抓不到）。
 function Test-SettingsReopen {
@@ -1799,6 +1824,7 @@ try {
     }
     if ($ShortcutAuditOnly) {Test-SettingsReopen; Test-ShortcutAudit; return}
     if ($TooltipOnly) {Test-ToolbarTooltip; return}
+    if ($InvertOnly) {Test-InvertDisplay; return}
     if ($ActualSizeOnly) {
         Stop-Viewer
         $bigFolder=Join-Path $testRoot 'big-pages'

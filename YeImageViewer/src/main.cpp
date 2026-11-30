@@ -32,6 +32,7 @@
 #include "ZoomPolicy.h"
 #include "CloseFadePolicy.h"
 #include "ImmersiveTransition.h"
+#include "ImageInvert.h"
 #include "ZoomEditPolicy.h"
 #include "ToolbarCommand.h"
 #include "OpenWithRegistrar.h"
@@ -3956,6 +3957,9 @@ public:
         switch ((ContextMenu)wParam) {
         case ContextMenu::saveImageCopy: saveCurrentImageCopy(); break;
         case ContextMenu::saveImageOriginal: saveCurrentOriginal(); break;
+        case ContextMenu::invertDisplay:
+            if (CanInvertDisplay()) { invertDisplay = !invertDisplay; operateQueue.push({ ActionENUM::refresh }); }
+            break;
         case ContextMenu::screenColorPicker: openScreenPicker(); break;
         case ContextMenu::colorEditor: openColorPanel(); break;
         case ContextMenu::psdLayers:
@@ -4435,10 +4439,36 @@ public:
         }
     }
 
+    // 所有出图路径的入口：先画图，「反色显示」开着就把画出来的图片区域反色（ImageInvert.h）。
+    // 只改屏幕，不改文件，也不影响复制/保存/打印。
     void drawCanvas(const cv::Mat& srcImg, cv::Mat& canvas) const {
+        drawCanvasImage(srcImg, canvas);
+        if (invertDisplay && !readingEnabled()) invertDrawnImage(srcImg, canvas);
+    }
+
+    void invertDrawnImage(const cv::Mat& srcImg, cv::Mat& canvas) const {
+        if (canvas.empty() || canvas.type() != CV_8UC4) return;
+        // 和 drawCanvasImage 用同一套坐标：PSD 图层面板打开时图片只画在左边的视口里。
+        const bool docked = psdDock.opened() && canvas.cols == winWidth && imageViewportWidth() < canvas.cols;
+        const cv::Mat& source = docked && !psdDock.image().empty() ? psdDock.image() : srcImg;
+        const int viewportW = docked ? imageViewportWidth() : canvas.cols;
+        const bool upright = curPar.rotation == 0 || curPar.rotation == 2;
+        const int srcW = upright ? source.cols : source.rows, srcH = upright ? source.rows : source.cols;
+        if (srcW <= 0 || srcH <= 0) return;
+        const double renderedW = (double)srcW * curPar.zoomCur / curPar.ZOOM_BASE;
+        const double renderedH = (double)srcH * curPar.zoomCur / curPar.ZOOM_BASE;
+        const int deltaW = curPar.slideCur.x + (int)std::round((viewportW - renderedW) / 2.0);
+        const int deltaH = curPar.slideCur.y + (int)std::round((canvas.rows - renderedH) / 2.0);
+        const cv::Rect area = cv::Rect(deltaW, deltaH, (int)std::round(renderedW), (int)std::round(renderedH)) &
+            cv::Rect(0, 0, viewportW, canvas.rows);
+        for (int y = area.y; y < area.y + area.height; ++y)
+            ImageInvert::invertPremultipliedBgra(canvas.ptr<uint8_t>(y) + area.x * 4, area.width);
+    }
+
+    void drawCanvasImage(const cv::Mat& srcImg, cv::Mat& canvas) const {
         if(psdDock.opened() && canvas.cols==winWidth && imageViewportWidth()<canvas.cols) {
             cv::Mat content(canvas.rows,imageViewportWidth(),canvas.type());
-            drawCanvas(psdDock.image().empty()?srcImg:psdDock.image(),content);
+            drawCanvasImage(psdDock.image().empty()?srcImg:psdDock.image(),content);
             content.copyTo(canvas(cv::Rect(0,0,content.cols,content.rows)));
             return;
         }
@@ -6066,7 +6096,7 @@ public:
             state << "pref" << slot << '=' << setting.reserve[slot] << '\n';
         const auto rect = currentImageRect();
         put("left", rect.left); put("top", rect.top); put("right", rect.right); put("bottom", rect.bottom);
-        put("loading", curPar.imageAssetPtr->isLoading || !pendingImagePath.empty() ? 1 : 0); put("rotation", curPar.rotation); put("flipH", curPar.flipHorizontal); put("flipV", curPar.flipVertical);
+        put("loading", curPar.imageAssetPtr->isLoading || !pendingImagePath.empty() ? 1 : 0); put("rotation", curPar.rotation); put("flipH", curPar.flipHorizontal); put("invertDisplay", invertDisplay ? 1 : 0); put("flipV", curPar.flipVertical);
         // 开场动画期间画面还在长大，读屏的测试要等它放完才算稳定。
         put("viewSettled", curPar.zoomCur == curPar.zoomTarget && curPar.slideCur == curPar.slideTarget &&
             !openAnimating ? 1 : 0);
@@ -7210,6 +7240,9 @@ public:
     bool CanBrowseLayers() const override {
         return hasCurrentImagePath() && psdCapability.available(imgFileList[curFileIdx]);
     }
+    bool invertDisplay = false; // 「反色显示」：会话内有效，切图保留，不持久化
+    bool IsDisplayInverted() const override { return invertDisplay; }
+    bool CanInvertDisplay() const override { return hasCurrentImagePath() && !readingEnabled(); }
     bool HasViewTransform() const override {
         return hasCurrentImagePath() && (curPar.rotation % 4 != 0 || curPar.flipHorizontal || curPar.flipVertical);
     }
@@ -7481,6 +7514,65 @@ static int runToastTextSelfTest(const std::wstring& resultPath) {
     }
     result << "SUMMARY\t" << cases << '\t' << failures << '\n';
     return failures == 0 ? 0 : 2;
+}
+
+// 信息面板「纯文字」模式在沉浸显示里留下黑色条块（论坛 126）的生产路径自检。
+// 照 drawExifInfo 的画法：整宽矩形、先画黑色投影再画白字，底是沉浸显示图外那层半透明黑（预乘 alpha）。
+// 文字右边、没有字形的像素必须原样不动——原先 drawNativeText 把整块矩形的 alpha 都写成 255，
+// 半透明的黑就成了一整条不透明的黑。
+static int runTextOverlaySelfTest(const std::wstring& resultPath) {
+    std::ofstream out(std::filesystem::path(resultPath), std::ios::binary);
+    int failures = 0;
+    const auto check = [&](bool ok, const std::string& name) {
+        out << (ok ? "PASS " : "FAIL ") << name << '\n';
+        if (!ok) ++failures;
+    };
+    const cv::Vec4b translucent(0, 0, 0, 153), opaqueImage(40, 120, 200, 255);
+    cv::Mat canvas(120, 900, CV_8UC4, cv::Scalar(translucent[0], translucent[1], translucent[2], translucent[3]));
+    canvas(cv::Rect(0, 0, 120, canvas.rows)).setTo(cv::Scalar(opaqueImage[0], opaqueImage[1], opaqueImage[2], opaqueImage[3]));
+    const cv::Mat before = canvas.clone();
+    TextDrawer drawer;
+    drawer.setSize(14);
+    const char* rows[] = { "IMG_0001.png", "1920 x 1080  2.4 MB", "2026-11-30 16:04" };
+    const int margin = 16, line = 24;
+    int y = margin, textRight = 0;
+    for (const char* value : rows) {
+        const cv::Rect r{ margin, y, canvas.cols - margin * 2, line };
+        drawer.putAlignLeft(canvas, { r.x + 1, r.y + 1, r.width, r.height }, value, 0xFF000000u);
+        drawer.putAlignLeft(canvas, r, value, 0xFFFFFFFFu);
+        textRight = std::max(textRight, margin + 1 + drawer.measureWidth(value));
+        y += line;
+    }
+    const int clearFrom = textRight + 6;
+    int changedClear = 0, opaqueTranslucent = 0, total = 0;
+    for (int row = margin; row < y + 1 && row < canvas.rows; ++row) {
+        for (int x = clearFrom; x < canvas.cols; ++x) {
+            ++total;
+            if (canvas.at<cv::Vec4b>(row, x) != before.at<cv::Vec4b>(row, x)) ++changedClear;
+        }
+        for (int x = 120; x < canvas.cols; ++x)
+            if (canvas.at<cv::Vec4b>(row, x)[3] == 255) ++opaqueTranslucent;
+    }
+    out << "clearFrom=" << clearFrom << " changedClear=" << changedClear << "/" << total
+        << " opaqueOverTranslucent=" << opaqueTranslucent << '\n';
+    check(total > 0 && changedClear == 0,
+        "text rows leave the translucent backdrop right of the text untouched (no black band)");
+    check(opaqueTranslucent < (y - margin) * (clearFrom - 120),
+        "only glyph pixels become opaque over the translucent backdrop");
+    bool imageKept = true;
+    for (int row = 0; row < canvas.rows; ++row)
+        for (int x = 0; x < margin; ++x)
+            imageKept = imageKept && canvas.at<cv::Vec4b>(row, x) == opaqueImage;
+    check(imageKept, "opaque image pixels left of the text are untouched");
+    bool glyphsDrawn = false;
+    for (int row = margin; row < y && !glyphsDrawn; ++row)
+        for (int x = margin; x < clearFrom && !glyphsDrawn; ++x) {
+            const auto p = canvas.at<cv::Vec4b>(row, x);
+            glyphsDrawn = p[3] == 255 && p[0] > 200 && p[1] > 200 && p[2] > 200;
+        }
+    check(glyphsDrawn, "white glyphs are still drawn opaque");
+    out << (failures ? "FAIL" : "PASS") << '\n';
+    return failures ? 1 : 0;
 }
 
 static int runColorSelfTest(const std::wstring& resultPath) {
@@ -7876,6 +7968,13 @@ int WINAPI wWinMain(
     if (arguments != nullptr && argumentCount == 3
         && std::wstring_view(arguments[1]) == L"--toast-text-selftest") {
         const int selfTestResult = runToastTextSelfTest(arguments[2]);
+        ::LocalFree(arguments);
+        ::CoUninitialize();
+        return selfTestResult;
+    }
+    if (arguments != nullptr && argumentCount == 3
+        && std::wstring_view(arguments[1]) == L"--text-overlay-selftest") {
+        const int selfTestResult = runTextOverlaySelfTest(arguments[2]);
         ::LocalFree(arguments);
         ::CoUninitialize();
         return selfTestResult;

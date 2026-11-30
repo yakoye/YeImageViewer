@@ -1385,6 +1385,19 @@ Write-Host "Checking the color-management fast paths..."
 # 色彩管理这一步排在解码之后，直接顶在出图时间上，所以做了两件提速：
 # 源和目标同色彩空间时整步跳过，大图按行分块并行。两件事都可能改坏画面，
 # 让程序用生产代码自检一遍：恒等要真跳过且一个像素都不动，并行结果要和串行逐字节相同。
+# 文字叠加不能把半透明底写成不透明：信息面板「纯文字」在沉浸显示里曾留下整条黑块（论坛 126）。
+$textOverlayResult = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-TextOverlay-" + [Guid]::NewGuid().ToString("N") + ".txt")
+try {
+    $textProcess = Start-Process -FilePath $viewer -ArgumentList @("--text-overlay-selftest", ('"' + $textOverlayResult + '"')) -Wait -PassThru -WindowStyle Hidden
+    $textReport = if (Test-Path -LiteralPath $textOverlayResult) { Get-Content -LiteralPath $textOverlayResult -Raw } else { "(no report)" }
+    if ($textProcess.ExitCode -ne 0) {
+        throw "Text overlay regression failed (exit code $($textProcess.ExitCode)):`n$textReport"
+    }
+    Write-Host "PASS plain-text info rows leave the translucent immersive backdrop untouched beside the text."
+} finally {
+    Remove-Item -LiteralPath $textOverlayResult -ErrorAction SilentlyContinue
+}
+
 $colorSelfTestResult = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Color-" + [Guid]::NewGuid().ToString("N") + ".txt")
 try {
     $colorProcess = Start-Process -FilePath $viewer -ArgumentList @("--color-selftest", ('"' + $colorSelfTestResult + '"')) -Wait -PassThru -WindowStyle Hidden
@@ -4547,6 +4560,7 @@ foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -SettingsAuditOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -ShortcutAuditOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -TooltipOnly
+& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -InvertOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -PsdDockOnly
 & (Join-Path $repoRoot 'scripts/test-release-archive.ps1') -Viewer $viewer
 & (Join-Path $repoRoot 'scripts/test-image-tools.ps1') -Viewer $viewer

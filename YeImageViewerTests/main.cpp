@@ -77,6 +77,7 @@
 #include "ZoomPolicy.h"
 #include "CloseFadePolicy.h"
 #include "ImmersiveTransition.h"
+#include "ImageInvert.h"
 #include "TooltipPolicy.h"
 #include "ZoomEditPolicy.h"
 #include "StbImageDecoder.h"
@@ -770,6 +771,21 @@ void expectTooltipPolicy() {
         !visible(-5, false, false));
     passOrFail("tooltip text matches the 9 pt system tooltip, smaller than the 16 px toolbar text",
         TEXT_SIZE == 12 && HintLayout::scale(TEXT_SIZE, 144) == 18);
+}
+
+void expectImageInvert() {
+    // 「反色显示」（论坛 126）：画布是预乘 alpha 的 BGRA，反色必须写成 a − c。
+    uint8_t px[] = { 10, 200, 255, 255,   0, 0, 0, 153,   40, 0, 100, 100,   0, 0, 0, 0 };
+    ImageInvert::invertPremultipliedBgra(px, 4);
+    passOrFail("invert turns opaque pixels into 255 - c", px[0] == 245 && px[1] == 55 && px[2] == 0 && px[3] == 255);
+    passOrFail("invert keeps the translucent immersive backdrop premultiplied (c <= a) and its alpha",
+        px[4] == 153 && px[5] == 153 && px[6] == 153 && px[7] == 153);
+    passOrFail("invert of a half-transparent pixel stays within its alpha", px[8] == 60 && px[9] == 100 && px[10] == 0 && px[11] == 100);
+    passOrFail("fully transparent pixels stay fully transparent", px[12] == 0 && px[13] == 0 && px[14] == 0 && px[15] == 0);
+    uint8_t twice[] = { 12, 34, 56, 200 };
+    ImageInvert::invertPremultipliedBgra(twice, 1);
+    ImageInvert::invertPremultipliedBgra(twice, 1);
+    passOrFail("inverting twice restores the original pixel", twice[0] == 12 && twice[1] == 34 && twice[2] == 56 && twice[3] == 200);
 }
 
 void expectImmersiveTransition() {
@@ -5206,6 +5222,7 @@ int main(int argc, char* argv[]) {
     expectZoomPolicy();
     expectCloseFadePolicy();
     expectImmersiveTransition();
+    expectImageInvert();
     expectTooltipPolicy();
     expectZoomEditPolicy();
     expectSlideshowPolicy();

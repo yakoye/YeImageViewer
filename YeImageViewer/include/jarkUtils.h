@@ -479,6 +479,7 @@ enum class ContextMenu :int {
     colorEditor,
     imageColorPicker,
     saveImageOriginal,
+    invertDisplay,
     slideshowIntervalFirst=1500,
     slideshowIntervalLast=1509,
 };
