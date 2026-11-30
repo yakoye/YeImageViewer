@@ -857,124 +857,24 @@ HMENU D3D11App::CreateContextMenu(HWND hwnd) {
     mi.dwStyle = MNS_NOCHECK;
     SetMenuInfo(hMenu, &mi);
 
-    // 菜单分组（docs/规范/界面规范.md「右键菜单」一节）：
-    //   打开 → 文件操作 → 加工与输出 → 颜色工具 → 观看方式 → 程序 → 退出。
-    // 同类的三个以上并列项收进子菜单；只对特定图片有意义的项要么不出现（图层），要么置灰（保存到原图）。
+    // 菜单分组（维护者 2026-11-30 重新规划，docs/规范/界面规范.md「右键菜单」一节）：
+    //   打开 → 观看 → 颜色工具 → 文件（复制 / 文件管理 / 移至回收站）→ 加工与输出 → 程序 → 退出。
+    // 看图时最常用的观看类放在最前；不常用的文件操作收进「文件管理」。
+    // 只对特定图片有意义的项要么不出现（图层），要么置灰（保存到原图、反色在连续阅读中）。
     const auto* app=reinterpret_cast<D3D11App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
 
+    // ---- 打开 ----
     AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openNewImage, getUIStringW(35));
     AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openContainerFloder, getUIStringW(29));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
-    HMENU copyMenu = CreatePopupMenu();
-    AppendMenuW(copyMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageData, getUIStringW(27));
-    AppendMenuW(copyMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImagePath, getUIStringW(26));
-    AppendMenuW(copyMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageInfo, getUIStringW(25));
-    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)copyMenu, trW(L"复制", L"Copy", L"複製"));
-
-    // 复制到 / 移动到指定位置。菜单整体是 MNS_NOCHECK，勾不了，
-    // 当前目标就在文字前面加个圆点标出来。
-    const auto buildTargetMenu = [&](bool move) {
-        HMENU targetMenu = CreatePopupMenu();
-        const auto& targets = GlobalVar::fileTargets.targets;
-        const auto operation = move ? FileTargetConfig::Operation::Move :
-            FileTargetConfig::Operation::Copy;
-        const std::size_t active = FileTargetConfig::activeIndex(
-            GlobalVar::fileTargets, operation);
-        for (std::size_t index = 0; index < targets.size(); ++index) {
-            std::wstring label = (index == active ? L"● " : L"    ") +
-                FileTargetConfig::displayName(targets[index]);
-            AppendMenuW(targetMenu, MF_STRING,
-                static_cast<UINT_PTR>(move ? ContextMenu::moveToTargetFirst
-                                           : ContextMenu::copyToTargetFirst) + index,
-                label.c_str());
-        }
-        if (!targets.empty())
-            AppendMenuW(targetMenu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(targetMenu, MF_STRING,
-            static_cast<UINT_PTR>(move ? ContextMenu::moveToTargetChoose
-                                       : ContextMenu::copyToTargetChoose),
-            trW(L"选择位置…", L"Choose folder...", L"選擇位置…"));
-        return targetMenu;
-    };
-    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)buildTargetMenu(false),
-        trW(L"复制到", L"Copy to", L"複製到"));
-    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)buildTargetMenu(true),
-        trW(L"移动到", L"Move to", L"移動到"));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::renameImage, getUIStringW(47));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::deleteImage, getUIStringW(30));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openFileProperties, getUIStringW(36));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-
-    HMENU editMenu = CreatePopupMenu();
-    for (std::size_t index = 0; index < GlobalVar::externalEditors.size(); ++index) {
-        const auto& editor = GlobalVar::externalEditors[index];
-        std::error_code editorError;
-        const bool editorAvailable =
-            std::filesystem::is_regular_file(editor.path, editorError);
-        const std::wstring editorText = ExternalEditorConfig::menuLabel(editor,
-            GlobalVar::settingParameter.UI_LANG);
-        AppendMenuW(editMenu,
-            MF_STRING | (editorAvailable ? MF_ENABLED : MF_GRAYED),
-            static_cast<UINT_PTR>(ContextMenu::editImageFirst) + index,
-            editorText.c_str());
-    }
-    if (!GlobalVar::externalEditors.empty())
-        AppendMenuW(editMenu, MF_SEPARATOR, 0, nullptr);
-    AppendMenuW(editMenu, MF_STRING, (UINT_PTR)ContextMenu::editImageChoose,
-        getUIStringW(59));
-    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)editMenu, getUIStringW(57));
-
-    HMENU saveMenu = CreatePopupMenu();
-    AppendMenuW(saveMenu, MF_STRING, (UINT_PTR)ContextMenu::saveImageCopy,
-        trW(L"另存为副本…", L"Save as copy…", L"另存為副本…"));
-    AppendMenuW(saveMenu, MF_STRING | (app && app->HasViewTransform() ? MF_ENABLED : MF_GRAYED),
-        (UINT_PTR)ContextMenu::saveImageOriginal,
-        trW(L"旋转/镜像保存到原图", L"Save rotation/mirror to original", L"旋轉/鏡像儲存至原圖"));
-    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)saveMenu, trW(L"保存", L"Save", L"儲存"));
-    if(app && app->CanBrowseLayers()) AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::psdLayers,
-        trW(L"图层与通道", L"Layers and channels", L"圖層與通道"));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::printImage, getUIStringW(31));
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::screenColorPicker,
-        trW(L"取色…", L"Pick color…", L"取色…"));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::colorEditor,
-        trW(L"颜色面板…", L"Color panel…", L"色彩面板…"));
-    for(const auto& [command,resource]:std::array<std::pair<ContextMenu,int>,2>{{{ContextMenu::screenColorPicker,IDR_SVG_PICKER_ICON},{ContextMenu::colorEditor,IDR_SVG_PALETTE_ICON}}}){
-        MENUITEMINFOW item{sizeof(item)};item.fMask=MIIM_BITMAP;item.hbmpItem=colorMenuIcon(resource,GetDpiForWindow(hwnd),GlobalVar::isCurrentUIDarkMode);SetMenuItemInfoW(hMenu,UINT(command),FALSE,&item);
-    }
-    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
-
+    // ---- 观看 ----
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::toggleFullScreen, getUIStringW(38));
     AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::toggleExifDisplay, getUIStringW(28));
     AppendMenuW(hMenu, MF_STRING | (app && app->CanInvertDisplay() ? MF_ENABLED : MF_GRAYED),
         (UINT_PTR)ContextMenu::invertDisplay,
         app && app->IsDisplayInverted() ? trW(L"取消反色", L"Undo invert colors", L"取消反色") :
             trW(L"反色显示", L"Invert colors", L"反色顯示"));
-    HMENU readerMenu = CreatePopupMenu();
-    const auto* readingOptions = GlobalVar::settingParameter.reserve;
-    const bool readingOn = readingOptions[ViewingOptions::READING] != 0;
-    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerToggle,
-        readingOn ? trW(L"退出连续阅读", L"Exit continuous reading", L"退出連續閱讀") :
-            trW(L"进入连续阅读", L"Enter continuous reading", L"進入連續閱讀"));
-    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerVertical, trW(L"纵向连续", L"Vertical", L"縱向連續"));
-    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerHorizontal, trW(L"横向连续", L"Horizontal", L"橫向連續"));
-    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerSingle, trW(L"单页", L"Single page", L"單頁"));
-    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerDouble, trW(L"双页", L"Double page", L"雙頁"));
-    const UINT pairFlags = MF_STRING | (readingOn && readingOptions[ViewingOptions::DOUBLE_PAGE] ? MF_ENABLED : MF_GRAYED);
-    AppendMenuW(readerMenu, pairFlags, (UINT_PTR)ContextMenu::readerPlaceLeft, trW(L"当前页放左边", L"Place current page left", L"目前頁放左邊"));
-    AppendMenuW(readerMenu, pairFlags, (UINT_PTR)ContextMenu::readerPlaceRight, trW(L"当前页放右边", L"Place current page right", L"目前頁放右邊"));
-    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerPrevious, trW(L"上一组", L"Previous group", L"上一組"));
-    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerNext, trW(L"下一组", L"Next group", L"下一組"));
-    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)readerMenu, trW(L"连续阅读", L"Continuous reading", L"連續閱讀"));
-    const auto slideshowMenu=CreatePopupMenu();
-    for(size_t i=0;i<SlideshowPolicy::INTERVAL_SECONDS.size();++i){
-        const int seconds=SlideshowPolicy::INTERVAL_SECONDS[i];
-        const auto caption=std::to_wstring(seconds)+trW(L" 秒",L" seconds",L" 秒");
-        AppendMenuW(slideshowMenu,MF_STRING|(GlobalVar::settingParameter.pptTimeout==seconds?MF_CHECKED:0),UINT(ContextMenu::slideshowIntervalFirst)+i,caption.c_str());
-    }
-    AppendMenuW(hMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(slideshowMenu),trW(L"幻灯片播放间隔",L"Slideshow interval",L"投影片播放間隔"));
-
     HMENU backgroundMenu = CreatePopupMenu();
     AppendMenuW(backgroundMenu, MF_STRING, (UINT_PTR)ContextMenu::backgroundTransparent, getUIStringW(43));
     AppendMenuW(backgroundMenu, MF_STRING, (UINT_PTR)ContextMenu::backgroundWhite, getUIStringW(44));
@@ -998,9 +898,103 @@ HMENU D3D11App::CreateContextMenu(HWND hwnd) {
             (UINT)ContextMenu::backgroundFrostedGlass,
             (UINT)ContextMenu::backgroundTransparent + (UINT)mode, MF_BYCOMMAND);
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)backgroundMenu, getUIStringW(42));
-    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::toggleFullScreen, getUIStringW(38));
+    HMENU readerMenu = CreatePopupMenu();
+    const auto* readingOptions = GlobalVar::settingParameter.reserve;
+    const bool readingOn = readingOptions[ViewingOptions::READING] != 0;
+    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerToggle,
+        readingOn ? trW(L"退出连续阅读", L"Exit continuous reading", L"退出連續閱讀") :
+            trW(L"进入连续阅读", L"Enter continuous reading", L"進入連續閱讀"));
+    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerVertical, trW(L"纵向连续", L"Vertical", L"縱向連續"));
+    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerHorizontal, trW(L"横向连续", L"Horizontal", L"橫向連續"));
+    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerSingle, trW(L"单页", L"Single page", L"單頁"));
+    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerDouble, trW(L"双页", L"Double page", L"雙頁"));
+    const UINT pairFlags = MF_STRING | (readingOn && readingOptions[ViewingOptions::DOUBLE_PAGE] ? MF_ENABLED : MF_GRAYED);
+    AppendMenuW(readerMenu, pairFlags, (UINT_PTR)ContextMenu::readerPlaceLeft, trW(L"当前页放左边", L"Place current page left", L"目前頁放左邊"));
+    AppendMenuW(readerMenu, pairFlags, (UINT_PTR)ContextMenu::readerPlaceRight, trW(L"当前页放右边", L"Place current page right", L"目前頁放右邊"));
+    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerPrevious, trW(L"上一组", L"Previous group", L"上一組"));
+    AppendMenuW(readerMenu, MF_STRING, (UINT_PTR)ContextMenu::readerNext, trW(L"下一组", L"Next group", L"下一組"));
+    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)readerMenu, trW(L"连续阅读", L"Continuous reading", L"連續閱讀"));
+    const auto slideshowMenu=CreatePopupMenu();
+    for(size_t i=0;i<SlideshowPolicy::INTERVAL_SECONDS.size();++i){
+        const int seconds=SlideshowPolicy::INTERVAL_SECONDS[i];
+        const auto caption=std::to_wstring(seconds)+trW(L" 秒",L" seconds",L" 秒");
+        AppendMenuW(slideshowMenu,MF_STRING|(GlobalVar::settingParameter.pptTimeout==seconds?MF_CHECKED:0),UINT(ContextMenu::slideshowIntervalFirst)+i,caption.c_str());
+    }
+    AppendMenuW(hMenu,MF_POPUP,reinterpret_cast<UINT_PTR>(slideshowMenu),trW(L"幻灯片播放间隔",L"Slideshow interval",L"投影片播放間隔"));
     AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 
+    // ---- 颜色工具 ----
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::screenColorPicker,
+        trW(L"取色…", L"Pick color…", L"取色…"));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::colorEditor,
+        trW(L"颜色面板…", L"Color panel…", L"色彩面板…"));
+    for(const auto& [command,resource]:std::array<std::pair<ContextMenu,int>,2>{{{ContextMenu::screenColorPicker,IDR_SVG_PICKER_ICON},{ContextMenu::colorEditor,IDR_SVG_PALETTE_ICON}}}){
+        MENUITEMINFOW item{sizeof(item)};item.fMask=MIIM_BITMAP;item.hbmpItem=colorMenuIcon(resource,GetDpiForWindow(hwnd),GlobalVar::isCurrentUIDarkMode);SetMenuItemInfoW(hMenu,UINT(command),FALSE,&item);
+    }
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+
+    // ---- 文件 ----
+    HMENU copyMenu = CreatePopupMenu();
+    AppendMenuW(copyMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageData, getUIStringW(27));
+    AppendMenuW(copyMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImagePath, getUIStringW(26));
+    AppendMenuW(copyMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageInfo, getUIStringW(25));
+    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)copyMenu, trW(L"复制", L"Copy", L"複製"));
+    // 复制到 / 移动到指定位置。菜单整体是 MNS_NOCHECK，勾不了，当前目标就在文字前面加个圆点标出来。
+    const auto buildTargetMenu = [&](bool move) {
+        HMENU targetMenu = CreatePopupMenu();
+        const auto& targets = GlobalVar::fileTargets.targets;
+        const auto operation = move ? FileTargetConfig::Operation::Move : FileTargetConfig::Operation::Copy;
+        const std::size_t active = FileTargetConfig::activeIndex(GlobalVar::fileTargets, operation);
+        for (std::size_t index = 0; index < targets.size(); ++index) {
+            std::wstring label = (index == active ? L"● " : L"    ") + FileTargetConfig::displayName(targets[index]);
+            AppendMenuW(targetMenu, MF_STRING,
+                static_cast<UINT_PTR>(move ? ContextMenu::moveToTargetFirst : ContextMenu::copyToTargetFirst) + index,
+                label.c_str());
+        }
+        if (!targets.empty())
+            AppendMenuW(targetMenu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(targetMenu, MF_STRING,
+            static_cast<UINT_PTR>(move ? ContextMenu::moveToTargetChoose : ContextMenu::copyToTargetChoose),
+            trW(L"选择位置…", L"Choose folder...", L"選擇位置…"));
+        return targetMenu;
+    };
+    HMENU fileMenu = CreatePopupMenu();
+    AppendMenuW(fileMenu, MF_POPUP, (UINT_PTR)buildTargetMenu(false), trW(L"复制到", L"Copy to", L"複製到"));
+    AppendMenuW(fileMenu, MF_POPUP, (UINT_PTR)buildTargetMenu(true), trW(L"移动到", L"Move to", L"移動到"));
+    AppendMenuW(fileMenu, MF_STRING, (UINT_PTR)ContextMenu::renameImage, getUIStringW(47));
+    AppendMenuW(fileMenu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(fileMenu, MF_STRING, (UINT_PTR)ContextMenu::openFileProperties, getUIStringW(36));
+    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)fileMenu, trW(L"文件管理", L"File", L"檔案管理"));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::deleteImage, getUIStringW(30));
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+
+    // ---- 加工与输出 ----
+    HMENU editMenu = CreatePopupMenu();
+    for (std::size_t index = 0; index < GlobalVar::externalEditors.size(); ++index) {
+        const auto& editor = GlobalVar::externalEditors[index];
+        std::error_code editorError;
+        const bool editorAvailable = std::filesystem::is_regular_file(editor.path, editorError);
+        const std::wstring editorText = ExternalEditorConfig::menuLabel(editor, GlobalVar::settingParameter.UI_LANG);
+        AppendMenuW(editMenu, MF_STRING | (editorAvailable ? MF_ENABLED : MF_GRAYED),
+            static_cast<UINT_PTR>(ContextMenu::editImageFirst) + index, editorText.c_str());
+    }
+    if (!GlobalVar::externalEditors.empty())
+        AppendMenuW(editMenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(editMenu, MF_STRING, (UINT_PTR)ContextMenu::editImageChoose, getUIStringW(59));
+    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)editMenu, getUIStringW(57));
+    if(app && app->CanBrowseLayers()) AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::psdLayers,
+        trW(L"图层与通道", L"Layers and channels", L"圖層與通道"));
+    HMENU saveMenu = CreatePopupMenu();
+    AppendMenuW(saveMenu, MF_STRING, (UINT_PTR)ContextMenu::saveImageCopy,
+        trW(L"另存为副本…", L"Save as copy…", L"另存為副本…"));
+    AppendMenuW(saveMenu, MF_STRING | (app && app->HasViewTransform() ? MF_ENABLED : MF_GRAYED),
+        (UINT_PTR)ContextMenu::saveImageOriginal,
+        trW(L"旋转/镜像保存到原图", L"Save rotation/mirror to original", L"旋轉/鏡像儲存至原圖"));
+    AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)saveMenu, trW(L"保存", L"Save", L"儲存"));
+    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::printImage, getUIStringW(31));
+    AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+
+    // ---- 程序 ----
     AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openSetting, getUIStringW(32));
     AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::openHelp, getUIStringW(37));
     AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::aboutSoftware, getUIStringW(33));

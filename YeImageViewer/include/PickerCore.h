@@ -128,12 +128,13 @@ inline constexpr std::array<int, 6> ZOOMS{4, 6, 8, 10, 12, 16};
 struct Settings {
     int format = 0, grid = 15, zoom = 8, relative = 0, showGrid = 1, crosshair = 1, showHints = 1;
     int relativeSource = 0; // 0取色启动时的窗口客户区，1当前显示器。
+    int openPanel = 1;      // 取色确认后直接打开颜色面板（维护者 2026-11-30；取色右键菜单里可关）
     bool operator==(const Settings&) const = default;
     bool valid() const {
         return format >= 0 && format < FORMAT_COUNT && std::find(GRIDS.begin(), GRIDS.end(), grid) != GRIDS.end() &&
             std::find(ZOOMS.begin(), ZOOMS.end(), zoom) != ZOOMS.end() && (relative == 0 || relative == 1) &&
             (showGrid == 0 || showGrid == 1) && (crosshair == 0 || crosshair == 1) && (showHints == 0 || showHints == 1) &&
-            (relativeSource == 0 || relativeSource == 1);
+            (relativeSource == 0 || relativeSource == 1) && (openPanel == 0 || openPanel == 1);
     }
 };
 }

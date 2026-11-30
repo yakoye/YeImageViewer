@@ -264,6 +264,7 @@ private:
         if (command == 301) settings.crosshair = !settings.crosshair;
         if (command == 302) settings.showHints = !settings.showHints;
         if(command==303 || command==304)settings.relativeSource=int(command-303);
+        if(command==305)settings.openPanel=!settings.openPanel;
         if(command)persist();
         redraw();
     }
@@ -290,6 +291,9 @@ private:
             trW(L"相对原点：启动时鼠标所在窗口客户区",L"Relative origin: window client at start",L"相對原點：啟動時滑鼠所在視窗用戶區"));
         AppendMenuW(menu,MF_STRING | (settings.relativeSource==1?MF_CHECKED:0),304,
             trW(L"相对原点：当前显示器",L"Relative origin: current monitor",L"相對原點：目前顯示器"));
+        AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+        AppendMenuW(menu,MF_STRING | (settings.openPanel ? MF_CHECKED : 0),305,
+            trW(L"取色后打开颜色面板",L"Open color panel after picking",L"取色後開啟色彩面板"));
         return menu;
     }
     void preferences(HWND hwnd) {
@@ -559,7 +563,7 @@ public:
         if(!value){status=trW(L"无效像素",L"Invalid pixel",L"無效像素");redraw();return false;}
         accepted=CurrentColor::pack(*value);CurrentColor::set(*value);close(Selected);return true;
     }
-    void confirm() {if(closing)return;if(returnToPanel){if(record())selectForPanel();}else if(copy(true)&&record())close(Copied);}
+    void confirm() {if(closing)return;if(returnToPanel){if(record())selectForPanel();}else if(copy(true)&&record()){if(settings.openPanel)selectForPanel();else close(Copied);}}
     static bool isRunning() {return running.load();}
     static DWORD workerThreadId(){return workerId.load();}
     // 纯离屏布局闸门：只绘制自造色块，不建窗口、不读桌面/剪贴板、不发送输入。
