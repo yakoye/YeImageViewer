@@ -19,3 +19,6 @@ x64
 
 # 本地需求参考软件与截图不随公开源码分发；产品资源及开源许可单独纳入。
 /docs/color-picker/baseline-v2.2/reference/
+
+# 本机调试配置（含本机路径），不进仓库（docs/规范 H10）
+*.vcxproj.user
