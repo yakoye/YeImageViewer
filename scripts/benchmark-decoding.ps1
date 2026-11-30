@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$InputDirectory,
-    [string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/YeImageViewer.exe'),
+    [string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/huabang-imageviewer.exe'),
     [string]$BaselineViewer,
     [ValidateRange(3,20)][int]$Rounds=5,
     [string]$OutputDirectory=(Join-Path $PSScriptRoot '../artifacts/compatibility-v1382/benchmark')
@@ -12,13 +12,13 @@ if(-not $files.Count) {throw '没有测试文件'}
 $output=(Resolve-Path -LiteralPath $OutputDirectory).Path
 $versions=@{当前=$Viewer}
 if($BaselineViewer) {$versions['基线']=$BaselineViewer}
-$temporary=Join-Path ([IO.Path]::GetTempPath()) ('YeViewer-DecodeBenchmark-'+[Guid]::NewGuid().ToString('N'))
+$temporary=Join-Path ([IO.Path]::GetTempPath()) ('HuabangViewer-DecodeBenchmark-'+[Guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $temporary)
 $executables=@{}
 foreach($version in $versions.Keys) {
     $directory=Join-Path $temporary $version
     [void](New-Item -ItemType Directory -Path $directory)
-    $executables[$version]=Join-Path $directory 'YeImageViewer.exe'
+    $executables[$version]=Join-Path $directory 'huabang-imageviewer.exe'
     Copy-Item -LiteralPath $versions[$version] -Destination $executables[$version]
     Write-Host ("构建 $version SHA-256="+(Get-FileHash -LiteralPath $executables[$version]).Hash)
 }

@@ -1,7 +1,7 @@
 @echo off
 rem ============================================================================
-rem  YeImageViewer - switch this folder to the newest archived build.
-rem  Lives in  C:\Users\color\Downloads\yakoye-release\YeImageViewer  on the
+rem  Huabang ImageViewer - switch this folder to the newest archived build.
+rem  Lives in  C:\Users\color\Downloads\yakoye-release\Huabang-ImageViewer  on the
 rem  machine where you test (192.168.7.100). The build machine writes every
 rem  archived build into this same folder tree, then updates LATEST.txt.
 rem
@@ -9,15 +9,15 @@ rem    double-click             -> newest build (from LATEST.txt)
 rem    drag a build folder/zip  -> that build
 rem    copy-to-release.bat v1.39.1\v1.39.1_d0b606d_20261129-1149
 rem
-rem  What it does: 1. closes YeImageViewer   2. unpacks the portable zip of
+rem  What it does: 1. closes Huabang ImageViewer   2. unpacks the portable zip of
 rem  that build into this folder (exe, DLLs, notes)   3. starts it again.
-rem  Kept as they are: YeImageViewer.db (settings, rotation records) and
-rem  YeImageViewer.color-picker.ini. Written by archive-release.ps1; edits
+rem  Kept as they are: huabang-imageviewer.db (settings, rotation records) and
+rem  huabang-imageviewer.color-picker.ini. Written by archive-release.ps1; edits
 rem  here are overwritten - change scripts\copy-to-release.bat in the repo.
 rem ============================================================================
 setlocal EnableExtensions
 
-set "EXE=YeImageViewer.exe"
+set "EXE=huabang-imageviewer.exe"
 set "ROOT=%~dp0"
 if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
 
@@ -35,7 +35,7 @@ set "ZIP="
 if /i "%SRC:~-4%"==".zip" set "ZIP=%SRC%"
 set "DIR=%SRC%"
 if not defined ZIP if not exist "%DIR%\BUILDINFO.txt" set "DIR=%ROOT%\%SRC%"
-if not defined ZIP for %%z in ("%DIR%\YeImageViewer-*-portable.zip") do set "ZIP=%%~fz"
+if not defined ZIP for %%z in ("%DIR%\Huabang-ImageViewer-*-portable.zip") do set "ZIP=%%~fz"
 if not defined ZIP (
   echo No portable zip found in:
   echo   %DIR%
@@ -48,10 +48,10 @@ if not exist "%ZIP%" (
   exit /b 1
 )
 
-rem --- 1. close YeImageViewer (asks first, then waits up to 10 s) ---
+rem --- 1. close Huabang ImageViewer (asks first, then waits up to 10 s) ---
 tasklist /FI "IMAGENAME eq %EXE%" 2>nul | find /i "%EXE%" >nul
 if errorlevel 1 goto unpack
-echo Closing YeImageViewer ...
+echo Closing Huabang ImageViewer ...
 taskkill /IM "%EXE%" >nul 2>&1
 set /a WAITED=0
 :wait
@@ -67,7 +67,7 @@ timeout /t 1 /nobreak >nul
 
 rem --- 2. unpack to a temp folder, then copy over (user data excluded) ---
 :unpack
-set "TMPDIR=%TEMP%\YeImageViewer-update-%RANDOM%%RANDOM%"
+set "TMPDIR=%TEMP%\HuabangImageViewer-update-%RANDOM%%RANDOM%"
 mkdir "%TMPDIR%" >nul 2>&1
 tar -xf "%ZIP%" -C "%TMPDIR%"
 if errorlevel 1 (
@@ -89,7 +89,7 @@ rem the old one aside first; the leftover .old file is removed next time.
 del /q "%ROOT%\*.dll.old*" >nul 2>&1
 for %%d in ("%ROOT%\*.dll") do ren "%%~fd" "%%~nxd.old%RANDOM%" >nul 2>&1
 
-robocopy "%TMPDIR%" "%ROOT%" /E /XF YeImageViewer.db *.ini /R:2 /W:1 /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%TMPDIR%" "%ROOT%" /E /XF huabang-imageviewer.db *.ini /R:2 /W:1 /NFL /NDL /NJH /NJS /NP >nul
 set "RC=%ERRORLEVEL%"
 rmdir /s /q "%TMPDIR%" >nul 2>&1
 if %RC% geq 8 (
@@ -103,8 +103,8 @@ echo Now running:
 type "%ROOT%\BUILDINFO.txt"
 echo   from %ZIP%
 
-rem --- 3. start it (YE_NO_START=1 skips this; used by the repo's self-test) ---
-if defined YE_NO_START goto done
+rem --- 3. start it (HUABANG_NO_START=1 skips this; used by the repo's self-test) ---
+if defined HUABANG_NO_START goto done
 start "" "%ROOT%\%EXE%"
 timeout /t 2 >nul
 :done

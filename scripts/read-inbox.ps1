@@ -11,7 +11,7 @@
     ./scripts/read-inbox.ps1 -AsMarkdown # 给发布闸门的 summary.md 用
 #>
 param(
-    [string]$Path = '\\192.168.7.100\Downloads\yakoye-release\YeImageViewer\问题箱.md',
+    [string]$Path = '\\192.168.7.100\Downloads\yakoye-release\Huabang-ImageViewer\问题箱.md',
     [switch]$AsMarkdown
 )
 $ErrorActionPreference = 'Stop'

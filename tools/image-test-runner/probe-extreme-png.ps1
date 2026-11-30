@@ -3,9 +3,9 @@
     极端 PNG 测试集探针：逐张解码 + 快速连续切换 + 内存/句柄观察。
 
 .DESCRIPTION
-    素材由 test/YeImageViewer-Extreme-Testset-v2-tools/Build-YeImageViewer-Testset.ps1 生成，
+    素材由 test/Huabang-ImageViewer-Extreme-Testset-v2-tools/Build-Huabang-ImageViewer-Testset.ps1 生成，
     体积近 1 GB，不进仓库；本地没有就记 SKIPPED。测试集的设计意图见同目录的
-    YeImageViewer-Extreme-Testset-v2.md，这里把其中能自动判定的部分固化下来：
+    Huabang-ImageViewer-Extreme-Testset-v2.md，这里把其中能自动判定的部分固化下来：
 
       逐张解码   每张图跑一次 --decode-probe，按分组给不同的判据：
                  09_Broken_PNG        必须「解码失败」而不是崩溃或卡死——
@@ -29,7 +29,7 @@
     ./probe-extreme-png.ps1 -SwitchCount 50 -DecodeTimeoutSeconds 90
 #>
 param(
-    [string]$Viewer = (Join-Path $PSScriptRoot "..\..\x64\Release\YeImageViewer.exe"),
+    [string]$Viewer = (Join-Path $PSScriptRoot "..\..\x64\Release\huabang-imageviewer.exe"),
     [string]$Root = (Join-Path $PSScriptRoot "..\..\test\corpus\_local\07-extreme-png"),
     [int]$DecodeTimeoutSeconds = 90,
     [int]$SwitchCount = 30,
@@ -69,7 +69,7 @@ if (-not (Test-Path -LiteralPath $Viewer -PathType Leaf)) {
 }
 if (-not (Test-Path -LiteralPath $Root -PathType Container)) {
     Write-Output "SKIPPED 极端测试集未生成：$Root"
-    Write-Output "        生成方式见 test/YeImageViewer-Extreme-Testset-v2-tools/"
+    Write-Output "        生成方式见 test/Huabang-ImageViewer-Extreme-Testset-v2-tools/"
     exit $EXIT_SKIPPED
 }
 

@@ -36,9 +36,9 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not $Viewer) { $Viewer = Join-Path $repoRoot "x64\Release\YeImageViewer.exe" }
+if (-not $Viewer) { $Viewer = Join-Path $repoRoot "x64\Release\huabang-imageviewer.exe" }
 if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot "artifacts\test-report" }
-if (-not (Test-Path -LiteralPath $Viewer)) { throw "找不到 YeImageViewer.exe：$Viewer" }
+if (-not (Test-Path -LiteralPath $Viewer)) { throw "找不到 huabang-imageviewer.exe：$Viewer" }
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 
 $fixtureRoot = Join-Path $repoRoot "test\corpus\_local\06-performance"

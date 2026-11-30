@@ -1,6 +1,6 @@
 ﻿$ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$main=[IO.File]::ReadAllText((Join-Path $root 'YeImageViewer/src/main.cpp'))
+$main=[IO.File]::ReadAllText((Join-Path $root 'HuabangImageViewer/src/main.cpp'))
 function Test-ScaleTransition([string]$Source) {
     $enter=[regex]::Match($Source,'(?s)void enterPresentationMode\(\)\s*\{(.*?)\n    void exitPresentationMode')
     $exit=[regex]::Match($Source,'(?s)void exitPresentationMode\(\)\s*\{(.*?)\n    (?:void|bool|HRESULT) ')

@@ -1,4 +1,4 @@
-﻿param([string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/YeImageViewer.exe'))
+﻿param([string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/huabang-imageviewer.exe'))
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'New-RegressionRuntime.ps1')

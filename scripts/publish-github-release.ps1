@@ -22,7 +22,7 @@ param(
     [Parameter(Mandatory)][string]$BuildFolder,
     [Parameter(Mandatory)][string]$NotesFile,
     [string]$Branch = '',
-    [string]$Repo = 'yakoye/YeImageViewer',
+    [string]$Repo = 'yakoye/Huabang-ImageViewer',
     [switch]$Publish
 )
 $ErrorActionPreference = 'Stop'
@@ -51,7 +51,7 @@ foreach ($line in [IO.File]::ReadAllLines((Join-Path $folder 'BUILDINFO.txt'))) 
 if ($info['version'] -ne $Version) { throw "BUILDINFO 版本 $($info['version']) 与 -Version $Version 不一致" }
 $shortCommit = [string]$info['commit']
 if ($shortCommit -notmatch '^[0-9a-f]{7}$') { throw "BUILDINFO 提交号不可用：$shortCommit" }
-$assets = @("YeImageViewer-v$Version-win-x64-portable.zip", "YeImageViewer-v$Version-win-x64-portable.7z", 'YeImageViewer.exe', 'SHA256SUMS.txt')
+$assets = @("Huabang-ImageViewer-v$Version-win-x64-portable.zip", "Huabang-ImageViewer-v$Version-win-x64-portable.7z", 'huabang-imageviewer.exe', 'SHA256SUMS.txt')
 $sums = @{}
 foreach ($line in [IO.File]::ReadAllLines((Join-Path $folder 'SHA256SUMS.txt'))) { if ($line -match '^([0-9A-Fa-f]{64})\s+(.+)$') { $sums[$Matches[2].Trim()] = $Matches[1].ToUpperInvariant() } }
 foreach ($name in $assets) {
@@ -71,7 +71,7 @@ $buildCommit = (Invoke-Git rev-parse "$shortCommit^{commit}" | Select-Object -Fi
 if ($LASTEXITCODE -ne 0) { throw "构建提交 $shortCommit 不在分支 $Branch 上" }
 
 Step "在临时 worktree 里把 $Branch 合并进 origin/main"
-$worktree = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-publish-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$worktree = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-publish-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 Invoke-Git worktree add --detach $worktree origin/main | Out-Null
 try {
     $script:gitDir = $worktree
@@ -84,9 +84,9 @@ try {
     $mergeHead = (Invoke-Git rev-parse HEAD | Select-Object -First 1).Trim()
 
     Step '核对生产源码与构建提交一致'
-    & git -C $worktree diff --quiet $buildCommit $mergeHead -- YeImageViewer YeThumbnailProvider
+    & git -C $worktree diff --quiet $buildCommit $mergeHead -- HuabangImageViewer HuabangThumbnailProvider
     if ($LASTEXITCODE -ne 0) {
-        $changed = & git -C $worktree diff --stat $buildCommit $mergeHead -- YeImageViewer YeThumbnailProvider | Out-String
+        $changed = & git -C $worktree diff --stat $buildCommit $mergeHead -- HuabangImageViewer HuabangThumbnailProvider | Out-String
         throw "合并结果的生产源码和构建提交 $shortCommit 不一致，附件不是这份代码编出来的：`n$changed"
     }
     Write-Host "   合并结果 $($mergeHead.Substring(0,7)) 的生产源码与 $shortCommit 逐字节一致"
@@ -107,11 +107,11 @@ try {
     Step '推送 main'
     Invoke-Git push origin "${mergeHead}:refs/heads/main" | Out-Host
     Step "打标签 $tag 并推送"
-    Invoke-Git tag -a $tag $mergeHead -m "YeImageViewer $tag（生产构建 $shortCommit）" | Out-Null
+    Invoke-Git tag -a $tag $mergeHead -m "Huabang ImageViewer $tag（生产构建 $shortCommit）" | Out-Null
     Invoke-Git push origin $tag | Out-Host
     Step '建 GitHub Release'
     $files = $assets | ForEach-Object { Join-Path $folder $_ }
-    & gh release create $tag -R $Repo --verify-tag --latest --title "YeImageViewer $tag" --notes-file $notes @files
+    & gh release create $tag -R $Repo --verify-tag --latest --title "Huabang ImageViewer $tag" --notes-file $notes @files
     if ($LASTEXITCODE -ne 0) { throw "gh release create 失败；标签 $tag 已推送，请检查后手工补建 Release" }
 
     Step '核对线上附件'

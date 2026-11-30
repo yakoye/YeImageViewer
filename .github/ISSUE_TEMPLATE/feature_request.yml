@@ -5,7 +5,7 @@ body:
   - type: textarea
     id: suggestion
     attributes:
-      label: 你希望 YeImageViewer 增加或改进什么？
+      label: 你希望 Huabang ImageViewer 增加或改进什么？
       placeholder: 简单说说你希望怎样操作、看到什么结果。可以附截图或参考示例。
     validations:
       required: true

@@ -2,7 +2,7 @@
 param([string]$SourceRoot=(Join-Path $PSScriptRoot '../artifacts'),[switch]$IncludeUserReference)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$output=Join-Path $root 'YeImageViewer/file/colors'
+$output=Join-Path $root 'HuabangImageViewer/file/colors'
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $rows=[Collections.Generic.List[string]]::new()
 $rows.Add('# v1 | family | group | name | hex | keywords')
@@ -35,7 +35,7 @@ if($IncludeUserReference){
 [IO.File]::WriteAllLines((Join-Path $output 'catalog-v1.tsv'),$rows,[Text.UTF8Encoding]::new($false))
 $header="#pragma once`n// 由scripts/import-color-catalogs.ps1生成；修改源TSV后重新生成。`ninline constexpr char COLOR_CATALOG_TSV[]=R`"YECATALOG(`n"+($rows -join "`n")+"`n)YECATALOG`";`ninline constexpr char COLOR_GRADIENT_TSV[]=R`"YEGRADIENT(`n"+($gradients -join "`n")+"`n)YEGRADIENT`";`n"
 [IO.File]::WriteAllLines((Join-Path $output 'gradients-v1.tsv'),$gradients,[Text.UTF8Encoding]::new($false))
-[IO.File]::WriteAllText((Join-Path $root 'YeImageViewer/include/ColorCatalogData.h'),$header,[Text.UTF8Encoding]::new($false))
+[IO.File]::WriteAllText((Join-Path $root 'HuabangImageViewer/include/ColorCatalogData.h'),$header,[Text.UTF8Encoding]::new($false))
 $notices=[Collections.Generic.List[string]]::new();$notices.Add("# 色库来源与MIT许可`n`n色值为各上游提供的sRGB近似，不是传统染料的测量标准；没有导入参考插件数据、描述、图片、音频。`n")
 foreach($repo in @(@('upstream-open-color','https://github.com/yeun/open-color'),@('upstream-chinese-colors','https://github.com/zerosoul/chinese-colors'),@('upstream-japanese-colors','https://github.com/sen-ltd/japanese-colors'))){$folder=Join-Path $SourceRoot $repo[0];$commit=& git -C $folder rev-parse HEAD;$notices.Add("## $($repo[1])`n`n固定提交：$commit`n`n"+(Get-Content (Join-Path $folder 'LICENSE') -Raw))}
 $notices.Add("`n数据SHA-256："+(Get-FileHash (Join-Path $output 'catalog-v1.tsv')).Hash)

@@ -1,4 +1,4 @@
-# YeImageViewer 工程规范总纲
+# Huabang ImageViewer 工程规范总纲
 
 本目录是整个工程的「宪法」。参与开发的任何人和 AI 代理（Claude Code、Codex 等）开工前先读这一页，
 具体到哪类事再读对应文档。`CLAUDE.md` / `AGENTS.md` 讲「代码怎么写、坑在哪」，这里讲「事情怎么定、怎么交付、什么绝对不能做」。
@@ -36,7 +36,7 @@
 | H5 | 与维护者取向冲突的需求先问再做 | 人工；裁决记录 |
 | H6 | 界面文字三语齐全，中文判断走 `isChineseUI()`/`tr()` | 源码不变量第 1、2 项 |
 | H7 | 右键菜单顶层不超过 24 项，菜单文字一律走 `trW`/`getUIStringW` | 源码不变量「右键菜单」项 |
-| H8 | 真窗口测试与发真实键鼠前调 `Wait-YeViewerDesktopTestSlot`，在临时目录跑自己那份 exe | 人工 + 已有脚本 |
+| H8 | 真窗口测试与发真实键鼠前调 `Wait-HuabangViewerDesktopTestSlot`，在临时目录跑自己那份 exe | 人工 + 已有脚本 |
 | H9 | 修一个缺陷就加一条修复前失败、修复后通过的自动测试 | 评审 |
 | H10 | 不用 `git checkout --` 还原文件；不提交 `.vcxproj.user`、`.vs/`、本机路径 | 评审 |
 | H11 | 用户隐私（邮箱、姓名、本机路径）不进任何对外请求或公开文本 | 人工 |
@@ -56,8 +56,8 @@
 
 ## 四、问题箱
 
-- 位置：100 机器上的 `C:\Users\color\Downloads\yakoye-release\YeImageViewer\问题箱.md`
-  （构建机上访问路径 `\\192.168.7.100\Downloads\yakoye-release\YeImageViewer\问题箱.md`）。
+- 位置：100 机器上的 `C:\Users\color\Downloads\yakoye-release\Huabang-ImageViewer\问题箱.md`
+  （构建机上访问路径 `\\192.168.7.100\Downloads\yakoye-release\Huabang-ImageViewer\问题箱.md`）。
 - 用途：全量测试占着桌面、没法在对话里打字时，维护者远程往里写问题和需求。
 - 格式：每条一个 `## [待处理] 日期 标题`，下面写内容。AI 处理后把标签改成 `[处理中]` / `[已完成]`，
   在条目下追加 `> 回复：…`，不改维护者写的原文。

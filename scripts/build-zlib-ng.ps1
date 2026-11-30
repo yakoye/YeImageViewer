@@ -7,7 +7,7 @@
     ——占七成。zlib 1.3.1 在这台机器上是 297 MB/s，而 zlib-ng 同一段数据跑到 416 MB/s
     （用 .NET 10 内置的 zlib-ng 实测的对照）。
 
-    换法很省事：仓库里只有一份 zlib（`YeImageViewer/libopencv/zlib.lib`），
+    换法很省事：仓库里只有一份 zlib（`HuabangImageViewer/libopencv/zlib.lib`），
     OpenCV 的 opencv_world 是在最终链接时才去解析 inflate 这些符号的，
     所以把这个 .lib 换成 zlib-ng 的 compat 构建就够了，不必重建 OpenCV。
 
@@ -27,7 +27,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$libRoot = Join-Path $repoRoot "YeImageViewer"
+$libRoot = Join-Path $repoRoot "HuabangImageViewer"
 $version = "2.2.4"
 $archiveUrl = "https://github.com/zlib-ng/zlib-ng/archive/refs/tags/$version.tar.gz"
 $archiveSha256 = "A73343C3093E5CDC50D9377997C3815B878FD110BF6511C2C7759F2AFB90F5A3"

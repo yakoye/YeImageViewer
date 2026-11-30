@@ -1,2 +1,2 @@
 @echo off
-start "" "%~dp0YeImageViewer.exe" --color-panel
+start "" "%~dp0huabang-imageviewer.exe" --color-panel

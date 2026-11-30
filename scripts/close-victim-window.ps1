@@ -4,7 +4,7 @@
 param([Parameter(Mandatory)][string]$Log)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $form = New-Object Windows.Forms.Form
-$form.Text = 'YeImageViewer close-through victim'
+$form.Text = 'Huabang ImageViewer close-through victim'
 $form.FormBorderStyle = 'None'
 $form.StartPosition = 'Manual'
 $form.Bounds = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea

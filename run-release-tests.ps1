@@ -47,12 +47,12 @@ if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot "artifacts\release-gate"
 $stageDir = Join-Path $OutputDir "stages"
 New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
-$viewer = Join-Path $repoRoot "x64\Release\YeImageViewer.exe"
+$viewer = Join-Path $repoRoot "x64\Release\huabang-imageviewer.exe"
 $corpusReportDir = Join-Path $OutputDir "corpus"
 
 # 残留进程会让后续环节的构建和测量全部失真，每个环节前后都清一遍
 function Stop-ViewerProcesses {
-    Get-Process YeImageViewer -ErrorAction SilentlyContinue | ForEach-Object {
+    Get-Process huabang-imageviewer -ErrorAction SilentlyContinue | ForEach-Object {
         try { $_.Kill(); [void]$_.WaitForExit(3000) } catch {}
     }
 }
@@ -135,7 +135,7 @@ function Invoke-Stage {
 }
 
 $gateStart = Get-Date
-Write-Host "YeImageViewer 发布闸门"
+Write-Host "Huabang ImageViewer 发布闸门"
 Write-Host ("仓库：{0}" -f $repoRoot)
 Write-Host ("产出：{0}" -f $OutputDir)
 Write-Host ""
@@ -224,7 +224,7 @@ $resultsPath = Join-Path $OutputDir "results.json"
     (New-Object Text.UTF8Encoding $false))
 
 $md = @()
-$md += "# YeImageViewer 发布闸门报告"
+$md += "# Huabang ImageViewer 发布闸门报告"
 $md += ""
 $md += ("- 结论：**{0}**" -f $(if ($gatePassed) { 'PASS' } else { 'FAIL' }))
 $md += ("- 生成时间：{0}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))

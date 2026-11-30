@@ -8,4 +8,4 @@
 
 - `scripts/test-viewing-regressions.ps1 -SettingsScrollOnly`：真实鼠标与屏幕像素检查，浅深色、简中／英文／繁中，保留截图。
 - `scripts/test-settings-layout.ps1`：生产设置画布离屏绘制，96/144/192/288 DPI，保留 200% 示例及逐项结果。
-- `YeImageViewerTests`：边界高度、起拖不跳、拖出范围、单调性、取消状态、按页前进、文字／滑块对比度。
+- `HuabangImageViewerTests`：边界高度、起拖不跳、拖出范围、单调性、取消状态、按页前进、文字／滑块对比度。

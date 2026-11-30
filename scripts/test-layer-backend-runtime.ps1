@@ -1,4 +1,4 @@
-param([string]$Library=(Join-Path $PSScriptRoot '../x64/Release/YeLayerBackend.dll'))
+param([string]$Library=(Join-Path $PSScriptRoot '../x64/Release/HuabangLayerBackend.dll'))
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 function Test-PortableImports([string[]]$Names){return @($Names | Where-Object {$_ -match '^(?i:VCRUNTIME|MSVCP|MSVCR)[0-9_]+[d]?\.dll$'}).Count -eq 0}

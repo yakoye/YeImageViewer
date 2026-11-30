@@ -9,7 +9,7 @@ foreach ($file in $files) { $hashes[$file.FullName] = (Get-FileHash -LiteralPath
 $locked = $null
 try {
     # 在私有夹具锁住 main.cpp：旧脚本会尝试写原目录并失败；新脚本只改它自己的快照。
-    $locked = [IO.File]::Open((Join-Path $fixture 'YeImageViewer/src/main.cpp'),
+    $locked = [IO.File]::Open((Join-Path $fixture 'HuabangImageViewer/src/main.cpp'),
         [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
     & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File (Join-Path $PSScriptRoot 'verify-source-invariant-checks.ps1') -RepoRoot $fixture
     if ($LASTEXITCODE -ne 0) { throw '输入源文件只读时，源码破坏检查未能安全运行' }

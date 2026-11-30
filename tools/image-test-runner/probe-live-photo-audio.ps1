@@ -14,7 +14,7 @@
     退出码：0 通过，1 失败，3 未执行。
 #>
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot "..\..\x64\Release\YeImageViewer.exe"),
+    [string]$Exe = (Join-Path $PSScriptRoot "..\..\x64\Release\huabang-imageviewer.exe"),
     [string]$Fixture = (Join-Path $PSScriptRoot "..\..\test\live-photo\live-photo.livp"),
     [string]$Screenshot
 )
@@ -178,9 +178,9 @@ function Measure-Peak([uint32]$ProcessId, [int]$Milliseconds) {
     return $peak
 }
 
-$work = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-LiveAudio-" + [Guid]::NewGuid().ToString("N"))
+$work = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-LiveAudio-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $work | Out-Null
-$viewerCopy = Join-Path $work "YeImageViewer.exe"
+$viewerCopy = Join-Path $work "huabang-imageviewer.exe"
 Copy-Item -LiteralPath $Exe -Destination $viewerCopy
 $process = $null
 $failures = @()

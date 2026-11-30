@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="ico.png" alt="YeImageViewer" width="100">
+  <img src="ico.png" alt="Huabang ImageViewer" width="100">
 </p>
 
-<h1 align="center">YeImageViewer</h1>
+<h1 align="center">HuabangImageViewer</h1>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
@@ -11,7 +11,7 @@
 
 <p align="center"><a href="README.md">中文</a> | English</p>
 
-**YeImageViewer** is a minimal, fast native Windows image viewer. It supports common still images, animations, RAW files, iOS Live Photos, and Android Motion Photos, together with EXIF display, printing, simple editing, and file associations.
+**HuabangImageViewer** is a minimal, fast native Windows image viewer. It supports common still images, animations, RAW files, iOS Live Photos, and Android Motion Photos, together with EXIF display, printing, simple editing, and file associations.
 
 Current version: **v1.41.0** · [Changelog](CHANGELOG.md)
 
@@ -61,15 +61,15 @@ The build requires Windows x64, Visual Studio 2026 Build Tools, MSVC v145, and t
 
 Build outputs are written to `x64/Release`.
 
-**This is a portable application — there is nothing to install.** Copy `YeImageViewer.exe` anywhere and double-click it. 普通看图不写注册表；DB 前 4096 字节为兼容设置，后续文本保存文件目标、编辑器、旋转与阅读记录。使用「立即关联」仅登记打开方式，Windows 10/11 默认应用需系统设置确认。移除前先撤销格式登记、系统默认选择，以及便利脚本创建的快捷方式和缩略图注册，不能仅删除文件夹就认为系统登记全部消失。`YeThumbnailProvider.dll` 为可选组件。
+**This is a portable application — there is nothing to install.** Copy `huabang-imageviewer.exe` anywhere and double-click it. 普通看图不写注册表；DB 前 4096 字节为兼容设置，后续文本保存文件目标、编辑器、旋转与阅读记录。使用「立即关联」仅登记打开方式，Windows 10/11 默认应用需系统设置确认。移除前先撤销格式登记、系统默认选择，以及便利脚本创建的快捷方式和缩略图注册，不能仅删除文件夹就认为系统登记全部消失。`HuabangThumbnailProvider.dll` 为可选组件。
 
-`installLocal.ps1` is an optional convenience script: it copies the runtime to `%LOCALAPPDATA%\Programs\YeImageViewer`, registers the per-user thumbnail provider, and creates Start-menu and desktop shortcuts. It does not change default image-file applications. Skipping it changes nothing about how the viewer works.
+`installLocal.ps1` is an optional convenience script: it copies the runtime to `%LOCALAPPDATA%\Programs\HuabangImageViewer`, registers the per-user thumbnail provider, and creates Start-menu and desktop shortcuts. It does not change default image-file applications. Skipping it changes nothing about how the viewer works.
 
 `packageRelease.ps1` produces three artifacts, each held under the 25 MiB download budget:
 
 | Artifact | Size | Use |
 | --- | --- | --- |
-| `YeImageViewer.exe` | ~27 MiB | Just want to view images — download this alone |
+| `huabang-imageviewer.exe` | ~27 MiB | Just want to view images — download this alone |
 | `...-portable.zip` | ~15 MiB | Opens in Explorer without extra software; includes the thumbnail DLL |
 | `...-portable.7z` | ~8 MiB | Smallest; needs 7-Zip |
 

@@ -1,0 +1,201 @@
+// Microsoft Visual C++ generated resource script.
+//
+#include "resource.h"
+
+#define APSTUDIO_READONLY_SYMBOLS
+/////////////////////////////////////////////////////////////////////////////
+//
+// Generated from the TEXTINCLUDE 2 resource.
+//
+#ifndef APSTUDIO_INVOKED
+#include "targetver.h"
+#endif
+#define APSTUDIO_HIDDEN_SYMBOLS
+#include "windows.h"
+#undef APSTUDIO_HIDDEN_SYMBOLS
+
+/////////////////////////////////////////////////////////////////////////////
+#undef APSTUDIO_READONLY_SYMBOLS
+
+/////////////////////////////////////////////////////////////////////////////
+// 中文(简体，中国) resources
+
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_CHS)
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Icon
+//
+
+// Icon with lowest ID value placed first to ensure application icon
+// remains consistent on all systems.
+IDI_HUABANGIMAGEVIEWER       ICON                    "HuabangImageViewer.ico"
+
+IDI_SMALL               ICON                    "small.ico"
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Accelerator
+//
+
+IDC_HUABANGIMAGEVIEWER ACCELERATORS
+BEGIN
+    "?",            IDM_ABOUT,              ASCII,  ALT
+    "/",            IDM_ABOUT,              ASCII,  ALT
+END
+
+
+#ifdef APSTUDIO_INVOKED
+/////////////////////////////////////////////////////////////////////////////
+//
+// TEXTINCLUDE
+//
+
+1 TEXTINCLUDE
+BEGIN
+    "resource.h\0"
+END
+
+2 TEXTINCLUDE
+BEGIN
+    "#ifndef APSTUDIO_INVOKED\r\n"
+    "#include ""targetver.h""\r\n"
+    "#endif\r\n"
+    "#define APSTUDIO_HIDDEN_SYMBOLS\r\n"
+    "#include ""windows.h""\r\n"
+    "#undef APSTUDIO_HIDDEN_SYMBOLS\r\n"
+    "\0"
+END
+
+3 TEXTINCLUDE
+BEGIN
+    "\r\n"
+    "\0"
+END
+
+#endif    // APSTUDIO_INVOKED
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// Version
+//
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 1,41,0,0
+ PRODUCTVERSION 1,41,0,0
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS 0x40004L
+ FILETYPE 0x0L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "Huabang ImageViewer Project"
+            VALUE "FileDescription", "Huabang ImageViewer 图像查看器"
+            VALUE "FileVersion", "1.41.0.0"
+            VALUE "InternalName", "Huabang ImageViewer"
+            VALUE "LegalCopyright", "Copyright (C) 2023-2026 JARK006 and Huabang ImageViewer contributors"
+            VALUE "OriginalFilename", "huabang-imageviewer.exe"
+            VALUE "ProductName", "Huabang ImageViewer"
+            VALUE "ProductVersion", "1.41.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x804, 1200
+    END
+END
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// PNG
+//
+
+IDB_PNG_TIPS            PNG                     "file\\tips.png"
+
+
+IDB_PNG_MAIN_RES        PNG                     "file\\mainRes.png"
+
+IDB_PNG_PRINTER_RES     PNG                     "file\\printerRes.png"
+
+IDB_PNG_DONATE_ALIPAY   PNG                     "file\\donate-alipay.png"
+
+IDB_PNG_DONATE_WECHAT   PNG                     "file\\donate-wechat.png"
+
+IDR_SVG_PREVIOUS_ICON   SVG                     "file\\icons\\previous.svg"
+IDR_SVG_NEXT_ICON       SVG                     "file\\icons\\next.svg"
+IDR_SVG_ROTATE_LEFT_ICON SVG                    "file\\icons\\rotate-left.svg"
+IDR_SVG_ROTATE_RIGHT_ICON SVG                   "file\\icons\\rotate-right.svg"
+IDR_SVG_SETTINGS_ICON   SVG                     "file\\icons\\settings.svg"
+IDR_SVG_SETTINGS_GENERAL SVG "file\\icons\\settings-general.svg"
+IDR_SVG_SETTINGS_VIEWING SVG "file\\icons\\settings-viewing.svg"
+IDR_SVG_SETTINGS_MOTION SVG "file\\icons\\settings-motion.svg"
+IDR_SVG_SETTINGS_DISPLAY SVG "file\\icons\\settings-display.svg"
+IDR_SVG_SETTINGS_READING SVG "file\\icons\\settings-reading.svg"
+IDR_SVG_SETTINGS_FILES SVG "file\\icons\\settings-files.svg"
+IDR_SVG_SETTINGS_ASSOCIATION SVG "file\\icons\\settings-association.svg"
+IDR_SVG_SETTINGS_SHORTCUTS SVG "file\\icons\\settings-shortcuts.svg"
+IDR_SVG_SETTINGS_ABOUT SVG "file\\icons\\settings-about.svg"
+IDR_SVG_SETTINGS_SEARCH SVG "file\\icons\\settings-search.svg"
+IDR_SVG_SETTINGS_CLEAR SVG "file\\icons\\settings-clear.svg"
+IDR_SVG_SETTINGS_CHECK SVG "file\\icons\\settings-check.svg"
+IDR_SVG_SETTINGS_PLUS SVG "file\\icons\\settings-plus.svg"
+IDR_SVG_SETTINGS_TRASH SVG "file\\icons\\settings-trash.svg"
+IDR_SVG_SETTINGS_RESET SVG "file\\icons\\settings-reset.svg"
+IDR_SVG_SETTINGS_EXTERNAL SVG "file\\icons\\settings-external.svg"
+IDR_SVG_SETTINGS_HEART SVG "file\\icons\\settings-heart.svg"
+IDR_SVG_CLOSE_ICON      SVG                     "file\\icons\\close.svg"
+IDR_SVG_FLIP_HORIZONTAL_ICON SVG                "file\\icons\\flip-horizontal.svg"
+IDR_SVG_FLIP_VERTICAL_ICON SVG                  "file\\icons\\flip-vertical.svg"
+IDR_SVG_FIT_WINDOW_ICON SVG                     "file\\icons\\fit-window.svg"
+IDR_SVG_FIT_IMAGE_ICON  SVG                     "file\\icons\\fit-image.svg"
+IDR_SVG_HAND_ICON       SVG                     "file\\icons\\hand.svg"
+IDR_SVG_PICKER_ICON     SVG                     "file\\icons\\color-picker.svg"
+IDR_SVG_PALETTE_ICON    SVG                     "file\\icons\\color-palette.svg"
+IDR_SVG_ACTUAL_SIZE_ICON SVG                    "file\\icons\\actual-size.svg"
+IDR_SVG_FULLSCREEN_ICON SVG                     "file\\icons\\fullscreen.svg"
+IDR_SVG_FAVORITE_ICON   SVG                     "file\\icons\\favorite.svg"
+IDR_SVG_COPY_ICON       SVG                     "file\\icons\\copy.svg"
+IDR_SVG_DELETE_ICON     SVG                     "file\\icons\\delete.svg"
+IDR_SVG_ZOOM_OUT_ICON   SVG                     "file\\icons\\zoom-out.svg"
+IDR_SVG_ZOOM_IN_ICON    SVG                     "file\\icons\\zoom-in.svg"
+IDR_SVG_PLAY_ICON       SVG                     "file\\icons\\play.svg"
+IDR_SVG_PAUSE_ICON      SVG                     "file\\icons\\pause.svg"
+
+
+/////////////////////////////////////////////////////////////////////////////
+//
+// String Table
+//
+
+STRINGTABLE
+BEGIN
+    IDS_APP_TITLE           "Huabang ImageViewer"
+    IDC_HUABANGIMAGEVIEWER       "HUABANGIMAGEVIEWER"
+END
+
+#endif    // 中文(简体，中国) resources
+/////////////////////////////////////////////////////////////////////////////
+
+
+
+#ifndef APSTUDIO_INVOKED
+/////////////////////////////////////////////////////////////////////////////
+//
+// Generated from the TEXTINCLUDE 3 resource.
+//
+
+
+/////////////////////////////////////////////////////////////////////////////
+#endif    // not APSTUDIO_INVOKED

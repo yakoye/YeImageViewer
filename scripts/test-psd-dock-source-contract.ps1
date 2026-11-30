@@ -1,6 +1,6 @@
 param([switch]$ExpectMissing)
 $ErrorActionPreference='Stop'
-$path=Join-Path $PSScriptRoot '../YeImageViewer/src/main.cpp'
+$path=Join-Path $PSScriptRoot '../HuabangImageViewer/src/main.cpp'
 $source=[IO.File]::ReadAllText($path)
 $match=[regex]::Match($source,'(?s)void initOpenFile\([^)]*\)\s*\{(.*?)namespace fs = std::filesystem;')
 if(-not $match.Success){throw '无法唯一识别重新打开图片的生产入口'}

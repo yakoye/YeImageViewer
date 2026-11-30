@@ -1,6 +1,6 @@
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$menu=[IO.File]::ReadAllText((Join-Path $root 'YeImageViewer/src/D3D11App.cpp'))
+$menu=[IO.File]::ReadAllText((Join-Path $root 'HuabangImageViewer/src/D3D11App.cpp'))
 $start=$menu.IndexOf('HMENU D3D11App::CreateContextMenu')
 $end=$menu.IndexOf('void D3D11App::ShowContextMenu',$start)
 if($start -lt 0 -or $end -le $start){throw '无法定位真实菜单构造器'}
@@ -9,7 +9,7 @@ function Test-MenuContract([string]$Text) {
     return $Text -notmatch 'toolsMenu' -and $Text -match 'if\(app && app->CanBrowseLayers\(\)\) AppendMenuW\(hMenu, MF_STRING, \(UINT_PTR\)ContextMenu::psdLayers'
 }
 if(-not(Test-MenuContract $body)){throw '菜单仍有轻工具中转或图层入口未按真实能力显示'}
-$main=[IO.File]::ReadAllText((Join-Path $root 'YeImageViewer/src/main.cpp'))
+$main=[IO.File]::ReadAllText((Join-Path $root 'HuabangImageViewer/src/main.cpp'))
 if($body -match 'ContextMenu::imageColorPicker' -or $main -match 'beginImagePicker|showColorMenu'){
     throw '新入口反例：图片取色或吸管中转菜单仍存在'
 }
@@ -26,6 +26,6 @@ $old=Join-Path $root 'artifacts/color-priority-rc8-20261020/before/D3D11App.cpp'
 if(Test-Path -LiteralPath $old){if(Test-MenuContract ([IO.File]::ReadAllText($old))){throw '修复前菜单未触发反例，证据无效'}}
 foreach($item in @(@('屏幕快速取色.cmd','--screen-picker'),@('颜色面板.cmd','--color-panel'))) {
     $text=[IO.File]::ReadAllText((Join-Path $root ('tools/'+$item[0]))).Replace("`r`n","`n")
-    if($text.Trim() -ne ('@echo off'+"`n"+'start "" "%~dp0YeImageViewer.exe" '+$item[1])){throw ('便携工具启动脚本契约错误：'+$item[0])}
+    if($text.Trim() -ne ('@echo off'+"`n"+'start "" "%~dp0huabang-imageviewer.exe" '+$item[1])){throw ('便携工具启动脚本契约错误：'+$item[0])}
 }
 Write-Host 'PASS 真实菜单能力契约、两项破坏反例及两个相对路径独立启动脚本；此项不替代窗口运行验收。'

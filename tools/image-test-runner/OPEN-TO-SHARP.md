@@ -13,7 +13,7 @@
 | 出图 | 窗口里第一次出现「有内容的画面」（细节量迈过门槛，白底不算） |
 | 清晰图 | 画面最后一次变化，此后连续 2.5 秒纹丝不动 |
 
-「清晰图」取最后一次变化而不是第一次稳定，是这套量法的关键。YeImageViewer 和
+「清晰图」取最后一次变化而不是第一次稳定，是这套量法的关键。Huabang ImageViewer 和
 GuoheView 对大图是渐进加载：先秒出一张缩略预览，再在后台解完原图换上去。预览本身是
 静止画面，按「连续几帧不变」判定会在预览那一刻就宣布加载完成——数字好看，
 可用户盯着的还是糊图。JarkViewer 相反，解完之前窗口一片空白，第一次画出来就是清晰图。
@@ -28,7 +28,7 @@ GuoheView 对大图是渐进加载：先秒出一张缩略预览，再在后台�
 
 | 程序 | 窗口 | 出图 | 清晰图 |
 | --- | ---: | ---: | ---: |
-| YeImageViewer | 173 | **234** | 1391 |
+| Huabang ImageViewer | 173 | **234** | 1391 |
 | JarkViewer | **110** | 857 | **857** |
 | GuoheView | 142 | 187 | 187 ※ |
 | ImageGlass | 421 | 1999 | 2984 |
@@ -36,7 +36,7 @@ GuoheView 对大图是渐进加载：先秒出一张缩略预览，再在后台�
 
 三张超大图单独看（每张 3 轮中位数，毫秒）：
 
-| 图 | | YeImageViewer | JarkViewer | GuoheView | ImageGlass | 2345看图王 |
+| 图 | | Huabang ImageViewer | JarkViewer | GuoheView | ImageGlass | 2345看图王 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | Gradestr 103 MB | 出图 | **250** | 921 | 361 | 1761 | 1455 |
 | | 清晰图 | 1049 | **921** | 361 ※ | 1761 | 3223 |
@@ -55,7 +55,7 @@ GuoheView 对大图是渐进加载：先秒出一张缩略预览，再在后台�
 | Mandelbrot 124 MB | 232 → 217 | 1554 → **1140** | 1077 |
 | moon 291 MB | 219 → 219 | 2792 → **2450** | 2423 |
 
-怎么找到的：`YEIMAGEVIEWER_STARTUP_TRACE=<文件路径>` 把启动和加载拆成段来记。
+怎么找到的：`HUABANG_IMAGEVIEWER_STARTUP_TRACE=<文件路径>` 把启动和加载拆成段来记。
 拆开才看见两件事——色彩管理在给 sRGB 图做恒等变换（一亿像素白跑两三百毫秒），
 以及图片解码在干等 D3D 设备创建（七十多毫秒）。只看「2792 毫秒」这一个总数，
 两件事都看不出来。
@@ -72,7 +72,7 @@ GuoheView 对大图是渐进加载：先秒出一张缩略预览，再在后台�
 
 **GuoheView 和 2345看图王 那两个 ※ 要打问号。** 它们报出来的「清晰图」在 190–400 ms
 之间，而且全程细节量不再变化。细节量本身不跨软件可比（窗口大小和缩放比例不同），
-但同一张图上 YeImageViewer 与 JarkViewer 的终值总是收敛到同一水平
+但同一张图上 Huabang ImageViewer 与 JarkViewer 的终值总是收敛到同一水平
 （124 MB 那张：24.33 对 24.78），GuoheView 与 2345看图王 的终值却始终低 30–40%
 （15.65 和 13.70），并且从第一帧起就没动过。291 MB 那张更明显：2345看图王 的终值
 3.92，正好落在我们**预览**的细节量区间（3.02）。两家很可能一直显示的是降采样版本。
@@ -87,8 +87,8 @@ GuoheView 对大图是渐进加载：先秒出一张缩略预览，再在后台�
 
 | | 视频（从双击算起） | 本机实测（从进程启动算起） |
 | --- | ---: | ---: |
-| YeImageViewer 出图 | 240 ms | 219 ms |
-| YeImageViewer 清晰图 | ≈2860 ms | 2792 ms |
+| Huabang ImageViewer 出图 | 240 ms | 219 ms |
+| Huabang ImageViewer 清晰图 | ≈2860 ms | 2792 ms |
 | JarkViewer 出图 | ≈2420 ms | 2397 ms |
 
 两边对得上。视频里多出来的几十毫秒是 shell 解析文件关联的开销，双击比直接启动多这一段。
@@ -106,7 +106,7 @@ GuoheView 对大图是渐进加载：先秒出一张缩略预览，再在后台�
 # 只比两家、只跑一轮，快速看一眼
 ./tools/image-test-runner/measure-open-to-sharp.ps1 `
     -Image "test\bigimage\moon_81M.png" `
-    -Viewer "x64\Release\YeImageViewer.exe","D:\software\JarkViewer.exe" -Repeats 1
+    -Viewer "x64\Release\huabang-imageviewer.exe","D:\software\JarkViewer.exe" -Repeats 1
 ```
 
 跑的时候屏幕不能锁，远程桌面不能最小化——读不到像素会直接记 SKIPPED（退出码 3）。

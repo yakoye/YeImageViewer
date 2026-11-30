@@ -2,6 +2,7 @@
 
 ## v1.41.0 - 2026-11-30
 
+- **改名为 Huabang ImageViewer**（还是原来的工程，GitHub 仓库 https://github.com/yakoye/Huabang-ImageViewer）：程序文件 `huabang-imageviewer.exe`、设置文件 `huabang-imageviewer.db`、取色偏好 `huabang-imageviewer.color-picker.ini`、缩略图组件 `HuabangThumbnailProvider.dll`、图层后端 `HuabangLayerBackend.dll`，绿色包 `Huabang-ImageViewer-v<版本>-win-x64-portable.zip/.7z`。老用户升级不丢东西：exe 旁的 `YeImageViewer.db` / `YeImageViewer.color-picker.ini` 第一次启动自动改名接过来；取色历史与收藏从 `%LOCALAPPDATA%\YeImageViewer` 搬到 `%LOCALAPPDATA%\Huabang-ImageViewer`；就地换 exe（放在原来的目录）时，原先的文件关联按新名字重新注册，缩略图 CLSID 不变，旧 ProgID 保留但改为打开新 exe（Windows 记的「默认程序」可能指着它），其余旧注册项清掉。设置文件头和取色偏好里的格式标记不变（新增源码检查盯着）。
 - 设置窗口整体重构：左侧搜索 + 分类导航，右侧所有设置连成一整页、滚到哪个分类左侧就高亮哪个（点分类平滑滚过去），底部固定「完成」栏，设置即时保存。
 - 分类重排为 常规 / 看图 / 动画与操作 / 界面与信息 / 连续阅读 / 文件与编辑 / 文件关联 / 快捷键 / 关于；左上搜索支持中英繁三语，回车或单击跳到该项并高亮。
 - 全窗口统一一套设计令牌（颜色、字号、间距、圆角）和一套 Feather 风格线性图标；开关 / 分段 / 滑块 / 按钮 / 输入框 / 键帽统一样式与悬停、按下、聚焦反馈；选中项用浮起浅块，不再大面积铺蓝。三态主题、三种语言、各种 DPI 下离屏逐分类渲染核对。

@@ -1,2 +1,2 @@
 @echo off
-start "" "%~dp0YeImageViewer.exe" --screen-picker
+start "" "%~dp0huabang-imageviewer.exe" --screen-picker

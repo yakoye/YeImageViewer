@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="ico.png" alt="YeImageViewer" width="100">
+  <img src="ico.png" alt="Huabang ImageViewer" width="100">
 </p>
 
-<h1 align="center">YeImageViewer 看图</h1>
+<h1 align="center">Huabang ImageViewer 看图</h1>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
@@ -11,7 +11,7 @@
 
 <p align="center">中文 | <a href="README_EN.md">English</a></p>
 
-**YeImageViewer** 是一款简约、快速的原生 Windows 图片查看器，支持常见静态图、动图、RAW、iOS Live Photo 和 Android Motion Photo，并提供 EXIF 查看、打印、简单编辑和文件关联功能。
+**HuabangImageViewer** 是一款简约、快速的原生 Windows 图片查看器，支持常见静态图、动图、RAW、iOS Live Photo 和 Android Motion Photo，并提供 EXIF 查看、打印、简单编辑和文件关联功能。
 
 当前版本：**v1.41.0**（设置界面重构版） · [修改记录](CHANGELOG.md)
 
@@ -86,7 +86,7 @@ PSD/PSB 图层与通道采用 PhotoCraft 后端，支持临时分组显隐、蒙
 
 构建产物位于 `x64/Release`。
 
-**本程序是绿色版，不需要安装**：`YeImageViewer.exe` 一个文件拷到哪双击就能用，普通看图不写注册表、不留后台服务。设置存在旁边的 `YeImageViewer.db` 中：前 4096 字节为兼容设置，后续文本保存外部编辑器、文件目标、旋转及阅读记录。没有就生成，有就直接用；删掉它恢复默认。换机器可复制 EXE 与 DB。`YeThumbnailProvider.dll` 为可选缩略图组件。
+**本程序是绿色版，不需要安装**：`huabang-imageviewer.exe` 一个文件拷到哪双击就能用，普通看图不写注册表、不留后台服务。设置存在旁边的 `huabang-imageviewer.db` 中：前 4096 字节为兼容设置，后续文本保存外部编辑器、文件目标、旋转及阅读记录。没有就生成，有就直接用；删掉它恢复默认。换机器可复制 EXE 与 DB。`HuabangThumbnailProvider.dll` 为可选缩略图组件。
 
 文件关联页的「立即关联」登记打开方式与默认应用能力，Windows 10/11 的受保护默认应用需用户在系统「默认应用」中确认，不覆盖其他程序的用户选择。更换程序路径后请重新登记。使用过关联时，删除程序前先选「全不选」并「立即关联」撤销格式登记；系统默认应用另行改回。使用过 `installLocal.ps1` 时还需移除其快捷方式和缩略图注册，不能只删除文件夹就认为这些系统登记也消失了。
 
@@ -96,13 +96,13 @@ PSD/PSB 图层与通道采用 PhotoCraft 后端，支持临时分组显隐、蒙
 
 松手前快速「甩一下」，图片会继续滑动并减速停止；慢拖、停住再松手、Shift 精细拖动都不会滑，再次输入或碰到边缘立即停。WASD 短按一步、长按按时间连续移动，不依赖系统键盘重复速度；W 上拖、S 下拖、A 左拖、D 右拖，松开长按立即停，自定义绑定同样适用。
 
-`installLocal.ps1` 是可选的便利脚本：装到 `%LOCALAPPDATA%\Programs\YeImageViewer`、注册当前用户的缩略图组件、建开始菜单和桌面快捷方式；它不会自动改变图片文件的默认打开程序。不跑它完全不影响使用。
+`installLocal.ps1` 是可选的便利脚本：装到 `%LOCALAPPDATA%\Programs\HuabangImageViewer`、注册当前用户的缩略图组件、建开始菜单和桌面快捷方式；它不会自动改变图片文件的默认打开程序。不跑它完全不影响使用。
 
 `packageRelease.ps1` 产出三样，都受 25 MiB 下载体积门禁约束：
 
 | 产物 | 体积 | 用途 |
 | --- | --- | --- |
-| `YeImageViewer.exe` | 约 27 MiB | 只想看图就下这一个 |
+| `huabang-imageviewer.exe` | 约 27 MiB | 只想看图就下这一个 |
 | `...-portable.zip` | 约 15 MiB | Windows 自带就能解压，含缩略图 DLL 和说明 |
 | `...-portable.7z` | 约 8 MiB | 体积最小，需要 7-Zip |
 
@@ -132,7 +132,7 @@ git clone git@github.com:jark006/JarkViewer.git --depth=50
 
 ## 问题反馈与功能建议
 
-遇到问题或有功能建议，欢迎先[搜索已有 Issue](https://github.com/yakoye/YeImageViewer/issues)，再[选择模板提交](https://github.com/yakoye/YeImageViewer/issues/new/choose)。
+遇到问题或有功能建议，欢迎先[搜索已有 Issue](https://github.com/yakoye/Huabang-ImageViewer/issues)，再[选择模板提交](https://github.com/yakoye/Huabang-ImageViewer/issues/new/choose)。
 
 - **问题反馈**：请写明软件版本、复现步骤、实际结果和预期结果。只在特定图片上出现的问题，附一份可公开的原始样图更有助于复现。
 - **需求建议**：请说说希望改进什么；如果能补充使用场景，也欢迎一起写上。

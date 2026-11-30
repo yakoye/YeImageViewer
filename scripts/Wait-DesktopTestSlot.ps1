@@ -4,10 +4,10 @@
 # 「有人在用键鼠」的判断：检查期间本测试自己不发任何输入，所以采样那 2 秒里系统的
 # 「最后一次输入时间」还在变，就一定是别人。空闲超过 3 秒的直接放行，不额外花时间。
 # 不能用「最近 60 秒有过输入」来判：本测试上一步刚注入的键鼠也算输入，那样每个用例都要白等。
-if (-not ('YeDesktopSlotNative' -as [type])) {
+if (-not ('HuabangDesktopSlotNative' -as [type])) {
     Add-Type @"
 using System; using System.Runtime.InteropServices;
-public static class YeDesktopSlotNative {
+public static class HuabangDesktopSlotNative {
     [StructLayout(LayoutKind.Sequential)] struct LASTINPUTINFO { public uint cbSize; public uint dwTime; }
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
     public static uint LastInputTick() {
@@ -20,7 +20,7 @@ public static class YeDesktopSlotNative {
 }
 
 # 已知会占用键鼠/桌面的外部自动化进程。只读命令行，不碰进程本身。
-function Get-YeForeignDesktopAutomation {
+function Get-HuabangForeignDesktopAutomation {
     @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
         $line = [string]$_.CommandLine
         ($_.Name -match '^Shazao.*\.exe$' -and $line -match '(?i)--automation|Temp\\shazao') -or
@@ -31,10 +31,10 @@ function Get-YeForeignDesktopAutomation {
 }
 
 # 返回占用原因；空数组表示桌面空闲。探针可替换，供 test-desktop-slot-policy.ps1 单测。
-function Get-YeDesktopBusyReasons {
-    param([scriptblock]$ForeignProbe = { Get-YeForeignDesktopAutomation },
-          [scriptblock]$IdleProbe = { [YeDesktopSlotNative]::IdleMilliseconds() },
-          [scriptblock]$TickProbe = { [YeDesktopSlotNative]::LastInputTick() },
+function Get-HuabangDesktopBusyReasons {
+    param([scriptblock]$ForeignProbe = { Get-HuabangForeignDesktopAutomation },
+          [scriptblock]$IdleProbe = { [HuabangDesktopSlotNative]::IdleMilliseconds() },
+          [scriptblock]$TickProbe = { [HuabangDesktopSlotNative]::LastInputTick() },
           [scriptblock]$Pause = { param($ms) Start-Sleep -Milliseconds $ms },
           [int]$SampleMilliseconds = 2000)
     $reasons = [Collections.Generic.List[string]]::new()
@@ -49,12 +49,12 @@ function Get-YeDesktopBusyReasons {
     return $reasons.ToArray()
 }
 
-function Wait-YeViewerDesktopTestSlot {
+function Wait-HuabangViewerDesktopTestSlot {
     # MaximumWaitSeconds 为 0 表示一直等；PollSeconds 是被占用时每次等待的时长（维护者要求 1 分钟）。
     param([int]$MaximumWaitSeconds = 0, [int]$PollSeconds = 60,
-          [scriptblock]$ReasonsProbe = { Get-YeDesktopBusyReasons },
+          [scriptblock]$ReasonsProbe = { Get-HuabangDesktopBusyReasons },
           [scriptblock]$Pause = { param($s) Start-Sleep -Seconds $s })
-    if ($env:YEIMAGEVIEWER_SKIP_DESKTOP_WAIT -eq '1') { return }
+    if ($env:HUABANG_IMAGEVIEWER_SKIP_DESKTOP_WAIT -eq '1') { return }
     $started = [DateTime]::UtcNow
     $waitedRounds = 0
     while ($true) {

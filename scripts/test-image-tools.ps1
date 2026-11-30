@@ -1,4 +1,4 @@
-﻿param([string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/YeImageViewer.exe'))
+﻿param([string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/huabang-imageviewer.exe'))
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.Drawing
@@ -67,7 +67,7 @@ $svg=Join-Path $runtime.Directory 'vector.svg'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../test/current image restore/01-small.svg') -Destination $svg
 Invoke-Probe @('--export-copy-probe',$svg,(Join-Path $runtime.Directory 'vector-copy.png'),'0','0','0')
 Write-Host "PASS $assertions 组生产导出/独立 GDI+ 像素对比，源文件及已有副本保护、解码失败无落盘和 SVG 平面导出。证据：$($runtime.Directory)"
-$unitProgram=Join-Path $PSScriptRoot '../x64/Release/YeImageViewerTests.exe'
+$unitProgram=Join-Path $PSScriptRoot '../x64/Release/HuabangImageViewerTests.exe'
 & $unitProgram --corner-close-probe $runtime.Viewer $source
 if($LASTEXITCODE -ne 0){throw '真实普通全屏右上角点击关闭回归失败'}
 foreach($probe in @('--presentation-scale-probe','--presentation-stale-hover-probe')) {

@@ -8,7 +8,7 @@ x64
 /FrostedBackdropDemo.obj
 
 # buildRelease.ps1 每次构建生成的提交号和编译时间
-/YeImageViewer/include/BuildStamp.generated.h
+/HuabangImageViewer/include/BuildStamp.generated.h
 
 # 大体积测试素材：本地存在即参与测试，不进仓库（见 test/corpus/README.md）
 /test/bigimage/

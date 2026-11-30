@@ -1,4 +1,4 @@
-//! YeImageViewer 的只读图层后端。直接链接固定版本 PhotoCraft 的 io/doc/compose。
+//! Huabang ImageViewer 的只读图层后端。直接链接固定版本 PhotoCraft 的 io/doc/compose。
 //! C ABI 不传 Rust 容器；句柄、返回像素均由本模块释放。调用方必须串行使用每个句柄。
 #![allow(non_snake_case)]
 use photocraft_color::{BlendMode, PixelFormat, SampleType};

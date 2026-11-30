@@ -19,7 +19,7 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$viewer = Join-Path $repoRoot "x64\Release\YeImageViewer.exe"
+$viewer = Join-Path $repoRoot "x64\Release\huabang-imageviewer.exe"
 $sampleSource = Join-Path $repoRoot "test\corpus\_local\03-raw\Nikon - COOLPIX P1000 - 12bit 12bit uncompressed (4_3).NRW"
 $sample = Join-Path $PhotoDir "sunset.nrw"
 if (-not $Output) { $Output = Join-Path $repoRoot "preview.png" }
@@ -108,9 +108,9 @@ $backdrop.Show()
 1..20 | ForEach-Object { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 25 }
 
 $temporaryBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-$previewRoot = Join-Path $temporaryBase ('YeViewer-Preview-' + [Guid]::NewGuid().ToString('N'))
+$previewRoot = Join-Path $temporaryBase ('HuabangViewer-Preview-' + [Guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $previewRoot)
-$previewViewer = Join-Path $previewRoot 'YeImageViewer.exe'
+$previewViewer = Join-Path $previewRoot 'huabang-imageviewer.exe'
 Copy-Item -LiteralPath $viewer -Destination $previewViewer
 $process = Start-Process -FilePath $previewViewer -ArgumentList ('"' + $sample + '"') -PassThru
 try {
@@ -209,7 +209,7 @@ finally {
     [void][PreviewShot.N]::SetThreadDpiAwarenessContext($oldDpiContext)
     $resolvedPreviewRoot = [IO.Path]::GetFullPath($previewRoot)
     if ($resolvedPreviewRoot.StartsWith($temporaryBase,[StringComparison]::OrdinalIgnoreCase) -and
-        (Split-Path -Leaf $resolvedPreviewRoot).StartsWith('YeViewer-Preview-')) {
+        (Split-Path -Leaf $resolvedPreviewRoot).StartsWith('HuabangViewer-Preview-')) {
         Remove-Item -LiteralPath $resolvedPreviewRoot -Recurse -Force
     }
 }

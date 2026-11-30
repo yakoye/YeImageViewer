@@ -6,7 +6,7 @@
     和 compare-viewers.ps1 不同的地方只有一处，但很关键：判定的是「最后一次画面变化」，
     而不是「画面第一次稳下来」。
 
-    为什么要分开量。YeImageViewer 对特大图是渐进加载：先秒出一张缩略预览，
+    为什么要分开量。Huabang ImageViewer 对特大图是渐进加载：先秒出一张缩略预览，
     再在后台解完原图换上去。预览本身是静止画面，按「连续几帧不变」判定会在预览那一刻
     就宣布加载完成——数字很好看，可用户盯着的还是一张糊图。JarkViewer 则相反，
     解完之前窗口一片空白，第一次画出来的就是清晰图。两种策略用同一把尺子量才有意义，
@@ -33,14 +33,14 @@
     进程创建那一刻起表。
 
 .EXAMPLE
-    ./measure-open-to-sharp.ps1 -ImageDir "D:\work\code\code_o\YeImageViewer\test\bigimage"
+    ./measure-open-to-sharp.ps1 -ImageDir "D:\work\code\code_o\HuabangImageViewer\test\bigimage"
     ./measure-open-to-sharp.ps1 -ImageDir "...\07-extreme-png\02_Real_100MP_Plus" -Repeats 3
 #>
 param(
     [string]$ImageDir,
     [string[]]$Image = @(),
     [string[]]$Viewer = @(
-        (Join-Path $PSScriptRoot "..\..\x64\Release\YeImageViewer.exe"),
+        (Join-Path $PSScriptRoot "..\..\x64\Release\huabang-imageviewer.exe"),
         "D:\software\JarkViewer.exe",
         "C:\Program Files\GuoheView\GuoheView.exe",
         "C:\Program Files\ImageGlass\ImageGlass.exe"

@@ -10,7 +10,7 @@ while($queue.Count){$id=$queue.Dequeue();if(-not $wanted.Add($id)){continue}
     foreach($dep in $nodes[$id].deps){if(@($dep.dep_kinds | Where-Object {$_.kind -ne 'dev'}).Count){$queue.Enqueue($dep.pkg)}}
 }
 $text=[Text.StringBuilder]::new()
-[void]$text.AppendLine('YeImageViewer 图层与通道后端：直接使用 PhotoCraft io/doc/compose 等模块。')
+[void]$text.AppendLine('Huabang ImageViewer 图层与通道后端：直接使用 PhotoCraft io/doc/compose 等模块。')
 [void]$text.AppendLine('上游固定版本：9b18f57344ff70d6f5aa640a0db7bc55596d5324；代码按 MIT 许可使用。')
 [void]$text.AppendLine('本文件由 Cargo.lock 与实际目标平台依赖图生成，包含许可文本；不包含品牌资源。')
 $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -25,7 +25,7 @@ foreach($file in Get-ChildItem -LiteralPath $upstream -File -Recurse | Where-Obj
     Append-License $file.FullName ('PhotoCraft/'+[IO.Path]::GetRelativePath($upstream,$file.FullName))
 }
 foreach($package in $metadata.packages | Where-Object {$wanted.Contains($_.id)} | Sort-Object name,version){
-    if($package.name -eq 'ye-layer-backend'){continue}
+    if($package.name -eq 'huabang-layer-backend'){continue}
     [void]$text.AppendLine("`n===== dependency $($package.name) $($package.version) ; SPDX $($package.license) =====")
     $dir=Split-Path -Parent $package.manifest_path
     if($dir.StartsWith($upstream,[StringComparison]::OrdinalIgnoreCase)){[void]$text.AppendLine('PhotoCraft own source: MIT / Apache-2.0, license above.');continue}

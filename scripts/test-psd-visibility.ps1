@@ -1,21 +1,21 @@
 param(
-    [string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/YeImageViewer.exe'),
+    [string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/huabang-imageviewer.exe'),
     [string[]]$Files=@((Join-Path $PSScriptRoot '../test/image-tools/group-visibility.psd'))
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $Viewer=(Resolve-Path -LiteralPath $Viewer).Path
-$root=Join-Path ([IO.Path]::GetTempPath()) ('YePSD-Visibility-'+[guid]::NewGuid().ToString('N'))
+$root=Join-Path ([IO.Path]::GetTempPath()) ('HuabangPSD-Visibility-'+[guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $root)
 Copy-Item -LiteralPath $Viewer -Destination $root
-Copy-Item -LiteralPath (Join-Path (Split-Path $Viewer) 'YeLayerBackend.dll') -Destination $root
+Copy-Item -LiteralPath (Join-Path (Split-Path $Viewer) 'HuabangLayerBackend.dll') -Destination $root
 for($i=0;$i -lt $Files.Count;$i++){
     $source=(Resolve-Path -LiteralPath $Files[$i]).Path
     $hash=(Get-FileHash -LiteralPath $source).Hash
     $copy=Join-Path $root ("input-$i"+[IO.Path]::GetExtension($source))
     Copy-Item -LiteralPath $source -Destination $copy
     $evidence=Join-Path $root "result-$i"
-    $process=Start-Process -FilePath (Join-Path $root 'YeImageViewer.exe') -ArgumentList ('--psd-visibility-audit "'+$copy+'" "'+$evidence+'"') -WindowStyle Hidden -PassThru
+    $process=Start-Process -FilePath (Join-Path $root 'huabang-imageviewer.exe') -ArgumentList ('--psd-visibility-audit "'+$copy+'" "'+$evidence+'"') -WindowStyle Hidden -PassThru
     try{
         if(-not $process.WaitForExit(100000)){$process.Kill();throw "PSD显隐专项超时：$root"}
         if($process.ExitCode -ne 0){throw "PSD显隐专项失败：$source；$evidence"}

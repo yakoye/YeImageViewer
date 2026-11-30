@@ -39,7 +39,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$libRoot = Join-Path $repoRoot "YeImageViewer"
+$libRoot = Join-Path $repoRoot "HuabangImageViewer"
 $version = "4.13.0"
 $archiveUrl = "https://github.com/opencv/opencv/archive/refs/tags/$version.tar.gz"
 $archiveSha256 = "1D40CA017EA51C533CF9FD5CBDE5B5FE7AE248291DDF2AF99D4C17CF8E13017D"

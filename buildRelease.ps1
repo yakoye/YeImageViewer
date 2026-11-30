@@ -31,7 +31,7 @@ if (-not (Test-Path -LiteralPath $msbuild)) {
         "'Desktop development with C++' workload.")
 }
 
-$solution = Join-Path $PSScriptRoot "YeImageViewer.slnx"
+$solution = Join-Path $PSScriptRoot "Huabang-ImageViewer.slnx"
 if (-not (Test-Path -LiteralPath $solution)) {
     throw "The solution file was not found at ${solution}."
 }
@@ -53,8 +53,8 @@ catch {
 # 关于页版本号旁显示它们，packageRelease/archive-release 用同一份 BUILDINFO.txt 命名归档目录。
 # 关于页的标签写的是「编译时间 UTC+8」，这里就按 UTC+8 算，不随本机时区变。
 $buildTime = [DateTime]::UtcNow.AddHours(8).ToString("yyyy-MM-dd HH:mm")
-$stampHeader = Join-Path $PSScriptRoot "YeImageViewer\include\BuildStamp.generated.h"
-$stampText = "#pragma once`r`n#define YEIMAGEVIEWER_BUILD_COMMIT `"$gitCommitId`"`r`n#define YEIMAGEVIEWER_BUILD_TIME `"$buildTime`"`r`n"
+$stampHeader = Join-Path $PSScriptRoot "HuabangImageViewer\include\BuildStamp.generated.h"
+$stampText = "#pragma once`r`n#define HUABANG_IMAGEVIEWER_BUILD_COMMIT `"$gitCommitId`"`r`n#define HUABANG_IMAGEVIEWER_BUILD_TIME `"$buildTime`"`r`n"
 [IO.File]::WriteAllText($stampHeader, $stampText, [Text.UTF8Encoding]::new($false))
 
 $psi = [System.Diagnostics.ProcessStartInfo]::new($msbuild)
@@ -89,7 +89,7 @@ if ($process.ExitCode -ne 0) {
 }
 if ($process.ExitCode -eq 0) {
     # 打包和归档按这份命名目录：版本_提交号_编译时间
-    $productVersion = (Get-Item -LiteralPath (Join-Path $PSScriptRoot "x64\$Configuration\YeImageViewer.exe")).VersionInfo.ProductVersion
+    $productVersion = (Get-Item -LiteralPath (Join-Path $PSScriptRoot "x64\$Configuration\huabang-imageviewer.exe")).VersionInfo.ProductVersion
     $buildInfo = "version=$productVersion`r`ncommit=$gitCommitId`r`nbuildTime=$buildTime`r`n"
     [IO.File]::WriteAllText((Join-Path $PSScriptRoot "x64\$Configuration\BUILDINFO.txt"), $buildInfo, [Text.UTF8Encoding]::new($false))
     Write-Host "Build stamp: v$productVersion  $gitCommitId  $buildTime"
