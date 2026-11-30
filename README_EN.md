@@ -25,6 +25,10 @@ This project is based on [JarkViewer](https://github.com/jark006/JarkViewer) and
 
 > Immersive view with the full information panel. The sample photo comes from [raw.pixls.us](https://raw.pixls.us/) (CC0 public domain), shot on a Nikon COOLPIX P1000.
 
+<p align="center"><img src="docs/screenshots/settings-about-en.png" alt="Settings › About" width="720"></p>
+
+> The settings window (redesigned in v1.41.0): categories and search on the left, one continuous page on the right — shown here on the About page.
+
 ## Controls
 
 1. Switch images: use the bottom toolbar, or press `Left` / `Right`

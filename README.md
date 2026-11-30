@@ -31,6 +31,10 @@ PSD/PSB 图层与通道采用 PhotoCraft 后端，支持临时分组显隐、蒙
 
 > 图为沉浸显示模式与完整信息面板。示例照片取自 [raw.pixls.us](https://raw.pixls.us/)（CC0 公有领域），相机 Nikon COOLPIX P1000。
 
+<p align="center"><img src="docs/screenshots/settings-about-zh.png" alt="设置 › 关于" width="720"></p>
+
+> 设置窗口（v1.41.0 重做）：左侧分类与搜索，右侧连续滚动；图为「关于」页。
+
 ## 操作方式
 
 1. 切换图片：底部工具栏，或按 `←` / `→`
