@@ -1,8 +1,8 @@
-<p align="center">
-  <img src="ico.png" alt="YeImageViewer" width="100">
+<img width="36" height="24" alt="image" src="https://github.com/user-attachments/assets/7c928896-f6dd-426e-9049-0d282729b3b6" /><p align="center">
+  <img src="ico.png" alt="Huabang Image Viewer" width="100">
 </p>
 
-<h1 align="center">YeImageViewer 看图</h1>
+<h1 align="center">Huabang Image Viewer 看图</h1>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
@@ -11,7 +11,7 @@
 
 <p align="center">中文 | <a href="README_EN.md">English</a></p>
 
-**YeImageViewer** 是一款简约、快速的原生 Windows 图片查看器，支持常见静态图、动图、RAW、iOS Live Photo 和 Android Motion Photo，并提供 EXIF 查看、打印、简单编辑和文件关联功能。
+**Huabang（花棒） Image Viewer** 是一款简约、快速的原生 Windows 图片查看器，支持常见静态图、动图、RAW、iOS Live Photo 和 Android Motion Photo，并提供 EXIF 查看、打印、简单编辑和文件关联功能。
 
 当前版本：**v1.39.1**（基于 v1.39.0 的反馈修复版） · [修改记录](CHANGELOG.md)
 
