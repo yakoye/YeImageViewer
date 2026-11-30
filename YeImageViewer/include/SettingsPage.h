@@ -59,7 +59,8 @@ namespace SettingsPage {
     struct OptionRow { int legacy; Section section; Kind kind; int options; };
 
     inline constexpr int CHECKBOX = 100;
-    inline constexpr std::array<OptionRow, 35> OPTION_ROWS{ {
+    inline constexpr int PICKER_OPEN_PANEL = 200;   // 取色后打开颜色面板（存在取色自己的 ini，不在 4096 字节设置里）
+    inline constexpr std::array<OptionRow, 36> OPTION_ROWS{ {
         // 常规
         { 2, Section::General, Kind::Segmented, 3 },          // 语言
         { 1, Section::General, Kind::Segmented, 3 },          // 主题
@@ -68,6 +69,7 @@ namespace SettingsPage {
         { CHECKBOX + 5, Section::General, Kind::Toggle, 2 },  // 记住最后使用的显示器
         { 3, Section::General, Kind::Segmented, 2 },          // 鼠标右键
         { CHECKBOX + 2, Section::General, Kind::Toggle, 2 },  // 删除前提示
+        { PICKER_OPEN_PANEL, Section::General, Kind::Toggle, 2 }, // 取色后打开颜色面板
         // 看图
         { 13, Section::Viewing, Kind::Segmented, 3 },         // 默认缩放规则
         { 15, Section::Viewing, Kind::Toggle, 2 },            // 适应时放大小图

@@ -2180,10 +2180,15 @@ void expectSettingsPage() {
     // ---- 条目表：旧版 30 行选项 + 5 个复选框，一个不少，一个不重复（优先 1:1 并入默认缩放规则）----
     std::array<int, 30> radioSeen{};
     std::array<int, 6> checkSeen{};
+    int pickerRows = 0;
     for (const auto& row : OPTION_ROWS) {
-        if (row.legacy >= CHECKBOX) ++checkSeen[row.legacy - CHECKBOX];
+        if (row.legacy == PICKER_OPEN_PANEL) ++pickerRows;
+        else if (row.legacy >= CHECKBOX) ++checkSeen[row.legacy - CHECKBOX];
         else ++radioSeen[row.legacy];
     }
+    passOrFail("the 'open color panel after picking' switch appears once as a toggle in General",
+        pickerRows == 1 && OPTION_ROWS[optionRowIndex(PICKER_OPEN_PANEL)].kind == Kind::Toggle &&
+        OPTION_ROWS[optionRowIndex(PICKER_OPEN_PANEL)].section == Section::General);
     passOrFail("every old display/input row appears exactly once in the new settings page",
         std::all_of(radioSeen.begin(), radioSeen.end(), [](int n) { return n == 1; }));
     passOrFail("old behaviour toggles appear once; 'prefer 1:1' is merged into the default zoom rule",

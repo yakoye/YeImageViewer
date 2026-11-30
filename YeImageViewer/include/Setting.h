@@ -3,6 +3,7 @@
 #include "BuildInfo.h"
 #include "FileAssociationManager.h"
 #include "MatWindow.h"
+#include "PickerPreferences.h"
 #include "SettingsPage.h"
 #include "SettingsTheme.h"
 #include "SvgRenderer.h"
@@ -34,8 +35,14 @@ private:
     static inline std::vector<string> allSupportExt;
     static inline std::set<string> checkedExt;
 
-    TextDrawer textDrawer;
+    TextDrawer textDrawer;      // 只在绘制线程用
+    TextDrawer measureDrawer;   // 布局量字用（布局可能在输入线程重建，不能和绘制共用一个字体状态）
     cv::Mat winCanvas;
+    // 画布与图标缓存只在绘制线程里重建；贴图（onPaint，UI 线程）和绘制互斥。
+    // 旧做法在 WM_DPICHANGED 里直接换掉画布，绘制线程正画到一半——实测按工作区收缩 DPI 时
+    // 窗口变成一片底色，再来一次进程直接退出（窗口测试 -SettingsDpiOnly 抓到）。
+    std::mutex canvasMutex;
+    std::atomic<bool> canvasDirty{ true };
 
     // ---- 状态 --------------------------------------------------------------
     std::mutex layoutMutex;               // 布局在输入线程重建、在绘制线程读
@@ -83,7 +90,17 @@ private:
     int S(int value) const { return MulDiv(value, m_dpi, USER_DEFAULT_SCREEN_DPI); }
 
     // ---- 选项行的存储与文字（legacy 编号 → 旧版字段，一字不改）------------------
-    struct OptionDef { int label = 0; std::vector<int> options; uint32_t* value = nullptr; bool* flag = nullptr; };
+    struct OptionDef {
+        int label = 0; std::vector<int> options; uint32_t* value = nullptr; bool* flag = nullptr;
+        const char* text[3] = { nullptr, nullptr, nullptr };   // 不在字符串表里的标签（简 / 英 / 繁）
+    };
+    static const char* optionLabel(const OptionDef& def, int language = -1) {
+        if (def.text[0]) return language < 0 ? tr(def.text[0], def.text[1], def.text[2]) : def.text[std::clamp(language, 0, 2)];
+        return language < 0 ? getUIString(def.label) : getUIStringIn(def.label, language);
+    }
+    static std::filesystem::path pickerPreferencesPath() {
+        return std::filesystem::path(GlobalVar::settingPath).parent_path() / L"YeImageViewer.color-picker.ini";
+    }
 
     static OptionDef optionDef(int legacy) {
         auto& p = GlobalVar::settingParameter;
@@ -125,11 +142,18 @@ private:
         case SettingsPage::CHECKBOX + 3: return { 15, {}, nullptr, &p.enableColorManagement };
         case SettingsPage::CHECKBOX + 4: return { 54, {}, nullptr, &p.isOneToOnePreferred };
         case SettingsPage::CHECKBOX + 5: return { 56, {}, nullptr, &p.rememberLastMonitor };
+        case SettingsPage::PICKER_OPEN_PANEL: {
+            OptionDef def{ -1, {} };
+            def.text[0] = "取色后打开颜色面板"; def.text[1] = "Open color panel after picking"; def.text[2] = "取色後開啟色彩面板";
+            return def;
+        }
         default: return {};
         }
     }
 
     static int optionValue(int legacy) {
+        if (legacy == SettingsPage::PICKER_OPEN_PANEL)
+            return PickerPreferences::load(pickerPreferencesPath()).openPanel;
         const auto def = optionDef(legacy);
         if (def.flag) return *def.flag ? 1 : 0;
         return def.value ? static_cast<int>(*def.value) : 0;
@@ -137,6 +161,14 @@ private:
 
     // 改一个选项：写字段，再做旧版对应的副作用（主题即时切换、看图方式在关闭设置后套用、色彩管理重载缓存）。
     void applyOption(int legacy, int value) {
+        if (legacy == SettingsPage::PICKER_OPEN_PANEL) {
+            // 取色的偏好存在它自己的 ini 里（不进 4096 字节设置），和取色右键菜单里那个勾是同一个值。
+            auto picker = PickerPreferences::load(pickerPreferencesPath());
+            picker.openPanel = value ? 1 : 0;
+            PickerPreferences::save(pickerPreferencesPath(), picker);
+            isNeedRefreshUI = true;
+            return;
+        }
         auto def = optionDef(legacy);
         if (def.flag) *def.flag = value != 0;
         else if (def.value) *def.value = static_cast<uint32_t>(value);
@@ -353,15 +385,16 @@ private:
         input.editorCount = static_cast<int>(GlobalVar::externalEditors.size());
         input.extensionCount = static_cast<int>(filteredExtensions().size());
         // 分段控件：选项超过 3 个、或按当前语言量出来放不进行内，就换到标签下方。
-        font(SettingsTheme::FONT_BODY);
+        measureDrawer.setSize(S(SettingsTheme::FONT_BODY));
+        measureDrawer.setWeight(FW_NORMAL);
         for (int i = 0; i < SettingsPage::OPTION_ROW_COUNT; ++i) {
             const auto& row = SettingsPage::OPTION_ROWS[i];
             if (row.kind != SettingsPage::Kind::Segmented) continue;
             const auto def = optionDef(row.legacy);
             bool stacked = row.options > 3;
             const int slot = S(SettingsPage::SEG_INLINE_W) / std::max(1, row.options) - S(20);
-            for (int id : def.options) stacked = stacked || textDrawer.measureWidth(getUIString(id)) > slot;
-            stacked = stacked || textDrawer.measureWidth(getUIString(def.label)) >
+            for (int id : def.options) stacked = stacked || measureDrawer.measureWidth(getUIString(id)) > slot;
+            stacked = stacked || measureDrawer.measureWidth(optionLabel(def)) >
                 S(SettingsPage::CARD_W - SettingsPage::ROW_PAD * 2 - SettingsPage::SEG_INLINE_W - 12);
             input.stacked[i] = stacked;
         }
@@ -397,9 +430,9 @@ private:
         for (int i = 0; i < SettingsPage::OPTION_ROW_COUNT; ++i) {
             const auto& row = SettingsPage::OPTION_ROWS[i];
             const auto def = optionDef(row.legacy);
-            std::string hay = all(def.label);
+            std::string hay = std::string(optionLabel(def, 0)) + " " + optionLabel(def, 1) + " " + optionLabel(def, 2);
             for (int id : def.options) hay += " " + all(id);
-            searchIndex.push_back({ hay, getUIStringIn(def.label, 0), getUIStringIn(def.label, 1), getUIStringIn(def.label, 2), row.section, i, SettingsPage::Block::Option, 0 });
+            searchIndex.push_back({ hay, optionLabel(def, 0), optionLabel(def, 1), optionLabel(def, 2), row.section, i, SettingsPage::Block::Option, 0 });
         }
         auto add = [&](const char* zh, const char* en, const char* tw, const char* extra, Section s, SettingsPage::Block b, int sub = 0) {
             searchIndex.push_back({ std::string(zh) + " " + en + " " + tw + " " + extra, zh, en, tw, s, -1, b, sub });
@@ -607,7 +640,7 @@ private:
         const bool rowHot = hover.target == Target::OptionRow && hover.a == item.index;
         if (rowHot || (hover.target == Target::Slider && hover.a == item.index)) rowHover(m, item.rect);
         font(SettingsTheme::FONT_BODY);
-        textLeft(m, inView(SettingsPage::labelRect(item.rect, stacked)), getUIString(def.label), t.text);
+        textLeft(m, inView(SettingsPage::labelRect(item.rect, stacked)), optionLabel(def), t.text);
         const int value = optionValue(row.legacy);
         switch (row.kind) {
         case SettingsPage::Kind::Toggle:
@@ -867,13 +900,10 @@ private:
         const double dt = lastFrame == std::chrono::steady_clock::time_point{} ? 16.0 :
             std::chrono::duration<double, std::milli>(now - lastFrame).count();
         lastFrame = now;
+        std::lock_guard canvasLock(canvasMutex);
+        ensureCanvas();
         const auto l = currentLayout();
-        // 外部入口（F1/F3/F4、菜单、工具栏）指定的分类：一打开或窗口已开时被再次唤起，都直接定位过去。
-        const int entry = curTabIdx;
-        if (entry != appliedEntry) {
-            appliedEntry = entry;
-            scroll = scrollTarget = SettingsPage::scrollTargetFor(l, SettingsPage::sectionForEntry(entry));
-        }
+        applyPendingEntry(l);
         scrollTarget = SettingsPage::clampScroll(l, static_cast<int>(std::lround(scrollTarget)));
         // 平滑滚动：每帧朝目标走一段（约 120 ms 走完 90%），拖滚动条时不做动画。
         if (thumbDragging) scroll = scrollTarget;
@@ -916,9 +946,19 @@ private:
         drawSidebar(winCanvas, l);
     }
 
+    // 外部入口（F1/F3/F4、菜单、工具栏）指定的分类：一打开、或窗口已开时被再次唤起，都直接定位过去。
+    // 绘制、命中、测试定位都先调它——否则在第一帧画出来之前的点击/定位会被第一帧的定位冲掉。
+    void applyPendingEntry(const SettingsPage::Layout& l) {
+        const int entry = curTabIdx;
+        if (entry == appliedEntry) return;
+        appliedEntry = entry;
+        scroll = scrollTarget = SettingsPage::scrollTargetFor(l, SettingsPage::sectionForEntry(entry));
+    }
+
     // ---- 命中 --------------------------------------------------------------
     Hit hitTest(int x, int y) {
         const auto l = currentLayout();
+        applyPendingEntry(l);
         if (x < SettingsPage::SIDEBAR) {
             if (SettingsPage::SEARCH.contains(x, y)) {
                 if (!searchText.empty() && x >= SettingsPage::SEARCH.right() - 32) return { Target::SearchClear };
@@ -1250,7 +1290,10 @@ private:
     }
 
     // ---- 窗口消息 ------------------------------------------------------------
-    void onPaint(HDC hdc) override { if (!winCanvas.empty()) blitMat(hdc, winCanvas); }
+    void onPaint(HDC hdc) override {
+        std::lock_guard lock(canvasMutex);
+        if (!winCanvas.empty()) blitMat(hdc, winCanvas);
+    }
 
     void setSliderFromMouse(int optionIndex) {
         const auto l = currentLayout();
@@ -1439,10 +1482,18 @@ private:
         if (GlobalVar::settingParameter.rightClickAction == 1) { lastCloseReason = 2; PostMessageW(m_hwnd, WM_CLOSE, 0, 0); }
     }
 
+    // 只做标记：真正的重建在绘制线程（ensureCanvas）里做。
     void rebuildCanvasForDpi() {
-        winCanvas = cv::Mat(S(SettingsPage::HEIGHT), S(SettingsPage::WIDTH), CV_8UC4, jarkUtils::to_cv_scalar(theme().page));
-        iconCache.clear();
+        canvasDirty = true;
         invalidateLayout();
+        isNeedRefreshUI = true;
+    }
+    void ensureCanvas() {
+        const int w = S(SettingsPage::WIDTH), h = S(SettingsPage::HEIGHT);
+        if (!canvasDirty && winCanvas.cols == w && winCanvas.rows == h) return;
+        winCanvas = cv::Mat(h, w, CV_8UC4, jarkUtils::to_cv_scalar(theme().page));
+        iconCache.clear();
+        canvasDirty = false;
     }
     void onDpiChanged() override { endDrags(); rebuildCanvasForDpi(); }
 
@@ -1496,6 +1547,7 @@ private:
         case LocateKind::Done: hit = { Target::Done }; break;
         default: return -1;
         }
+        applyPendingEntry(currentLayout());
         const auto rect = targetRect(hit);
         if (!rect) return -1;
         Page r = *rect;
