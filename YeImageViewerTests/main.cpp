@@ -77,6 +77,7 @@
 #include "CloseFadePolicy.h"
 #include "ImmersiveTransition.h"
 #include "ImageInvert.h"
+#include "LayerHint.h"
 #include "TooltipPolicy.h"
 #include "ZoomEditPolicy.h"
 #include "StbImageDecoder.h"
@@ -771,6 +772,25 @@ void expectTooltipPolicy() {
         !visible(-5, false, false));
     passOrFail("tooltip text matches the 9 pt system tooltip, smaller than the 16 px toolbar text",
         TEXT_SIZE == 12 && HintLayout::scale(TEXT_SIZE, 144) == 18);
+}
+
+void expectLayerHint() {
+    using namespace LayerHint;
+    passOrFail("layer hint starts transparent and fades in", opacity(0) == 0 && opacity(FADE_IN_MS / 2) > 0 && opacity(FADE_IN_MS / 2) < 255);
+    passOrFail("layer hint holds at full opacity", opacity(FADE_IN_MS) == 255 && opacity(FADE_IN_MS + HOLD_MS - 1) == 255);
+    passOrFail("layer hint fades out and then finishes", opacity(TOTAL_MS - FADE_OUT_MS / 2) < 255 && opacity(TOTAL_MS) == 0 && finished(TOTAL_MS) && !finished(TOTAL_MS - 1));
+    passOrFail("hovering pins the hint at full opacity", opacity(hoverElapsed()) == 255);
+    passOrFail("layer hint stays faint (surface at most ~55% opaque)", (SURFACE_ARGB >> 24) <= 0x8C);
+    const auto r = place(1200, 800, 96, 160);
+    passOrFail("layer hint sits in the top-left corner", r.x == LOGICAL_MARGIN && r.y == LOGICAL_MARGIN && r.height == LOGICAL_HEIGHT);
+    passOrFail("layer hint is clickable inside and not outside", r.contains(r.x + 1, r.y + 1) && !r.contains(r.x + r.width, r.y));
+    const auto scaledRect = place(2400, 1600, 192, 320);
+    passOrFail("layer hint scales with DPI", scaledRect.height == LOGICAL_HEIGHT * 2 && scaledRect.x == LOGICAL_MARGIN * 2);
+    passOrFail("layer hint moves below the fullscreen info bar", place(1200, 800, 96, 160, 40).y == LOGICAL_MARGIN + 40);
+    const Rect live{ 12, 12, 32, 32 };
+    const auto moved = place(1200, 800, 96, 160, 0, live);
+    passOrFail("layer hint does not overlap the Live/RAW badge", !intersects(moved, live) && moved.y > live.y);
+    passOrFail("layer hint is dropped when the window is too small", place(150, 40, 96, 160).empty());
 }
 
 void expectImageInvert() {
@@ -5019,6 +5039,7 @@ int main(int argc, char* argv[]) {
     expectCloseFadePolicy();
     expectImmersiveTransition();
     expectImageInvert();
+    expectLayerHint();
     expectTooltipPolicy();
     expectZoomEditPolicy();
     expectSlideshowPolicy();

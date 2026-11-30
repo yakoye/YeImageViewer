@@ -299,14 +299,49 @@ private:
         if (radius <= 1) { cv::rectangle(m, r, c, -1); return; }
         cv::rectangle(m, { r.x + radius, r.y, r.width - radius * 2, r.height }, c, -1);
         cv::rectangle(m, { r.x, r.y + radius, r.width, r.height - radius * 2 }, c, -1);
-        const int sx = 4, shift = 2;   // 亚像素圆心，四角对称
-        auto corner = [&](double cx, double cy) {
-            cv::circle(m, { int(std::lround(cx * sx)), int(std::lround(cy * sx)) }, radius * sx, c, -1, cv::LINE_AA, shift);
+        // 四角按像素算覆盖率再混色。原先用 cv::circle(LINE_AA) 画四个实心圆：OpenCV 的抗锯齿实心圆
+        // 会多出一圈半透明的方角像素，填充色一深（主按钮的蓝、滚动条）就看得出角是「豁」的。
+        const double rr = radius;
+        auto corner = [&](int x0, int y0, double cx, double cy) {
+            for (int y = y0; y < y0 + radius; ++y) {
+                if (y < 0 || y >= m.rows) continue;
+                for (int x = x0; x < x0 + radius; ++x) {
+                    if (x < 0 || x >= m.cols) continue;
+                    // 2×2 超采样后再按到圆心的距离取覆盖率，边缘过渡约一个像素
+                    double cover = 0;
+                    for (int sy = 0; sy < 2; ++sy) for (int sx = 0; sx < 2; ++sx) {
+                        const double d = std::hypot(x + 0.25 + 0.5 * sx - cx, y + 0.25 + 0.5 * sy - cy);
+                        cover += std::clamp(rr - d + 0.5, 0.0, 1.0);
+                    }
+                    cover /= 4.0;
+                    if (cover <= 0) continue;
+                    uchar* px = m.ptr<uchar>(y) + x * m.channels();
+                    for (int ch = 0; ch < std::min(4, m.channels()); ++ch)
+                        px[ch] = cv::saturate_cast<uchar>(px[ch] + (c[ch] - px[ch]) * cover);
+                }
+            }
         };
-        corner(r.x + radius - 0.5, r.y + radius - 0.5);
-        corner(r.x + r.width - radius - 0.5, r.y + radius - 0.5);
-        corner(r.x + radius - 0.5, r.y + r.height - radius - 0.5);
-        corner(r.x + r.width - radius - 0.5, r.y + r.height - radius - 0.5);
+        corner(r.x, r.y, r.x + rr, r.y + rr);
+        corner(r.x + r.width - radius, r.y, r.x + r.width - rr, r.y + rr);
+        corner(r.x, r.y + r.height - radius, r.x + rr, r.y + r.height - rr);
+        corner(r.x + r.width - radius, r.y + r.height - radius, r.x + r.width - rr, r.y + r.height - rr);
+    }
+    // 抗锯齿实心圆，覆盖率算法与 fillRounded 的四角相同（圆心、半径都按像素边缘坐标）。
+    static void fillDisc(cv::Mat& m, double cx, double cy, double radius, uint32_t color) {
+        if (radius <= 0) return;
+        const auto c = jarkUtils::to_cv_scalar(color);
+        const int x0 = std::max(0, int(std::floor(cx - radius - 1))), x1 = std::min(m.cols, int(std::ceil(cx + radius + 1)));
+        const int y0 = std::max(0, int(std::floor(cy - radius - 1))), y1 = std::min(m.rows, int(std::ceil(cy + radius + 1)));
+        for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
+            double cover = 0;
+            for (int sy = 0; sy < 2; ++sy) for (int sx = 0; sx < 2; ++sx)
+                cover += std::clamp(radius - std::hypot(x + 0.25 + 0.5 * sx - cx, y + 0.25 + 0.5 * sy - cy) + 0.5, 0.0, 1.0);
+            cover /= 4.0;
+            if (cover <= 0) continue;
+            uchar* px = m.ptr<uchar>(y) + x * m.channels();
+            for (int ch = 0; ch < std::min(4, m.channels()); ++ch)
+                px[ch] = cv::saturate_cast<uchar>(px[ch] + (c[ch] - px[ch]) * cover);
+        }
     }
     // 带 1px（按 DPI）描边的圆角块：先铺描边色，再内缩铺底色。
     void fillOutlined(cv::Mat& m, const cv::Rect& r, uint32_t fill, uint32_t border, int radius, int width = 1) {
@@ -583,15 +618,14 @@ private:
     }
     void drawToggle(cv::Mat& m, const cv::Rect& track, bool on, bool hot) {
         const auto& t = theme();
-        const int knob = S(6), cy = track.y + track.height / 2;
+        const int knob = S(6);
+        const double cy = track.y + track.height / 2.0;
         if (on) {
             fillRounded(m, track, t.accent, track.height / 2);
-            cv::circle(m, { (track.x + track.width - track.height / 2) * 4, cy * 4 }, (hot ? knob + 1 : knob) * 4,
-                jarkUtils::to_cv_scalar(t.onAccent), -1, cv::LINE_AA, 2);
+            fillDisc(m, track.x + track.width - track.height / 2.0, cy, hot ? knob + 1 : knob, t.onAccent);
         } else {
             fillOutlined(m, track, hot ? t.hover : t.card, hot ? t.text : t.textMuted, track.height / 2);
-            cv::circle(m, { (track.x + track.height / 2) * 4, cy * 4 }, (hot ? knob + 1 : knob) * 4 - 4,
-                jarkUtils::to_cv_scalar(hot ? t.text : t.textMuted), -1, cv::LINE_AA, 2);
+            fillDisc(m, track.x + track.height / 2.0, cy, (hot ? knob + 1 : knob) - 1, hot ? t.text : t.textMuted);
         }
     }
     void drawSegments(cv::Mat& m, const Page& group, const std::vector<std::string>& labels, int selected, Target target, int a) {
@@ -661,8 +695,8 @@ private:
             fillRounded(m, { track.x, track.y, std::max(1, knobX - track.x), track.height }, t.accent, track.height / 2);
             const bool hot = hover.target == Target::Slider && hover.a == item.index;
             const int radius = S(hot || sliderDragging == item.index ? 9 : 8);
-            cv::circle(m, { knobX * 4, (track.y + track.height / 2) * 4 }, radius * 4, jarkUtils::to_cv_scalar(t.accent), -1, cv::LINE_AA, 2);
-            cv::circle(m, { knobX * 4, (track.y + track.height / 2) * 4 }, (radius - S(4)) * 4, jarkUtils::to_cv_scalar(t.card), -1, cv::LINE_AA, 2);
+            fillDisc(m, knobX + 0.5, track.y + track.height / 2.0, radius, t.accent);
+            fillDisc(m, knobX + 0.5, track.y + track.height / 2.0, radius - S(4), t.card);
             if (sliderFocused == item.index)
                 cv::circle(m, { knobX * 4, (track.y + track.height / 2) * 4 }, (radius + S(3)) * 4, jarkUtils::to_cv_scalar(t.accent), std::max(1, S(1)), cv::LINE_AA, 2);
             textCenter(m, inView(SettingsPage::sliderValue(item.rect)), std::format("{} / {}", level + 1, row.options).c_str(), t.textMuted);
@@ -1236,7 +1270,8 @@ private:
         switch (hit.target) {
         case Target::Search: setSearchFocus(true); break;
         case Target::SearchClear: searchText.clear(); updateSearchResults(); setSearchFocus(true); break;
-        case Target::Nav: scrollTarget = SettingsPage::scrollTargetFor(l, static_cast<Section>(hit.a)); break;
+        // 点左侧分类直接跳到，不做滚动动画（维护者 2026-11-30）：动画期间右侧一路扫过别的分类，看着晃，也慢。
+        case Target::Nav: scroll = scrollTarget = SettingsPage::scrollTargetFor(l, static_cast<Section>(hit.a)); break;
         case Target::Result: if (hit.a < static_cast<int>(searchResults.size())) { searchSelection = hit.a; jumpTo(searchResults[hit.a].first); } break;
         case Target::Done: PostMessageW(m_hwnd, WM_CLOSE, 0, 0); break;
         case Target::OptionRow: {
@@ -1433,7 +1468,7 @@ private:
         case VK_DOWN: scrollTarget = SettingsPage::clampScroll(l, current + SettingsPage::WHEEL_STEP); break;
         case VK_TAB: {
             const int next = (static_cast<int>(SettingsPage::activeSection(l, scrollPx())) + ((GetKeyState(VK_SHIFT) & 0x8000) ? SettingsPage::SECTION_COUNT - 1 : 1)) % SettingsPage::SECTION_COUNT;
-            scrollTarget = SettingsPage::scrollTargetFor(l, static_cast<Section>(next));
+            scroll = scrollTarget = SettingsPage::scrollTargetFor(l, static_cast<Section>(next)); // 与点分类一致：直接跳
             break;
         }
         default: return;

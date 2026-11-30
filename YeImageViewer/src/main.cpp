@@ -55,6 +55,7 @@
 #include "ScreenPickerSession.h"
 #include "PsdLayersWindow.h"
 #include "PsdDock.h"
+#include "LayerHint.h"
 #include "PsdCapability.h"
 #include <future>
 
@@ -509,6 +510,13 @@ public:
     LiveAudioPlayer liveAudio;
     // 「实况」标记的位置在绘制时算出，鼠标命中靠它；悬停状态用来只在移入的那一刻触发播放
     LivePhotoBadge::Rect liveBadgeRect;
+    // 「含 N 个图层 · 点击查看」淡提示（LayerHint.h）：同一个文件本次运行只提示一次。
+    std::wstring layerHintPath;
+    std::chrono::steady_clock::time_point layerHintStart{};
+    std::unordered_set<std::wstring> layerHintShown;
+    LayerHint::Rect layerHintRect{};
+    bool layerHintHovered = false;
+    int layerHintDrawnOpacity = 0;
     bool liveBadgeHovered = false;
     bool windowDragActive = false;
     POINT windowDragCursorStart{};
@@ -2359,6 +2367,10 @@ public:
         switch ((uint64_t)btnState)
         {
         case WM_LBUTTONDOWN: {//左键
+            if(!layerHintPath.empty()&&layerHintRect.contains(x,y)&&CanBrowseLayers()&&!readingEnabled()){
+                presentationClickCandidate=presentationCloseClickCandidate=false;mouseIsPressing=false;
+                dismissLayerHint();OnContextMenuCommand(WPARAM(ContextMenu::psdLayers));dockPress=true;return;
+            }
             if(CanBrowseLayers()&&!readingEnabled()&&extraUIFlag==ShowExtraUI::bottomToolbar&&
                 OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y)){
                 presentationClickCandidate=presentationCloseClickCandidate=false;mouseIsPressing=false;
@@ -2702,6 +2714,8 @@ public:
     void OnMouseMove(WPARAM btnState, int x, int y) override {
         const bool readerHover=false; // 浮动「退出阅读」按钮已去掉（压内容），退出走底部阅读条
         if(readerHover!=readerToggleHovered){readerToggleHovered=readerHover;operateQueue.push({ActionENUM::refresh});}
+        {const bool hintHover=!layerHintPath.empty()&&layerHintRect.contains(x,y);
+            if(hintHover!=layerHintHovered){layerHintHovered=hintHover;operateQueue.push({ActionENUM::refresh});}}
         if(savePromptVisible())operateQueue.push({ActionENUM::refresh});
         if(psdDock.move(x,y))operateQueue.push({ActionENUM::refresh});
         if(psdDock.draggingScroll())return;
@@ -2847,6 +2861,7 @@ public:
             }
 
             if(readerToggleHovered) cursorPos=CursorPos::toolbar;
+            if(layerHintHovered) cursorPos=CursorPos::toolbar;
             if(CanBrowseLayers()&&!readingEnabled()&&
                 OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi()).contains(x,y))
                 cursorPos=CursorPos::toolbar;
@@ -2926,6 +2941,7 @@ public:
 
     void OnMouseLeave() override {
         readerToggleHovered=false;
+        if(layerHintHovered){layerHintHovered=false;operateQueue.push({ActionENUM::refresh});}
         if(psdDock.draggingScroll()&&GetCapture()==m_hWnd)return;
         if(psdDock.move(-1,-1))operateQueue.push({ActionENUM::refresh});
         if (mouseIsPressing && GetCapture() == m_hWnd) return;
@@ -5919,6 +5935,81 @@ public:
 
     }
 
+    void dismissLayerHint() {
+        if (layerHintPath.empty()) return;
+        layerHintPath.clear(); layerHintRect = {}; layerHintHovered = false;
+        operateQueue.push({ ActionENUM::refresh });
+    }
+
+    void updateLayerHint(std::chrono::steady_clock::time_point now) {
+        const std::wstring path = hasCurrentImagePath() ? imgFileList[curFileIdx] : L"";
+        if (!layerHintPath.empty() && (path != layerHintPath || psdDock.opened() || readingEnabled()))
+            dismissLayerHint();
+        if (layerHintPath.empty() && !path.empty() && CanBrowseLayers() && !psdDock.opened() &&
+            !readingEnabled() && layerHintShown.insert(path).second) {
+            layerHintPath = path; layerHintStart = now; layerHintDrawnOpacity = 0;
+        }
+        if (layerHintPath.empty()) return;
+        if (layerHintHovered) layerHintStart = now - std::chrono::milliseconds(LayerHint::hoverElapsed());
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - layerHintStart).count();
+        if (LayerHint::finished(elapsed)) dismissLayerHint();
+        else if (LayerHint::opacity(elapsed) != layerHintDrawnOpacity) operateQueue.push({ ActionENUM::refresh });
+    }
+
+    void drawLayerHint(cv::Mat& canvas) {
+        layerHintRect = {};
+        if (layerHintPath.empty()) { layerHintDrawnOpacity = 0; return; }
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - layerHintStart).count();
+        const int opacity = LayerHint::opacity(elapsed);
+        layerHintDrawnOpacity = opacity;
+        if (opacity <= 0) return;
+
+        const int dpi = overlayDpi();
+        const auto S = [dpi](int v) { return LayerHint::scaled(v, dpi); };
+        textDrawer.setSize(TextRenderingPolicy::scaledPixelSize(
+            TextRenderingPolicy::LOGICAL_FONT_SIZE, static_cast<uint32_t>(dpi)));
+        const std::string count = std::to_string(std::max(1, psdCapability.layers()));
+        const std::string text = std::string(tr("含 ", "", "含 ")) + count +
+            tr(" 个图层 · 点击查看", " layers · Click to view", " 個圖層 · 點擊查看");
+        const int textWidth = textDrawer.measureWidth(text.c_str()) + S(2);
+        const LayerHint::Rect avoid{ liveBadgeRect.x, liveBadgeRect.y, liveBadgeRect.width, liveBadgeRect.height };
+        const auto r = LayerHint::place(canvas.cols, canvas.rows, dpi, textWidth,
+            FullscreenInfoBar::badgeTopOffset(fullscreenInfoBarVisible(), dpi), avoid);
+        if (r.empty()) return;
+        layerHintRect = r;
+
+        // 整体淡入淡出：先在画布上画好，再按不透明度和原来那块混回去。
+        const cv::Rect roi(r.x, r.y, r.width, r.height);
+        const cv::Mat before = opacity < 255 ? canvas(roi).clone() : cv::Mat();
+        auto surface = roundedSurface(r.width, r.height, r.height / 2,
+            layerHintHovered ? LayerHint::SURFACE_HOVER_ARGB : LayerHint::SURFACE_ARGB);
+        jarkUtils::overlayImg(canvas, surface, r.x, r.y);
+
+        // 图层图标：上面一块菱形，下面一道折线，像两张叠着的纸
+        const int pad = S(LayerHint::LOGICAL_PADDING), icon = S(LayerHint::LOGICAL_ICON);
+        const int shift = 4, k = 1 << shift;
+        const double cx = r.x + pad + icon / 2.0, cy = r.y + r.height / 2.0, half = icon / 2.0;
+        const auto P = [k](double x, double y) { return cv::Point(int(std::lround(x * k)), int(std::lround(y * k))); };
+        const auto color = jarkUtils::to_cv_scalar(LayerHint::TEXT_ARGB);
+        const int stroke = std::max(1, S(1));
+        std::vector<cv::Point> top{ P(cx, cy - half * 0.75), P(cx + half, cy - half * 0.25), P(cx, cy + half * 0.25), P(cx - half, cy - half * 0.25) };
+        cv::polylines(canvas, top, true, color, stroke, cv::LINE_AA, shift);
+        std::vector<cv::Point> under{ P(cx - half, cy + half * 0.2), P(cx, cy + half * 0.7), P(cx + half, cy + half * 0.2) };
+        cv::polylines(canvas, under, false, color, stroke, cv::LINE_AA, shift);
+
+        const int textX = r.x + pad + icon + S(LayerHint::LOGICAL_ICON_GAP);
+        textDrawer.putAlignCenter(canvas, { textX, r.y, r.x + r.width - pad - textX + S(2), r.height },
+            text.c_str(), LayerHint::TEXT_ARGB);
+
+        if (!before.empty()) {
+            const double a = opacity / 255.0;
+            cv::Mat blended;
+            cv::addWeighted(canvas(roi), a, before, 1.0 - a, 0.0, blended);
+            blended.copyTo(canvas(roi));
+        }
+    }
+
     void drawLivePhotoBadge(cv::Mat& canvas) {
         liveBadgeRect = {};
         const bool rawPreview = curPar.imageAssetPtr && curPar.imageAssetPtr->embeddedRawPreview;
@@ -5995,6 +6086,7 @@ public:
         put("zoom", curPar.displayZoomPercent());
         put("dockOpen",psdDock.opened()?1:0);put("dockBusy",psdDock.busy()?1:0);
         put("layerEntry",CanBrowseLayers()?1:0);
+        put("layerHint",layerHintRect.empty()?0:1);put("layerHintX",layerHintRect.x+layerHintRect.width/2);put("layerHintY",layerHintRect.y+layerHintRect.height/2);
         {const auto r=OverlayLayout::layerButtonRect(imageViewportWidth(),winHeight,overlayDpi());put("layerButtonX",r.x+r.width/2);put("layerButtonY",r.y+r.height/2);}
         put("screenPickerBusy",ScreenPickerSession::isRunning()?1:0);
         put("screenPickerWorker",ScreenPickerSession::workerThreadId());
@@ -6183,6 +6275,7 @@ public:
         drawToast(canvas);
         drawTransformSavePrompt(canvas);
         drawLivePhotoBadge(canvas);
+        drawLayerHint(canvas);
 
         // 空占位图只有 1×1，工具栏、翻页箭头这些都无从谈起。
         // 模糊预览是张真图，照常画 UI。
@@ -6537,6 +6630,7 @@ public:
         const auto now = std::chrono::steady_clock::now();
         const auto documentPath=hasCurrentImagePath()?imgFileList[curFileIdx]:L"";
         if(psdCapability.poll(documentPath))operateQueue.push({ActionENUM::refresh});
+        updateLayerHint(now);
         if(psdDock.poll(hasCurrentImagePath()?imgFileList[curFileIdx]:L"",m_hWnd)) {
             psdDock.layout(winWidth,winHeight,overlayDpi());
             operateQueue.push({ActionENUM::refresh});
