@@ -531,7 +531,7 @@ private:
             const bool isActive = s == active;
             if (isActive) fillRounded(m, r, t.navActive, S(SettingsTheme::RADIUS_CONTROL));
             else if (hover.target == Target::Nav && hover.a == s) fillRounded(m, r, t.hover, S(SettingsTheme::RADIUS_CONTROL));
-            if (isActive) fillRounded(m, { r.x, r.y + S(10), S(3), r.height - S(20) }, t.accent, S(2));
+            if (isActive) fillRounded(m, { r.x + S(4), r.y + S(10), S(3), r.height - S(20) }, t.accent, S(2));
             drawIcon(m, sectionIcon(static_cast<Section>(s)), { r.x + S(14), r.y + (r.height - S(SettingsTheme::ICON_NAV)) / 2,
                 S(SettingsTheme::ICON_NAV), S(SettingsTheme::ICON_NAV) }, isActive ? t.accent : t.textMuted);
             font(SettingsTheme::FONT_BODY, isActive);

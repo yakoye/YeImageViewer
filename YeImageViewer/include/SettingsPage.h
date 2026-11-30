@@ -335,7 +335,7 @@ namespace SettingsPage {
     inline constexpr Rect associationButton(const Rect& card, int index) {
         const int y = card.bottom() - ROW_H + 12;
         if (index == 3) return { card.right() - ROW_PAD - 128, y, 128, CONTROL_H };
-        return { card.x + ROW_PAD + index * 112, y, 104, CONTROL_H };
+        return { card.x + ROW_PAD + index * 136, y, 128, CONTROL_H };   // 英文「Common formats」也放得下
     }
 
     // 滚轮方案
