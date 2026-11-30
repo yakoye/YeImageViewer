@@ -87,6 +87,7 @@ class ColorWorkbenchPanel {
     void preferences(){try{const auto p=ColorLibrary::Store(path_).preferences();updating=true;const int values[]{100,500,1000,5000,0};for(int i=0;i<5;++i)if(values[i]==p.capacity)SendDlgItemMessageW(owner,Capacity,CB_SETCURSEL,i,0);SendDlgItemMessageW(owner,Copies,BM_SETCHECK,p.recordCopies?BST_CHECKED:BST_UNCHECKED,0);SendDlgItemMessageW(owner,Coordinates,BM_SETCHECK,p.coordinates?BST_CHECKED:BST_UNCHECKED,0);updating=false;}catch(...){updating=false;failure();}}
 public:
     static constexpr int NAV_WIDTH=96;
+    static constexpr int SEARCH_ID=Search; // 左栏顶上的搜索框，颜色面板据此给它画侧栏底色
     static constexpr UINT EDIT_MESSAGE=WM_APP+72,COLOR_MESSAGE=WM_APP+73;
     long long parent=0;
     ~ColorWorkbenchPanel(){if(searchWorker.joinable()){{std::lock_guard lock(searchMutex);searchWorker.request_stop();}searchWake.notify_all();searchWorker.join();}if(imageWorker.joinable()){imageWorker.request_stop();imageWorker.join();}}
@@ -98,15 +99,15 @@ public:
     bool activeNavigation(int id)const{return !searching&&navigationPage(id)==page_;}
     void create(HWND window,bool testMode=false){owner=window;path_=ColorLibrary::defaultPath();
         const std::pair<int,const wchar_t*> navigation[]{{NavColor,trW(L"颜色",L"Color",L"色彩")},{NavHistory,trW(L"取色历史",L"History",L"取色歷史")},{NavPalette,trW(L"色卡",L"Palettes",L"色卡")},{NavTraditional,trW(L"传统色",L"Traditional",L"傳統色")},{NavGradient,trW(L"渐变色",L"Gradients",L"漸層色")},{NavImage,trW(L"图片色卡",L"Image palette",L"圖片色卡")},{NavFavorites,trW(L"收藏颜色",L"Favorites",L"收藏色彩")}};
-        for(const auto& [id,label]:navigation)control(L"BUTTON",label,id);control(L"EDIT",L"",Search,ES_AUTOHSCROLL|WS_BORDER);SendDlgItemMessageW(owner,Search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(trW(L"搜索全部",L"Search all",L"搜尋全部")));
+        for(const auto& [id,label]:navigation)control(L"BUTTON",label,id);control(L"EDIT",L"",Search,ES_AUTOHSCROLL);SendDlgItemMessageW(owner,Search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(trW(L"搜索全部",L"Search all",L"搜尋全部")));
         control(L"COMBOBOX",L"",Source,CBS_DROPDOWNLIST);for(const auto* label:{trW(L"全部来源",L"All sources",L"全部來源"),trW(L"屏幕取色",L"Screen",L"螢幕取色"),trW(L"颜色编辑",L"Editor",L"色彩編輯")})SendDlgItemMessageW(owner,Source,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));SendDlgItemMessageW(owner,Source,CB_SETCURSEL,0,0);
-        for(int id:{From,To,Name,Tags,Hex})control(L"EDIT",L"",id,ES_AUTOHSCROLL|WS_BORDER);SendDlgItemMessageW(owner,From,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"≥ YYYY-MM-DD"));SendDlgItemMessageW(owner,To,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"≤ YYYY-MM-DD"));
+        for(int id:{From,To,Name,Tags,Hex})control(L"EDIT",L"",id,ES_AUTOHSCROLL);SendDlgItemMessageW(owner,From,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"≥ YYYY-MM-DD"));SendDlgItemMessageW(owner,To,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"≤ YYYY-MM-DD"));
         SendDlgItemMessageW(owner,Name,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(trW(L"名称",L"Name",L"名稱")));SendDlgItemMessageW(owner,Tags,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(trW(L"标签",L"Tags",L"標籤")));SendDlgItemMessageW(owner,Hex,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"HEX"));
         control(L"COMBOBOX",L"",Capacity,CBS_DROPDOWNLIST);for(const auto* label:{L"100",L"500",L"1000",L"5000",trW(L"无限",L"Unlimited",L"無限")})SendDlgItemMessageW(owner,Capacity,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
         control(L"BUTTON",trW(L"复制即记录",L"Record copies",L"複製即記錄"),Copies,BS_AUTOCHECKBOX);control(L"BUTTON",trW(L"保留坐标",L"Keep coordinates",L"保留座標"),Coordinates,BS_AUTOCHECKBOX);
         for(const auto& [id,label]:std::initializer_list<std::pair<int,const wchar_t*>>{{Clear,trW(L"清空历史",L"Clear history",L"清空歷史")},{Backup,trW(L"备份",L"Backup",L"備份")},{Restore,trW(L"恢复备份",L"Restore backup",L"還原備份")},{Open,trW(L"导入图片",L"Open images",L"匯入圖片")},{Clipboard,trW(L"粘贴图片",L"Paste image",L"貼上圖片")},{Current,trW(L"当前图片",L"Current image",L"目前圖片")}})control(L"BUTTON",label,id);
         control(L"COMBOBOX",L"",Count,CBS_DROPDOWNLIST);for(int count:{3,5,6,8,12}){const auto label=std::to_wstring(count)+trW(L" 色",L" colors",L" 色");SendDlgItemMessageW(owner,Count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));}SendDlgItemMessageW(owner,Count,CB_SETCURSEL,2,0);control(L"STATIC",L"",Status);
-        for(int i=0;i<4;++i)control(L"EDIT",L"",Stop0+i,ES_AUTOHSCROLL|WS_BORDER);control(L"EDIT",L"90",Angle,ES_AUTOHSCROLL|WS_BORDER);control(L"COMBOBOX",L"",Kind,CBS_DROPDOWNLIST);for(const auto* n:{trW(L"线性",L"Linear",L"線性"),trW(L"径向",L"Radial",L"放射")})SendDlgItemMessageW(owner,Kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(n));SendDlgItemMessageW(owner,Kind,CB_SETCURSEL,0,0);
+        for(int i=0;i<4;++i)control(L"EDIT",L"",Stop0+i,ES_AUTOHSCROLL);control(L"EDIT",L"90",Angle,ES_AUTOHSCROLL);control(L"COMBOBOX",L"",Kind,CBS_DROPDOWNLIST);for(const auto* n:{trW(L"线性",L"Linear",L"線性"),trW(L"径向",L"Radial",L"放射")})SendDlgItemMessageW(owner,Kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(n));SendDlgItemMessageW(owner,Kind,CB_SETCURSEL,0,0);
         view.create(owner,Flow);results.create(owner,Results);try{page_=testMode?0:ColorLibrary::Store(path_).preferences().page;}catch(...){page_=0;failure();}preferences();if(page_)reload();
     }
     void layout(int width,int height,int density,HFONT font){dpi=density;const int x=NAV_WIDTH+14,w=width-x-12;

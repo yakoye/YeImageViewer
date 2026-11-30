@@ -6,6 +6,7 @@
 #include "PickerPreferences.h"
 #include "SettingsPage.h"
 #include "SettingsTheme.h"
+#include "SoftShapes.h"
 #include "SvgRenderer.h"
 #include "TextDrawer.h"
 #include "TextInputDialog.h"
@@ -291,58 +292,9 @@ private:
     }
 
     // ---- 绘制基础件 ----------------------------------------------------------
-    // 圆角矩形：直边用矩形填，四角用抗锯齿圆，边缘和底色自然过渡。
-    static void fillRounded(cv::Mat& m, const cv::Rect& r, uint32_t color, int radius) {
-        if (r.width <= 0 || r.height <= 0) return;
-        const auto c = jarkUtils::to_cv_scalar(color);
-        radius = std::clamp(radius, 0, std::min(r.width, r.height) / 2);
-        if (radius <= 1) { cv::rectangle(m, r, c, -1); return; }
-        cv::rectangle(m, { r.x + radius, r.y, r.width - radius * 2, r.height }, c, -1);
-        cv::rectangle(m, { r.x, r.y + radius, r.width, r.height - radius * 2 }, c, -1);
-        // 四角按像素算覆盖率再混色。原先用 cv::circle(LINE_AA) 画四个实心圆：OpenCV 的抗锯齿实心圆
-        // 会多出一圈半透明的方角像素，填充色一深（主按钮的蓝、滚动条）就看得出角是「豁」的。
-        const double rr = radius;
-        auto corner = [&](int x0, int y0, double cx, double cy) {
-            for (int y = y0; y < y0 + radius; ++y) {
-                if (y < 0 || y >= m.rows) continue;
-                for (int x = x0; x < x0 + radius; ++x) {
-                    if (x < 0 || x >= m.cols) continue;
-                    // 2×2 超采样后再按到圆心的距离取覆盖率，边缘过渡约一个像素
-                    double cover = 0;
-                    for (int sy = 0; sy < 2; ++sy) for (int sx = 0; sx < 2; ++sx) {
-                        const double d = std::hypot(x + 0.25 + 0.5 * sx - cx, y + 0.25 + 0.5 * sy - cy);
-                        cover += std::clamp(rr - d + 0.5, 0.0, 1.0);
-                    }
-                    cover /= 4.0;
-                    if (cover <= 0) continue;
-                    uchar* px = m.ptr<uchar>(y) + x * m.channels();
-                    for (int ch = 0; ch < std::min(4, m.channels()); ++ch)
-                        px[ch] = cv::saturate_cast<uchar>(px[ch] + (c[ch] - px[ch]) * cover);
-                }
-            }
-        };
-        corner(r.x, r.y, r.x + rr, r.y + rr);
-        corner(r.x + r.width - radius, r.y, r.x + r.width - rr, r.y + rr);
-        corner(r.x, r.y + r.height - radius, r.x + rr, r.y + r.height - rr);
-        corner(r.x + r.width - radius, r.y + r.height - radius, r.x + r.width - rr, r.y + r.height - rr);
-    }
-    // 抗锯齿实心圆，覆盖率算法与 fillRounded 的四角相同（圆心、半径都按像素边缘坐标）。
-    static void fillDisc(cv::Mat& m, double cx, double cy, double radius, uint32_t color) {
-        if (radius <= 0) return;
-        const auto c = jarkUtils::to_cv_scalar(color);
-        const int x0 = std::max(0, int(std::floor(cx - radius - 1))), x1 = std::min(m.cols, int(std::ceil(cx + radius + 1)));
-        const int y0 = std::max(0, int(std::floor(cy - radius - 1))), y1 = std::min(m.rows, int(std::ceil(cy + radius + 1)));
-        for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) {
-            double cover = 0;
-            for (int sy = 0; sy < 2; ++sy) for (int sx = 0; sx < 2; ++sx)
-                cover += std::clamp(radius - std::hypot(x + 0.25 + 0.5 * sx - cx, y + 0.25 + 0.5 * sy - cy) + 0.5, 0.0, 1.0);
-            cover /= 4.0;
-            if (cover <= 0) continue;
-            uchar* px = m.ptr<uchar>(y) + x * m.channels();
-            for (int ch = 0; ch < std::min(4, m.channels()); ++ch)
-                px[ch] = cv::saturate_cast<uchar>(px[ch] + (c[ch] - px[ch]) * cover);
-        }
-    }
+    // 圆角块和圆点走 SoftShapes（与颜色面板共用一套抗锯齿算法）。
+    static void fillRounded(cv::Mat& m, const cv::Rect& r, uint32_t color, int radius) { SoftShapes::fillRounded(m, r, color, radius); }
+    static void fillDisc(cv::Mat& m, double cx, double cy, double radius, uint32_t color) { SoftShapes::fillDisc(m, cx, cy, radius, color); }
     // 带 1px（按 DPI）描边的圆角块：先铺描边色，再内缩铺底色。
     void fillOutlined(cv::Mat& m, const cv::Rect& r, uint32_t fill, uint32_t border, int radius, int width = 1) {
         const int w = std::max(1, S(width));

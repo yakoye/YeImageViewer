@@ -8013,6 +8013,11 @@ int WINAPI wWinMain(
         bool okay=false;try{okay=ImageExportJob::originalSaveSelfTest(arguments[2]);}catch(...){}
         LocalFree(arguments);CoUninitialize();return okay?0:2;
     }
+    if(arguments&&argumentCount==3&&std::wstring_view(arguments[1])==L"--color-panel-render"){
+        // 把颜色面板各页（浅/深色）渲染成 PNG，供改界面时人工核对；窗口放在屏幕外，不发键鼠。
+        std::filesystem::create_directories(arguments[2]);const bool okay=ScreenColorWindow::renderToDirectory(arguments[2]);
+        LocalFree(arguments);CoUninitialize();return okay?0:2;
+    }
     if(arguments&&argumentCount==3&&std::wstring_view(arguments[1])==L"--color-panel-offscreen-selftest"){
         GlobalVar::settingPath=(std::filesystem::absolute(arguments[2]).parent_path()/L"YeImageViewer.db").wstring();
         bool okay=false;try{okay=ScreenColorWindow::offscreenSelfTest();std::ofstream report(std::filesystem::path(arguments[2]),std::ios::binary);report<<ScreenColorWindow::diagnostics();}catch(...){}

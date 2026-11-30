@@ -3,6 +3,8 @@
 #include "ColorCatalog.h"
 #include "ContrastRatio.h"
 #include "ControlFeedback.h"
+#include "SettingsTheme.h"
+#include "SoftShapes.h"
 #include <windowsx.h>
 
 // 有界绘制的连续色块视口。只有一个HWND；滚动条自行绘制，浅深色一致，无原生白色轨道。
@@ -28,8 +30,12 @@ private:
         for(int y=0;y<h;++y)for(int x=0;x<w;++x){const auto c=gradient.at(gradient.position(x,y,w,h));image.at<cv::Vec4b>(y,x)={c.b,c.g,c.r,255};}
         BITMAPINFO info{};info.bmiHeader={sizeof(BITMAPINFOHEADER),w,-h,1,32,BI_RGB};SetDIBitsToDevice(dc,r.left,r.top,w,h,0,0,0,h,image.data,&info,DIB_RGB_COLORS);
     }
-    COLORREF paper()const{return dark_?RGB(24,26,30):RGB(244,246,248);}
-    COLORREF ink()const{return dark_?RGB(235,237,243):RGB(35,43,57);}
+    // 颜色与设置窗口同源（SettingsTheme）
+    const SettingsTheme::Colors& tk()const{return SettingsTheme::get(dark_);}
+    COLORREF paper()const{return SoftShapes::colorref(tk().page);}
+    COLORREF ink()const{return SoftShapes::colorref(tk().text);}
+    COLORREF rowFill(bool selected,bool hovered,bool pressed)const{const auto& t=tk();
+        return SoftShapes::colorref(pressed?t.pressed:selected?t.navActive:hovered?t.hover:t.page);}
     RECT bar()const {auto r=client();r.left=std::max<LONG>(0,r.right-s(12));return r;}
     RECT thumb()const {auto r=bar();const int height=r.bottom;const int content=std::max(1,s(layout_.height()));
         const int size=std::min(height,std::max(s(24),height*height/content));
@@ -61,12 +67,12 @@ private:
             if(e.item<0){SetTextColor(dc,ink());r.left+=s(2);DrawTextW(dc,e.heading.c_str(),-1,&r,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);continue;}
             const auto& item=items_[e.item];const COLORREF color=RGB(item.color.r,item.color.g,item.color.b);
             if(list_) {
-                fill(dc,r,ControlFeedback::background(dark_,e.item==selection_,e.item==hover_,e.item==pressed_&&e.item==hover_,false));
+                fill(dc,r,rowFill(e.item==selection_,e.item==hover_,e.item==pressed_&&e.item==hover_));
                 RECT preview{r.left+s(8),r.top+s(10),r.left+s(56),r.bottom-s(10)};swatch(dc,preview,item);
                 SetTextColor(dc,ink());RECT text{r.left+s(66),r.top+s(8),r.right-s(28),r.top+s(32)};
                 const auto label=item.title.empty()?ColorValue::hex(item.color):item.title;
                 DrawTextW(dc,label.c_str(),-1,&text,DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
-                text.top+=s(28);text.bottom+=s(28);SetTextColor(dc,dark_?RGB(166,174,189):RGB(101,110,126));
+                text.top+=s(28);text.bottom+=s(28);SetTextColor(dc,SoftShapes::colorref(tk().textMuted));
                 DrawTextW(dc,item.detail.c_str(),-1,&text,DT_LEFT|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
             } else {
                 swatch(dc,r,item);
@@ -78,14 +84,14 @@ private:
                     text.top=middle;const auto hex=ColorValue::hex(item.color);
                     DrawTextW(dc,hex.c_str(),-1,&text,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
                 }
-                else{RECT caption=r;caption.top=caption.bottom-s(24);fill(dc,caption,dark_?RGB(36,39,44):RGB(255,255,255));SetTextColor(dc,ink());InflateRect(&caption,-s(5),0);DrawTextW(dc,item.title.c_str(),-1,&caption,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);}
+                else{RECT caption=r;caption.top=caption.bottom-s(24);fill(dc,caption,SoftShapes::colorref(tk().card));SetTextColor(dc,ink());InflateRect(&caption,-s(5),0);DrawTextW(dc,item.title.c_str(),-1,&caption,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);}
             }
-            if(list_){RECT star{r.right-s(26),r.top+s(3),r.right-s(2),r.top+s(27)};if(e.item==hover_&&hoverStar_)fill(dc,star,ControlFeedback::background(dark_,false,true,e.item==pressed_,false));SetTextColor(dc,e.item==hover_&&hoverStar_?ControlFeedback::accent(dark_):ink());DrawTextW(dc,item.favorite?L"★":L"☆",-1,&star,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);}
+            if(list_){RECT star{r.right-s(26),r.top+s(3),r.right-s(2),r.top+s(27)};if(e.item==hover_&&hoverStar_)fill(dc,star,rowFill(false,true,e.item==pressed_));SetTextColor(dc,e.item==hover_&&hoverStar_?SoftShapes::colorref(tk().accent):ink());DrawTextW(dc,item.favorite?L"★":L"☆",-1,&star,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);}
             if(e.item==hover_)ControlFeedback::outline(dc,r,e.item==pressed_,s(1));
             if(e.item==selection_&&GetFocus()==window_){RECT focus=r;InflateRect(&focus,-2,-2);DrawFocusRect(dc,&focus);}
         }
         if(items_.empty()){RECT empty=viewport;InflateRect(&empty,-s(12),-s(12));DrawTextW(dc,trW(L"没有匹配的颜色",L"No matching colors",L"沒有符合的色彩"),-1,&empty,DT_CENTER|DT_TOP|DT_WORDBREAK);}
-        if(layout_.maximum(logicalHeight())>0){fill(dc,bar(),dark_?RGB(30,33,38):RGB(232,235,239));auto t=thumb();InflateRect(&t,-s(2),0);fill(dc,t,hoverBar_||dragging_?ControlFeedback::accent(dark_):dark_?RGB(101,109,123):RGB(140,149,161));}
+        if(layout_.maximum(logicalHeight())>0){fill(dc,bar(),paper());auto t=thumb();InflateRect(&t,-s(3),0);fill(dc,t,SoftShapes::colorref(dragging_?tk().scrollPressed:hoverBar_?tk().scrollHover:tk().scrollThumb));}
         BitBlt(screen,ps.rcPaint.left,ps.rcPaint.top,ps.rcPaint.right-ps.rcPaint.left,ps.rcPaint.bottom-ps.rcPaint.top,dc,ps.rcPaint.left,ps.rcPaint.top,SRCCOPY);
         SelectObject(dc,oldFont);SelectObject(dc,oldBitmap);DeleteObject(bitmap);DeleteDC(dc);if(!output)EndPaint(window_,&ps);
     }

@@ -9,6 +9,8 @@
 #include "StartupTrace.h"
 #include "ColorToolHost.h"
 #include "ControlFeedback.h"
+#include "SettingsTheme.h"
+#include "SoftShapes.h"
 #include <thread>
 #include <map>
 
@@ -38,15 +40,27 @@ class ScreenColorWindow {
     ColorValue::Rgb editAnchor{};
     ColorValue::Rgb dragAnchor{};
     bool fieldEditing=false;
+    std::filesystem::path renderDir; // --color-panel-render：把各页、浅/深色渲染成 PNG 供人看，不读写颜色库以外的东西
     std::filesystem::path settingsPath;
     cv::Mat diskCache,pickerIcon;
     int cachedValue=-1;
     int s(int value)const{return MulDiv(value,density,96);}
     SIZE fixedSize(UINT targetDpi)const{RECT bounds{0,0,MulDiv(ColorPanel::WINDOW_WIDTH,targetDpi,96),MulDiv(ColorPanel::WINDOW_HEIGHT,targetDpi,96)};AdjustWindowRectExForDpi(&bounds,DWORD(GetWindowLongPtrW(window,GWL_STYLE)),FALSE,DWORD(GetWindowLongPtrW(window,GWL_EXSTYLE)),targetDpi);MONITORINFO monitor{sizeof(monitor)};GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&monitor);return {(std::min)(bounds.right-bounds.left,monitor.rcWork.right-monitor.rcWork.left),(std::min)(bounds.bottom-bounds.top,monitor.rcWork.bottom-monitor.rcWork.top)};}
     static COLORREF rgb(ColorValue::Rgb c){return RGB(c.r,c.g,c.b);}
-    COLORREF ink()const{return dark?RGB(230,234,242):RGB(35,43,57);}
-    COLORREF card()const{return dark?RGB(36,39,44):RGB(255,255,255);}
-    COLORREF paper()const{return dark?RGB(24,26,30):RGB(244,246,248);}
+    // 颜色与设置窗口同源（SettingsTheme），不在这里写字面量颜色。
+    const SettingsTheme::Colors& tk()const{return SettingsTheme::get(dark);}
+    COLORREF ink()const{return SoftShapes::colorref(tk().text);}
+    COLORREF muted()const{return SoftShapes::colorref(tk().textMuted);}
+    COLORREF card()const{return SoftShapes::colorref(tk().card);}
+    COLORREF paper()const{return SoftShapes::colorref(tk().page);}
+    COLORREF field()const{return SoftShapes::colorref(tk().control);}
+    // 控件背后是什么颜色：圆角外那一圈要和它一致。左栏 → 侧栏色；资料页 → 页底；颜色页的卡片里 → 卡片色。
+    uint32_t behind(int id)const{
+        if(ColorWorkbenchPanel::navigationPage(id)>=0||id==ColorWorkbenchPanel::SEARCH_ID)return tk().sidebar;
+        if(id>=410||id==ColorTab||id==ValueTab)return tk().page;
+        if(id==Original||id==Current||id==Sample||id==FavoriteCurrent)return CurrentColor::pack(history.current())|0xFF000000u;
+        return tk().card;
+    }
     RECT rect(PickerCore::Rect r)const{return {s(r.x),s(r.y),s(r.x+r.width),s(r.y+r.height)};}
     std::wstring text(int id)const{wchar_t value[256]{};GetDlgItemTextW(window,id,value,256);return value;}
     void status(const wchar_t* value){SetDlgItemTextW(window,Status,value);}
@@ -95,7 +109,7 @@ class ScreenColorWindow {
     void control(const wchar_t* cls,const wchar_t* label,DWORD style,int id){
         const bool edit=std::wstring_view(cls)==L"EDIT";
         const HWND child=CreateWindowExW(0,cls,label,
-            WS_CHILD|WS_VISIBLE|WS_TABSTOP|style|(edit?WS_BORDER:0),0,0,1,1,window,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
+            WS_CHILD|WS_VISIBLE|WS_TABSTOP|style,0,0,1,1,window,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);
         if(edit){SendMessageW(child,EM_SETLIMITTEXT,128,0);ImmAssociateContextEx(child,nullptr,0);}
     }
     void createControls(){
@@ -120,7 +134,7 @@ class ScreenColorWindow {
     void theme(){
         dark=GlobalVar::isCurrentUIDarkMode;
         if(cardBrush)DeleteObject(cardBrush);if(editBrush)DeleteObject(editBrush);if(paperBrush)DeleteObject(paperBrush);
-        cardBrush=CreateSolidBrush(card());editBrush=CreateSolidBrush(dark?RGB(46,49,55):RGB(255,255,255));
+        cardBrush=CreateSolidBrush(card());editBrush=CreateSolidBrush(field());
         paperBrush=CreateSolidBrush(paper());
         const BOOL useDark=dark;DwmSetWindowAttribute(window,20,&useDark,sizeof(useDark));
         EnumChildWindows(window,[](HWND child,LPARAM data)->BOOL{auto* self=reinterpret_cast<ScreenColorWindow*>(data);wchar_t cls[32]{};GetClassNameW(child,cls,32);
@@ -128,39 +142,109 @@ class ScreenColorWindow {
                 if(type==BS_PUSHBUTTON||type==BS_DEFPUSHBUTTON)SetWindowLongPtrW(child,GWL_STYLE,(style&~BS_TYPEMASK)|BS_OWNERDRAW);
                 ControlFeedback::attach(child);SetWindowTheme(child,L"",L"");InvalidateRect(child,nullptr,TRUE);
             }else if(_wcsicmp(cls,L"COMBOBOX")==0){SetWindowTheme(child,L"",L"");SetWindowSubclass(child,comboProcedure,1,reinterpret_cast<DWORD_PTR>(self));InvalidateRect(child,nullptr,TRUE);}
-            else if(_wcsicmp(cls,L"EDIT")==0){SetWindowTheme(child,L"",L"");SetWindowSubclass(child,editProcedure,1,reinterpret_cast<DWORD_PTR>(self));InvalidateRect(child,nullptr,TRUE);}
+            else if(_wcsicmp(cls,L"EDIT")==0){SetWindowTheme(child,L"",L"");
+                SetWindowLongPtrW(child,GWL_STYLE,GetWindowLongPtrW(child,GWL_STYLE)&~WS_BORDER);SetWindowLongPtrW(child,GWL_EXSTYLE,GetWindowLongPtrW(child,GWL_EXSTYLE)&~WS_EX_CLIENTEDGE);
+                SetWindowSubclass(child,editProcedure,1,reinterpret_cast<DWORD_PTR>(self));
+                SetWindowPos(child,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);RedrawWindow(child,nullptr,nullptr,RDW_FRAME|RDW_INVALIDATE);}
             return TRUE;},reinterpret_cast<LPARAM>(this));library.theme(dark);
         if(const HWND button=GetDlgItem(window,Sample))InvalidateRect(button,nullptr,FALSE);
     }
+    // 圆角输入框：边框画在非客户区，客户区（文字区）左右内缩、上下按字高居中。
+    void editFrame(HWND child){
+        RECT window{};GetWindowRect(child,&window);const int w=window.right-window.left,h=window.bottom-window.top;if(w<=0||h<=0)return;
+        SoftShapes::Canvas canvas(w,h);if(!canvas.valid())return;canvas.clear(behind(GetDlgCtrlID(child)));
+        const bool focused=GetFocus()==child,hot=ControlFeedback::hot(child);
+        SoftShapes::fillOutlined(canvas.mat,{0,0,w,h},tk().control,focused?tk().accent:hot?tk().textMuted:tk().controlBorder,s(SettingsTheme::RADIUS_CONTROL),s(1));
+        if(focused)SoftShapes::fillRounded(canvas.mat,{s(SettingsTheme::RADIUS_CONTROL),h-s(2),w-2*s(SettingsTheme::RADIUS_CONTROL),s(2)},tk().accent,0); // 聚焦时底边加粗，和 Windows 输入框一致
+        const HDC dc=GetWindowDC(child);RECT client{};GetClientRect(child,&client);POINT origin{0,0};ClientToScreen(child,&origin);
+        const int cx=origin.x-window.left,cy=origin.y-window.top;ExcludeClipRect(dc,cx,cy,cx+client.right,cy+client.bottom);
+        canvas.blit(dc,0,0);ReleaseDC(child,dc);
+    }
     static LRESULT CALLBACK editProcedure(HWND child,UINT message,WPARAM key,LPARAM param,UINT_PTR id,DWORD_PTR data){
-        const auto result=DefSubclassProc(child,message,key,param);if(message==WM_NCDESTROY){RemoveWindowSubclass(child,editProcedure,id);return result;}
+        auto* owner=reinterpret_cast<ScreenColorWindow*>(data);
+        if(message==WM_NCCALCSIZE&&key){auto* size=reinterpret_cast<NCCALCSIZE_PARAMS*>(param);RECT& r=size->rgrc[0];
+            const HFONT current=reinterpret_cast<HFONT>(SendMessageW(child,WM_GETFONT,0,0));const HDC dc=GetDC(child);const auto old=SelectObject(dc,current?current:GetStockObject(DEFAULT_GUI_FONT));
+            TEXTMETRICW metrics{};GetTextMetricsW(dc,&metrics);SelectObject(dc,old);ReleaseDC(child,dc);
+            const int padX=owner->s(6),textHeight=metrics.tmHeight+2,padY=std::max(owner->s(1),int(r.bottom-r.top-textHeight)/2);
+            r.left+=padX;r.right=std::max(r.left,r.right-padX);r.top+=padY;r.bottom=std::max(r.top,r.bottom-padY);return 0;}
+        if(message==WM_NCPAINT){owner->editFrame(child);return 0;}
+        if(message==WM_MOUSEMOVE&&!ControlFeedback::hot(child)){ControlFeedback::setHot(child,true);TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,child,0};TrackMouseEvent(&track);RedrawWindow(child,nullptr,nullptr,RDW_FRAME|RDW_INVALIDATE);}
+        if(message==WM_MOUSELEAVE){ControlFeedback::setHot(child,false);RedrawWindow(child,nullptr,nullptr,RDW_FRAME|RDW_INVALIDATE);}
+        const auto result=DefSubclassProc(child,message,key,param);if(message==WM_NCDESTROY){RemovePropW(child,ControlFeedback::HOT_PROPERTY);RemoveWindowSubclass(child,editProcedure,id);return result;}
+        if(message==WM_SETFOCUS||message==WM_KILLFOCUS||message==WM_ENABLE)RedrawWindow(child,nullptr,nullptr,RDW_FRAME|RDW_INVALIDATE);
+        if(message==WM_SETFONT)SetWindowPos(child,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED);
         if(message==WM_PAINT&&GetWindowTextLengthW(child)==0){wchar_t cue[160]{};if(SendMessageW(child,EM_GETCUEBANNER,reinterpret_cast<WPARAM>(cue),160)&&*cue){
-            auto* self=reinterpret_cast<ScreenColorWindow*>(data);const bool caret=GetFocus()==child&&HideCaret(child);const HDC dc=GetDC(child);RECT r{};SendMessageW(child,EM_GETRECT,0,reinterpret_cast<LPARAM>(&r));FillRect(dc,&r,self->editBrush);const auto oldFont=SelectObject(dc,self->font?self->font:GetStockObject(DEFAULT_GUI_FONT));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,self->dark?RGB(162,174,192):RGB(100,110,126));DrawTextW(dc,cue,-1,&r,DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);SelectObject(dc,oldFont);ReleaseDC(child,dc);if(caret)ShowCaret(child);
+            auto* self=reinterpret_cast<ScreenColorWindow*>(data);const bool caret=GetFocus()==child&&HideCaret(child);const HDC dc=GetDC(child);RECT r{};SendMessageW(child,EM_GETRECT,0,reinterpret_cast<LPARAM>(&r));FillRect(dc,&r,self->editBrush);const auto oldFont=SelectObject(dc,self->font?self->font:GetStockObject(DEFAULT_GUI_FONT));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,self->muted());DrawTextW(dc,cue,-1,&r,DT_LEFT|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);SelectObject(dc,oldFont);ReleaseDC(child,dc);if(caret)ShowCaret(child);
         }}return result;
     }
     static LRESULT CALLBACK comboProcedure(HWND child,UINT message,WPARAM key,LPARAM param,UINT_PTR id,DWORD_PTR data){
         const auto result=DefSubclassProc(child,message,key,param);if(message==WM_NCDESTROY){RemoveWindowSubclass(child,comboProcedure,id);return result;}
-        if(message==WM_PAINT){auto* self=reinterpret_cast<ScreenColorWindow*>(data);const HDC dc=GetDC(child);RECT r{};GetClientRect(child,&r);const auto brush=CreateSolidBrush(self->dark?RGB(46,49,55):RGB(255,255,255));FillRect(dc,&r,brush);DeleteObject(brush);
-            const auto pen=CreatePen(PS_SOLID,1,self->dark?RGB(96,104,118):RGB(175,184,196));const auto oldPen=SelectObject(dc,pen),oldBrush=SelectObject(dc,GetStockObject(HOLLOW_BRUSH));Rectangle(dc,r.left,r.top,r.right,r.bottom);SelectObject(dc,oldPen);SelectObject(dc,oldBrush);DeleteObject(pen);
-            const auto oldFont=SelectObject(dc,self->font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,self->ink());wchar_t text[256]{};GetWindowTextW(child,text,256);auto label=r;label.left+=self->s(5);label.right-=self->s(20);DrawTextW(dc,text,-1,&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
-            const int x=r.right-self->s(10),y=(r.top+r.bottom)/2;POINT triangle[]{{x-self->s(3),y-self->s(2)},{x+self->s(3),y-self->s(2)},{x,y+self->s(2)}};const auto arrow=CreateSolidBrush(self->ink());const auto previous=SelectObject(dc,arrow),previousPen=SelectObject(dc,GetStockObject(NULL_PEN));Polygon(dc,triangle,3);SelectObject(dc,previous);SelectObject(dc,previousPen);DeleteObject(arrow);
-            if(GetFocus()==child){InflateRect(&label,-1,-self->s(3));DrawFocusRect(dc,&label);}SelectObject(dc,oldFont);ReleaseDC(child,dc);}
+        if(message==WM_PAINT){auto* self=reinterpret_cast<ScreenColorWindow*>(data);RECT r{};GetClientRect(child,&r);
+            SoftShapes::Canvas canvas(r.right,r.bottom);if(!canvas.valid())return result;canvas.clear(self->behind(GetDlgCtrlID(child)));const auto& t=self->tk();
+            const bool focused=GetFocus()==child,hot=ControlFeedback::hot(child);
+            SoftShapes::fillOutlined(canvas.mat,{0,0,int(r.right),int(r.bottom)},hot?t.hover:t.control,focused?t.accent:t.controlBorder,self->s(SettingsTheme::RADIUS_CONTROL),self->s(1));
+            // 下拉箭头：细折线
+            const double x=r.right-self->s(13),y=(r.top+r.bottom)/2.0,a=self->s(4);const int k=16;
+            std::vector<cv::Point> chevron{{int((x-a)*k),int((y-a/2)*k)},{int(x*k),int((y+a/2)*k)},{int((x+a)*k),int((y-a/2)*k)}};
+            cv::polylines(canvas.mat,chevron,false,SoftShapes::scalar(t.textMuted),std::max(1,self->s(1)),cv::LINE_AA,4);
+            canvas.flush();const HDC dc=canvas.dc();const auto oldFont=SelectObject(dc,self->font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,self->ink());
+            wchar_t text[256]{};GetWindowTextW(child,text,256);auto label=r;label.left+=self->s(8);label.right-=self->s(24);DrawTextW(dc,text,-1,&label,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+            SelectObject(dc,oldFont);const HDC target=GetDC(child);canvas.blit(target,0,0);ReleaseDC(child,target);}
         return result;
     }
+    // 三种按钮，和设置窗口一一对应：
+    //   左栏分类 —— 无底无框，悬停浅底，当前项是「浮起的浅块 + 块内左侧强调色短条 + 半粗字」；
+    //   原色/当前色 —— 圆角色块，字按对比度选黑白；
+    //   其余（复制、撤销、重做、资料页按钮）—— 次按钮：卡片底 + 控件描边，悬停/按下换底色，聚焦换强调色描边。
     void drawButton(const DRAWITEMSTRUCT& item){
         const bool active=library.activeNavigation(item.CtlID),pressed=item.itemState&ODS_SELECTED,disabled=item.itemState&ODS_DISABLED;
-        const bool hovered=!disabled&&ControlFeedback::hot(item.hwndItem);
+        const bool hovered=!disabled&&ControlFeedback::hot(item.hwndItem),focused=(item.itemState&ODS_FOCUS)&&!(item.itemState&ODS_NOFOCUSRECT);
+        const bool nav=ColorWorkbenchPanel::navigationPage(item.CtlID)>=0;
         const bool swatch=item.CtlID==Original||item.CtlID==Current;
         const auto color=item.CtlID==Original?history.source():history.current();
-        const COLORREF background=swatch?rgb(color):ControlFeedback::background(dark,active,hovered,pressed,disabled);
-        const auto brush=CreateSolidBrush(background);FillRect(item.hDC,&item.rcItem,brush);DeleteObject(brush);const auto border=CreateSolidBrush(hovered||(!disabled&&pressed)?ControlFeedback::accent(dark):dark?RGB(81,89,103):RGB(191,201,213));FrameRect(item.hDC,&item.rcItem,border);DeleteObject(border);
-        if(swatch&&!disabled&&(hovered||pressed))ControlFeedback::outline(item.hDC,item.rcItem,pressed,s(1));
-        if(active){RECT bar=item.rcItem;bar.right=bar.left+s(3);const auto b=CreateSolidBrush(dark?RGB(118,191,249):RGB(0,95,175));FillRect(item.hDC,&bar,b);DeleteObject(b);}
-        SetBkMode(item.hDC,TRANSPARENT);SetTextColor(item.hDC,swatch?(ContrastRatio::between(0xFF000000,CurrentColor::pack(color))>=4.5?RGB(0,0,0):RGB(255,255,255)):disabled?(dark?RGB(123,130,143):RGB(139,147,157)):ink());const auto oldFont=SelectObject(item.hDC,active&&boldFont?boldFont:font);auto area=item.rcItem;InflateRect(&area,-s(3),-s(2));
-        if(std::find(copies.begin(),copies.end(),int(item.CtlID))!=copies.end()){
-            const int x=(area.left+area.right)/2,y=(area.top+area.bottom)/2;const auto pen=CreatePen(PS_SOLID,std::max(1,s(1)),GetTextColor(item.hDC));const auto oldPen=SelectObject(item.hDC,pen),oldBrush=SelectObject(item.hDC,GetStockObject(HOLLOW_BRUSH));Rectangle(item.hDC,x-s(5),y-s(6),x+s(3),y+s(4));Rectangle(item.hDC,x-s(2),y-s(3),x+s(6),y+s(7));SelectObject(item.hDC,oldPen);SelectObject(item.hDC,oldBrush);DeleteObject(pen);
-        }else{wchar_t text[160]{};GetWindowTextW(item.hwndItem,text,160);DrawTextW(item.hDC,text,-1,&area,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);}
-        if(item.itemState&ODS_FOCUS)DrawFocusRect(item.hDC,&area);SelectObject(item.hDC,oldFont);
+        const auto& t=tk();const int w=item.rcItem.right-item.rcItem.left,h=item.rcItem.bottom-item.rcItem.top;
+        SoftShapes::Canvas canvas(w,h);if(!canvas.valid())return;canvas.clear(behind(item.CtlID));
+        const int radius=s(SettingsTheme::RADIUS_CONTROL);const cv::Rect box{0,0,w,h};
+        COLORREF textColor=disabled?muted():ink();
+        if(nav){
+            const uint32_t fill=active?(pressed?t.pressed:t.navActive):pressed?t.pressed:hovered?t.hover:0;
+            if(active&&hovered&&!pressed)SoftShapes::fillOutlined(canvas.mat,box,fill,t.controlBorder,radius,s(1)); // 当前项悬停也要有反馈
+            else if(fill)SoftShapes::fillRounded(canvas.mat,box,fill,radius);
+            if(active)SoftShapes::fillRounded(canvas.mat,{s(4),s(8),s(3),std::max(s(4),h-s(16))},t.accent,s(2));
+            if(focused)SoftShapes::fillOutlined(canvas.mat,box,fill?fill:t.sidebar,t.accent,radius,s(1));
+            if(focused&&active)SoftShapes::fillRounded(canvas.mat,{s(4),s(8),s(3),std::max(s(4),h-s(16))},t.accent,s(2));
+        }else if(swatch){
+            const uint32_t argb=CurrentColor::pack(color)|0xFF000000u;
+            const bool darkInk=ContrastRatio::between(0xFF000000,argb)>=4.5;
+            const uint32_t edge=darkInk?0xFF000000u:0xFFFFFFFFu;
+            SoftShapes::fillOutlined(canvas.mat,box,argb,edge,s(8),pressed?s(3):(hovered||focused)?s(2):s(1)); // 细边按对比度取黑/白，色块放在同色底上也分得清
+            textColor=darkInk?RGB(0,0,0):RGB(255,255,255);
+        }else{
+            const uint32_t fill=disabled?t.card:pressed?t.pressed:hovered?t.hover:t.card;
+            SoftShapes::fillOutlined(canvas.mat,box,fill,focused?t.accent:t.controlBorder,radius,s(1));
+            if(std::find(copies.begin(),copies.end(),int(item.CtlID))!=copies.end()){
+                // 复制图标：后面一张只描边，前面一张盖住它
+                const int cx=w/2,cy=h/2,unit=s(1);const uint32_t ink32=disabled?t.textMuted:t.text;
+                SoftShapes::fillOutlined(canvas.mat,{cx-s(5),cy-s(6),s(9),s(10)},fill,ink32,s(2),unit);
+                SoftShapes::fillOutlined(canvas.mat,{cx-s(2),cy-s(3),s(9),s(10)},fill,ink32,s(2),unit);
+                canvas.blit(item.hDC,item.rcItem.left,item.rcItem.top);return;
+            }
+        }
+        canvas.flush();const HDC dc=canvas.dc();SetBkMode(dc,TRANSPARENT);SetTextColor(dc,textColor);
+        const auto oldFont=SelectObject(dc,active&&boldFont?boldFont:font);RECT area{0,0,w,h};
+        wchar_t text[160]{};GetWindowTextW(item.hwndItem,text,160);
+        if(nav){area.left+=s(14);area.right-=s(4);DrawTextW(dc,text,-1,&area,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);}
+        else{InflateRect(&area,-s(4),0);DrawTextW(dc,text,-1,&area,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);}
+        SelectObject(dc,oldFont);canvas.blit(item.hDC,item.rcItem.left,item.rcItem.top);
+    }
+    // 推荐色、最近颜色的小色块：圆角，内部保持真实颜色；悬停只加粗描边。
+    void drawSwatch(const DRAWITEMSTRUCT& item,ColorValue::Rgb color){
+        const auto& t=tk();const int w=item.rcItem.right-item.rcItem.left,h=item.rcItem.bottom-item.rcItem.top;
+        SoftShapes::Canvas canvas(w,h);if(!canvas.valid())return;canvas.clear(behind(item.CtlID));
+        const bool hovered=!(item.itemState&ODS_DISABLED)&&ControlFeedback::hot(item.hwndItem),pressed=item.itemState&ODS_SELECTED,focused=item.itemState&ODS_FOCUS;
+        const uint32_t edge=pressed||focused?t.accent:hovered?t.text:t.controlBorder;
+        SoftShapes::fillOutlined(canvas.mat,{0,0,w,h},CurrentColor::pack(color)|0xFF000000u,edge,s(4),hovered||pressed||focused?s(2):s(1));
+        canvas.blit(item.hDC,item.rcItem.left,item.rcItem.top);
     }
     void position(){
         hoverSurface=0;
@@ -168,7 +252,7 @@ class ScreenColorWindow {
         density=(std::max)(1,(std::min)({dpi,int(client.right*96/ColorPanel::WINDOW_WIDTH),int(client.bottom*96/ColorPanel::WINDOW_HEIGHT)}));
         geometry=ColorPanel::compactLayout();scroll=0;
         const HFONT previous=font;font=CreateFontW(-s(12),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
-        if(boldFont)DeleteObject(boldFont);boldFont=CreateFontW(-s(12),0,0,0,FW_BOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
+        if(boldFont)DeleteObject(boldFont);boldFont=CreateFontW(-s(12),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
         const auto place=[&](int id,PickerCore::Rect box,bool show=true){const auto r=rect(box);const HWND child=GetDlgItem(window,id);
             MoveWindow(child,r.left,r.top,r.right-r.left,r.bottom-r.top,TRUE);ShowWindow(child,show?SW_SHOW:SW_HIDE);SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);};
         const bool colorPage=library.page()==0,left=colorPage&&(!geometry.narrow||tab==0),right=colorPage&&(!geometry.narrow||tab==1);
@@ -204,7 +288,9 @@ class ScreenColorWindow {
     void label(HDC dc,PickerCore::Rect box,const std::wstring& value,COLORREF color,UINT align=DT_LEFT){auto r=rect(box);SetTextColor(dc,color);DrawTextW(dc,value.c_str(),-1,&r,align|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);}
     void fill(HDC dc,PickerCore::Rect box,COLORREF color,int radius=0){auto r=rect(box);const auto b=CreateSolidBrush(color);const auto oldB=SelectObject(dc,b),oldP=SelectObject(dc,GetStockObject(NULL_PEN));
         if(radius)RoundRect(dc,r.left,r.top,r.right,r.bottom,s(radius),s(radius));else FillRect(dc,&r,b);SelectObject(dc,oldB);SelectObject(dc,oldP);DeleteObject(b);}
-    void marker(HDC dc,int x,int y,int surface){const bool emphasized=hoverSurface==surface||drag==surface;const auto oldB=SelectObject(dc,GetStockObject(HOLLOW_BRUSH));for(int radius:{7,5}){const int actual=radius+(emphasized?2:0);const auto pen=CreatePen(PS_SOLID,s(2),radius==7?RGB(0,0,0):RGB(255,255,255));const auto oldP=SelectObject(dc,pen);Ellipse(dc,s(x-actual),s(y-actual),s(x+actual)+1,s(y+actual)+1);SelectObject(dc,oldP);DeleteObject(pen);}SelectObject(dc,oldB);}
+    void marker(cv::Mat& m,double x,double y,int surface){const bool emphasized=hoverSurface==surface||drag==surface;const double grow=emphasized?2:0;
+        const double cx=x*density/96.,cy=y*density/96.;
+        SoftShapes::strokeDisc(m,cx,cy,s(7)+s(int(grow)),s(2),0xFF000000u);SoftShapes::strokeDisc(m,cx,cy,s(5)+s(int(grow)),s(2),0xFFFFFFFFu);}
     void hoverAt(int x,int y){
         x=MulDiv(x,96,density);y=MulDiv(y,96,density);
         const int next=library.page()!=0?0:ColorPanel::diskPoint(geometry,x,y,1.)?1:geometry.saturation.contains(x,y)?2:geometry.value.contains(x,y)?3:0;
@@ -221,54 +307,55 @@ class ScreenColorWindow {
         }
         const auto c=history.current();cv::Mat image(side,side,CV_8UC4,cv::Scalar(c.b,c.g,c.r,255));
         const bool hovered=ControlFeedback::hot(item.hwndItem),pressed=item.itemState&ODS_SELECTED;
-        const int shade=dark?(pressed?100:hovered?80:55):(pressed?190:hovered?218:239);
-        cv::circle(image,{side/2,side/2},s(15),cv::Scalar(shade,shade,shade,255),cv::FILLED,cv::LINE_AA);
+        const auto& t=tk();
+        SoftShapes::fillDisc(image,side/2.0,side/2.0,s(15),pressed?t.pressed:hovered?t.hover:t.card);
         if(item.CtlID==FavoriteCurrent){std::vector<cv::Point> points;for(int i=0;i<10;++i){const double angle=(-90+i*36)*std::numbers::pi/180.,radius=s(i%2?5:10);points.emplace_back(side/2+int(radius*cos(angle)),side/2+int(radius*sin(angle)));}const int value=dark?235:35;cv::fillPoly(image,std::vector<std::vector<cv::Point>>{points},cv::Scalar(value,value,value,255),cv::LINE_AA);}
         else if(!pickerIcon.empty()){
             cv::Mat icon=pickerIcon.clone();const int value=dark?235:35;
             for(int y=0;y<icon.rows;++y)for(int x=0;x<icon.cols;++x){auto& p=icon.at<cv::Vec4b>(y,x);p[0]=p[1]=p[2]=static_cast<uint8_t>(value);}
             jarkUtils::overlayImg(image,icon,(side-icon.cols)/2,(side-icon.rows)/2);
         }
+        if(item.itemState&ODS_FOCUS)SoftShapes::strokeDisc(image,side/2.0,side/2.0,s(15),s(2),t.accent);
         bitmap(item.hDC,image,item.rcItem.left,item.rcItem.top);
-        if(item.itemState&ODS_FOCUS)DrawFocusRect(item.hDC,&item.rcItem);
     }
-    void paint(HDC dc){
-        RECT client{};GetClientRect(window,&client);auto bg=CreateSolidBrush(paper());FillRect(dc,&client,bg);DeleteObject(bg);
-        const auto oldFont=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);
+    void paint(HDC target){
+        RECT client{};GetClientRect(window,&client);SoftShapes::Canvas canvas(client.right,client.bottom);if(!canvas.valid())return;
+        const auto& t=tk();canvas.clear(t.page);cv::Mat& m=canvas.mat;
+        // 左栏和设置窗口一样是单独一块侧栏色
+        cv::rectangle(m,cv::Rect(0,0,s(ColorWorkbenchPanel::NAV_WIDTH),client.bottom),SoftShapes::scalar(t.sidebar),-1);
         const bool left=library.page()==0&&(!geometry.narrow||tab==0),right=library.page()==0&&(!geometry.narrow||tab==1);
+        const auto box=[&](PickerCore::Rect r){const auto g=rect(r);return cv::Rect(g.left,g.top,g.right-g.left,g.bottom-g.top);};
+        const COLORREF contrast=ContrastRatio::between(0xFF000000,CurrentColor::pack(history.current()))>=4.5?RGB(0,0,0):RGB(255,255,255);
+        const auto hsv=PickerCore::hsv(history.current());
         if(left){
-            fill(dc,geometry.left,rgb(history.current()),18);
-            const auto hsv=PickerCore::hsv(history.current());const auto disk=rect(geometry.disk);const int diameter=disk.right-disk.left;
-            const int value=std::lround(hsv.v*255);
+            SoftShapes::fillRounded(m,box(geometry.left),CurrentColor::pack(history.current())|0xFF000000u,s(12));
+            const auto disk=rect(geometry.disk);const int diameter=disk.right-disk.left;const int value=std::lround(hsv.v*255);
             if(diskCache.cols!=diameter||cachedValue!=value){diskCache.create(diameter,diameter,CV_8UC4);cachedValue=value;
-                const double radius=diameter/2.;for(int y=0;y<diameter;++y)for(int x=0;x<diameter;++x){const double dx=x-radius,dy=y-radius;
+                const double radius=diameter/2.;for(int y=0;y<diameter;++y)for(int x=0;x<diameter;++x){const double dx=x+0.5-radius,dy=y+0.5-radius;
                     auto c=CurrentColor::fromHsv(std::atan2(dy,dx)*180/std::numbers::pi+90,std::clamp(std::hypot(dx,dy)/radius,0.,1.),hsv.v);diskCache.at<cv::Vec4b>(y,x)={c.b,c.g,c.r,255};}}
-            const int saved=SaveDC(dc);const auto region=CreateEllipticRgn(disk.left,disk.top,disk.right,disk.bottom);SelectClipRgn(dc,region);bitmap(dc,diskCache,disk.left,disk.top);RestoreDC(dc,saved);DeleteObject(region);
+            SoftShapes::blitRounded(m,diskCache,disk.left,disk.top,diameter/2);
+            for(int slider=0;slider<2;++slider){const auto r=box(slider?geometry.value:geometry.saturation);cv::Mat gradient(std::max(1,r.height),std::max(1,r.width),CV_8UC4);
+                for(int x=0;x<gradient.cols;++x){const double tt=double(x)/std::max(1,gradient.cols-1);const auto c=CurrentColor::fromHsv(hue,slider?hsv.s:tt,slider?tt:hsv.v);gradient.col(x).setTo(cv::Scalar(c.b,c.g,c.r,255));}
+                SoftShapes::blitRounded(m,gradient,r.x,r.y,r.height/2);}
             const double angle=(hue-90)*std::numbers::pi/180,radius=geometry.disk.width/2.;
-            marker(dc,int(geometry.disk.x+radius+radius*hsv.s*std::cos(angle)),int(geometry.disk.y+radius+radius*hsv.s*std::sin(angle)),1);
-            const COLORREF contrast=ContrastRatio::between(0xFF000000,CurrentColor::pack(history.current()))>=4.5?RGB(0,0,0):RGB(255,255,255);
-            for(int slider=0;slider<2;++slider){const auto& box=slider?geometry.value:geometry.saturation;const auto r=rect(box);cv::Mat gradient(std::max(1,int(r.bottom-r.top)),std::max(1,int(r.right-r.left)),CV_8UC4);
-                for(int x=0;x<gradient.cols;++x){const double t=double(x)/std::max(1,gradient.cols-1);const auto c=CurrentColor::fromHsv(hue,slider?hsv.s:t,slider?t:hsv.v);gradient.col(x).setTo(cv::Scalar(c.b,c.g,c.r,255));}
-                const int saved=SaveDC(dc);const auto region=CreateRoundRectRgn(r.left,r.top,r.right+1,r.bottom+1,s(22),s(22));SelectClipRgn(dc,region);bitmap(dc,gradient,r.left,r.top);RestoreDC(dc,saved);DeleteObject(region);
-                marker(dc,box.x+int(box.width*(slider?hsv.v:hsv.s)),box.y+box.height/2,slider?3:2);
-                label(dc,{box.x,box.y-24,box.width,22},std::wstring(slider?L"V ":L"S ")+PickerCore::decimal2((slider?hsv.v:hsv.s)*100)+L"%",contrast);}
-            fill(dc,geometry.original,rgb(history.source()),8);fill(dc,geometry.current,rgb(history.current()),8);
-            const auto oldBrush=SelectObject(dc,GetStockObject(HOLLOW_BRUSH));const auto pen=CreatePen(PS_SOLID,s(1),contrast);const auto oldPen=SelectObject(dc,pen);
-            for(const auto& box:{geometry.original,geometry.current}){const auto r=rect(box);RoundRect(dc,r.left,r.top,r.right,r.bottom,s(8),s(8));}SelectObject(dc,oldBrush);SelectObject(dc,oldPen);DeleteObject(pen);
-            const auto sourceInk=ContrastRatio::between(0xFF000000,CurrentColor::pack(history.source()))>=4.5?RGB(0,0,0):RGB(255,255,255);
-            label(dc,geometry.original,trW(L"原色",L"Original",L"原色"),sourceInk,DT_CENTER);label(dc,geometry.current,trW(L"当前色",L"Current",L"目前色"),contrast,DT_CENTER);
+            marker(m,geometry.disk.x+radius+radius*hsv.s*std::cos(angle),geometry.disk.y+radius+radius*hsv.s*std::sin(angle),1);
+            for(int slider=0;slider<2;++slider){const auto& b=slider?geometry.value:geometry.saturation;marker(m,b.x+b.width*(slider?hsv.v:hsv.s),b.y+b.height/2.,slider?3:2);}
         }
+        if(right)SoftShapes::fillOutlined(m,box(geometry.card),t.card,t.cardBorder,s(SettingsTheme::RADIUS_CARD),s(1));
+        canvas.flush();const HDC dc=canvas.dc();const auto oldFont=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);
+        if(left)for(int slider=0;slider<2;++slider){const auto& b=slider?geometry.value:geometry.saturation;
+            label(dc,{b.x,b.y-24,b.width,22},std::wstring(slider?L"V ":L"S ")+PickerCore::decimal2((slider?hsv.v:hsv.s)*100)+L"%",contrast);}
         if(right){
-            fill(dc,geometry.card,card(),18);const auto& c=geometry.card;const int half=(c.width-40)/2;
+            const auto& c=geometry.card;
             label(dc,{c.x+12,c.y+16,52,24},trW(L"互补色",L"Comp.",L"互補色"),ink());
             label(dc,{c.x+12,c.y+53,52,24},trW(L"类似色",L"Analog.",L"類似色"),ink());
             label(dc,{c.x+175,c.y+16,52,24},trW(L"对比色",L"Triad",L"對比色"),ink());
             label(dc,{c.x+175,c.y+53,52,24},trW(L"中差色",L"Tetrad",L"中差色"),ink());
             for(int i=0;i<7;++i)label(dc,{c.x+12,geometry.fields[i].y,64,24},names[i],ink());
-            label(dc,{c.x+12,c.y+84,c.width-24,18},trW(L"CMYK 数学近似 · Lab D65",L"CMYK approximation · Lab D65",L"CMYK 數學近似 · Lab D65"),dark?RGB(172,181,195):RGB(92,101,116));
-            if(recent.empty())label(dc,geometry.recent,trW(L"尚无颜色历史",L"No color history yet",L"尚無色彩歷史"),ink());
+            label(dc,{c.x+12,c.y+84,c.width-24,18},trW(L"CMYK 数学近似 · Lab D65",L"CMYK approximation · Lab D65",L"CMYK 數學近似 · Lab D65"),muted());
+            if(recent.empty())label(dc,geometry.recent,trW(L"尚无颜色历史",L"No color history yet",L"尚無色彩歷史"),muted());
         }
-        SelectObject(dc,oldFont);
+        SelectObject(dc,oldFont);canvas.blit(target,0,0);
     }
     static LRESULT CALLBACK proc(HWND hwnd,UINT message,WPARAM key,LPARAM param){
         auto* self=reinterpret_cast<ScreenColorWindow*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
@@ -330,16 +417,13 @@ class ScreenColorWindow {
         case WM_VSCROLL:{SCROLLINFO info{sizeof(info),SIF_ALL};GetScrollInfo(hwnd,SB_VERT,&info);int value=self->scroll;switch(LOWORD(key)){case SB_LINEUP:value-=24;break;case SB_LINEDOWN:value+=24;break;case SB_PAGEUP:value-=info.nPage;break;case SB_PAGEDOWN:value+=info.nPage;break;case SB_THUMBTRACK:value=info.nTrackPos;break;}self->scrollTo(value);return 0;}
         case WM_CTLCOLORSTATIC:case WM_CTLCOLORBTN:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
             const bool library=GetDlgCtrlID(reinterpret_cast<HWND>(param))>=410,edit=message==WM_CTLCOLOREDIT,list=message==WM_CTLCOLORLISTBOX;
-            SetTextColor(reinterpret_cast<HDC>(key),self->ink());SetBkColor(reinterpret_cast<HDC>(key),edit?(self->dark?RGB(46,49,55):RGB(255,255,255)):list?self->card():library?self->paper():self->card());
+            SetTextColor(reinterpret_cast<HDC>(key),self->ink());SetBkColor(reinterpret_cast<HDC>(key),edit?self->field():list?self->card():library?self->paper():self->card());
             return reinterpret_cast<LRESULT>(edit?self->editBrush:list?self->cardBrush:library?self->paperBrush:self->cardBrush);}
         case WM_DRAWITEM:{const auto* item=reinterpret_cast<DRAWITEMSTRUCT*>(param);if(self->library.draw(*item,self->dark,self->font))return TRUE;
             if(item->CtlID==Sample||item->CtlID==FavoriteCurrent){self->drawPicker(*item);return TRUE;}
             if((item->CtlID>=Chip&&item->CtlID<Chip+8)||(item->CtlID>=Recent&&item->CtlID<Recent+self->recent.size())){
                 const auto color=item->CtlID>=Recent?self->recent[item->CtlID-Recent].color:ColorPanel::suggested(self->history.current(),item->CtlID-Chip);
-                const auto b=CreateSolidBrush(rgb(color));FillRect(item->hDC,&item->rcItem,b);DeleteObject(b);
-                const auto border=CreatePen(PS_SOLID,1,self->dark?RGB(120,125,130):RGB(180,185,190));const auto oldPen=SelectObject(item->hDC,border),oldBrush=SelectObject(item->hDC,GetStockObject(HOLLOW_BRUSH));Rectangle(item->hDC,item->rcItem.left,item->rcItem.top,item->rcItem.right,item->rcItem.bottom);SelectObject(item->hDC,oldPen);SelectObject(item->hDC,oldBrush);DeleteObject(border);
-                if(!(item->itemState&ODS_DISABLED)&&(ControlFeedback::hot(item->hwndItem)||(item->itemState&ODS_SELECTED)))ControlFeedback::outline(item->hDC,item->rcItem,(item->itemState&ODS_SELECTED)!=0,self->s(1));
-                if(item->itemState&ODS_FOCUS)DrawFocusRect(item->hDC,&item->rcItem);return TRUE;
+                self->drawSwatch(*item,color);return TRUE;
             }
             if(item->CtlType==ODT_BUTTON){self->drawButton(*item);return TRUE;}break;}
         case WM_PAINT:{PAINTSTRUCT paint{};const auto dc=BeginPaint(hwnd,&paint);self->paint(dc);EndPaint(hwnd,&paint);return 0;}
@@ -450,9 +534,9 @@ class ScreenColorWindow {
                 for(int item:{410,411,480,481,482,483,412})active+=library.activeNavigation(item);
                 check("one persistent active navigation page",active==1&&library.activeNavigation(nav));
                 DRAWITEMSTRUCT draw{};draw.CtlID=nav;draw.hwndItem=GetDlgItem(window,nav);draw.hDC=dc;draw.rcItem={0,0,200,40};drawButton(draw);GdiFlush();
-                check("active navigation visibly colored without focus",GetPixel(dc,20,4)==(dark?RGB(48,76,108):RGB(215,232,249)));
+                check("active navigation visibly colored without focus",GetPixel(dc,20,4)==SoftShapes::colorref(tk().navActive));
             }
-            LOGFONTW weight{};GetObjectW(boldFont,sizeof(weight),&weight);check("active navigation bold",weight.lfWeight==FW_BOLD);
+            LOGFONTW weight{};GetObjectW(boldFont,sizeof(weight),&weight);check("active navigation semibold like settings",weight.lfWeight==FW_SEMIBOLD);
             SendMessageW(window,WM_COMMAND,410,0);
             for(int id:std::array<int,8>{410,411,105,Sample,FavoriteCurrent,Original,Current,Chip}){
                 const HWND child=GetDlgItem(window,id);SendMessageW(child,WM_MOUSELEAVE,0,0);
@@ -491,6 +575,24 @@ class ScreenColorWindow {
             check("recent tooltip includes HEX and real capture timestamp",!recent.empty()&&tooltips[Recent].find(L"HEX: #5B5C5D")!=std::wstring::npos&&tooltips[Recent].find(localTime(recent[0].utc))!=std::wstring::npos);}
         check("tests never showed the parent",!IsWindowVisible(window));testDiagnostics+="passed="+std::to_string(passed)+"\n";return okay;
     }
+    // 窗口放在屏幕外再 PrintWindow（PW_RENDERFULLCONTENT），不占桌面、不发键鼠。
+    bool renderPages(){
+        SetWindowPos(window,nullptr,-6000,-6000,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);ShowWindow(window,SW_SHOWNOACTIVATE);
+        history.reset({205,33,35});hue=PickerCore::hsv(history.current()).h;refresh();bool okay=true;
+        const bool saved=GlobalVar::isCurrentUIDarkMode;
+        for(bool useDark:{false,true}){GlobalVar::isCurrentUIDarkMode=useDark;theme();
+            for(int nav:{410,411,480,481,482,483,412}){SendMessageW(window,WM_COMMAND,nav,0);
+                if(nav==410)SetFocus(GetDlgItem(window,102));
+                RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_FRAME|RDW_UPDATENOW|RDW_ALLCHILDREN);
+                MSG msg{};for(int i=0;i<50&&PeekMessageW(&msg,nullptr,0,0,PM_REMOVE);++i){TranslateMessage(&msg);DispatchMessageW(&msg);}
+                RECT client{};GetClientRect(window,&client);SoftShapes::Canvas canvas(client.right,client.bottom);
+                okay&=canvas.valid()&&PrintWindow(window,canvas.dc(),PW_CLIENTONLY|0x2)!=FALSE;canvas.flush();
+                cv::Mat image;cv::cvtColor(canvas.mat,image,cv::COLOR_BGRA2BGR);
+                const auto file=renderDir/(std::string(useDark?"dark":"light")+"-page"+std::to_string(nav)+".png");
+                std::vector<uchar> png;okay&=cv::imencode(".png",image,png);std::ofstream(file,std::ios::binary).write(reinterpret_cast<const char*>(png.data()),std::streamsize(png.size()));}
+        }
+        GlobalVar::isCurrentUIDarkMode=saved;SendMessageW(window,WM_COMMAND,410,0);return okay;
+    }
     void run(){
         WNDCLASSW cls{};cls.lpfnWndProc=proc;cls.hInstance=GetModuleHandleW(nullptr);cls.lpszClassName=L"YeImageViewer.ColorPicker";cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);cls.hIcon=LoadIconW(cls.hInstance,MAKEINTRESOURCEW(IDI_YEIMAGEVIEWER));RegisterClassW(&cls);
         dpi=density=GetDpiForSystem();const DWORD style=WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX|WS_CLIPCHILDREN,extended=standalone?WS_EX_APPWINDOW:WS_EX_TOOLWINDOW;
@@ -499,7 +601,8 @@ class ScreenColorWindow {
         window=CreateWindowExW(extended,cls.lpszClassName,trW(L"颜色面板 · YeImageViewer",L"Color panel · YeImageViewer",L"色彩面板 · YeImageViewer"),style,CW_USEDEFAULT,CW_USEDEFAULT,
             std::min(int(bounds.right-bounds.left),int(work.right-work.left)),std::min(int(bounds.bottom-bounds.top),int(work.bottom-work.top)),nullptr,nullptr,cls.hInstance,this);
         if(window){if(!testMode)SetTimer(window,1,100,nullptr);
-            if(testMode){testDiagnostics.clear();testResult=offscreenTest?testOffscreen():test();DestroyWindow(window);}
+            if(!renderDir.empty()){testResult=renderPages();DestroyWindow(window);}
+            else if(testMode){testDiagnostics.clear();testResult=offscreenTest?testOffscreen():test();DestroyWindow(window);}
             else{ShowWindow(window,SW_SHOW);MSG msg{};while(window&&GetMessageW(&msg,nullptr,0,0)>0){
                 if(!window)break; // GetMessage也会分派跨线程SendMessage，返回前窗口可能已经销毁。
                 if(msg.message==WM_KEYDOWN&&GetActiveWindow()==window){
@@ -519,6 +622,7 @@ public:
     static bool isRunning(){return ColorToolHost::find()!=nullptr;}
     static std::string diagnostics(){return testDiagnostics;}
     static bool selfTest(){ScreenColorWindow panel;panel.testMode=true;panel.run();return panel.testResult;}
+    static bool renderToDirectory(const std::filesystem::path& dir){ScreenColorWindow panel;panel.testMode=true;panel.renderDir=dir;panel.run();return panel.testResult;}
     static bool offscreenSelfTest(){ScreenColorWindow panel;panel.testMode=panel.offscreenTest=true;panel.run();return panel.testResult;}
     static bool open(bool edit=false){return ColorToolHost::launch(edit,GlobalVar::isCurrentUIDarkMode,GlobalVar::settingParameter.UI_Mode,GlobalVar::settingParameter.UI_LANG);}
     static void runStandalone(bool edit=false,bool service=false){
