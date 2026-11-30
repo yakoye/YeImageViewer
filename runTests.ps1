@@ -985,6 +985,34 @@ function Get-ViewerToastSample {
     return ,$bitmap
 }
 
+# Toast 自己的底色：显示时相对显示前变了的像素里出现最多的那个颜色（文字只占少数）。
+function Get-ToastFillColor {
+    param([System.Drawing.Bitmap]$Before, [System.Drawing.Bitmap]$Visible)
+    $counts = @{}
+    for ($y = 0; $y -lt $Visible.Height; $y++) {
+        for ($x = 0; $x -lt $Visible.Width; $x++) {
+            $v = $Visible.GetPixel($x, $y).ToArgb() -band 0xFFFFFF
+            if ($v -ne ($Before.GetPixel($x, $y).ToArgb() -band 0xFFFFFF)) { $counts[$v] = 1 + [int]$counts[$v] }
+        }
+    }
+    if (-not $counts.Count) { return -1 }
+    return ($counts.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key
+}
+
+function Get-ColorPixelCount {
+    param([System.Drawing.Bitmap]$Bitmap, [int]$Color, [int]$Tolerance = 6)
+    $r0 = ($Color -shr 16) -band 255; $g0 = ($Color -shr 8) -band 255; $b0 = $Color -band 255
+    $n = 0
+    for ($y = 0; $y -lt $Bitmap.Height; $y++) {
+        for ($x = 0; $x -lt $Bitmap.Width; $x++) {
+            $c = $Bitmap.GetPixel($x, $y)
+            if ([Math]::Abs($c.R - $r0) -le $Tolerance -and [Math]::Abs($c.G - $g0) -le $Tolerance -and
+                [Math]::Abs($c.B - $b0) -le $Tolerance) { $n++ }
+        }
+    }
+    return $n
+}
+
 function Get-BitmapPixelDifference {
     param(
         [Parameter(Mandatory = $true)] [System.Drawing.Bitmap]$First,
@@ -3720,10 +3748,22 @@ try {
     $toastBefore.Save((Join-Path $toastEvidenceRoot "before.png"))
     $toastVisible.Save((Join-Path $toastEvidenceRoot "visible.png"))
     $toastAfter.Save((Join-Path $toastEvidenceRoot "after.png"))
-    $toastHiddenDifference = Get-BitmapPixelDifference -First $toastBefore -Second $toastAfter
-    if ($toastHiddenDifference -gt 100) {
+    # 判「Toast 消失了」看 Toast 自己的底色还在不在，不拿前后整块截图比：
+    # 沉浸显示图外那层是半透明的（1.38.3-rc16 起不随背景色变），背后窗口的内容会透过来，
+    # 背后窗口一变（2026-11-30 闸门里是正在输出文字的聊天窗口）前后截图就差几百个像素，
+    # 而 Toast 其实早已消失。Toast 的底色是不透明的深色，背后什么都透不出这个颜色。
+    $toastFill = Get-ToastFillColor -Before $toastBefore -Visible $toastVisible
+    $toastFillVisible = if ($toastFill -ge 0) { Get-ColorPixelCount -Bitmap $toastVisible -Color $toastFill } else { 0 }
+    $toastFillLeft = if ($toastFill -ge 0) { Get-ColorPixelCount -Bitmap $toastAfter -Color $toastFill } else { 0 }
+    if ($toastFill -lt 0 -or $toastFillVisible -lt 300) {
+        throw ("File-operation regression failed: could not identify the Toast fill color " +
+            "(fill={0:X6}, visible pixels={1})." -f $toastFill, $toastFillVisible)
+    }
+    if ($toastFillLeft -gt 20) {
+        $toastHiddenDifference = Get-BitmapPixelDifference -First $toastBefore -Second $toastAfter
         throw ("File-operation regression failed: the direct-delete Toast did not disappear " +
-            "(${toastHiddenDifference} pixels still differ).")
+            "({0} pixels of its fill {1:X6} remain, {2} were visible; {3} pixels differ from before)." -f
+            $toastFillLeft, $toastFill, $toastFillVisible, $toastHiddenDifference)
     }
     [void][YeImageViewerTestNativeV1365]::SetWindowPos($fileOpsWindow, [IntPtr](-2),
         0, 0, 0, 0, 0x0013)
