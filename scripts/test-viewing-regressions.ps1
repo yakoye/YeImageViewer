@@ -30,6 +30,8 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'Wait-DesktopTestSlot.ps1')
+# 设置窗口控件不写死坐标：Get-YeSettingsPoint / Invoke-YeSettingsClick / Wait-YeSettingsReady。
+. (Join-Path $PSScriptRoot 'SettingsLocate.ps1')
 Add-Type -AssemblyName System.Drawing
 if (-not ('ViewingRegressionNative' -as [type])) {
     Add-Type @'
@@ -212,16 +214,10 @@ function Set-Option([int]$Row,[int]$Option,[int]$Slot,[string]$Field='') {
         Start-Sleep -Milliseconds 50
     } while ([DateTime]::UtcNow -lt $deadline)
     if ($settings -eq [IntPtr]::Zero) { $st=Read-State; throw ("设置窗口未打开。进程窗口："+[ViewingRegressionNative]::ListWindows([uint32]$process.Id)+"；设置路径 请求=$($st.settingRequests) 新开=$($st.settingLaunches) 激活旧窗=$($st.settingActivations) 线程=$($st.settingThreads) 运行中=$($st.settingWorking) 有窗口=$($st.settingHwnd) 建窗失败=$($st.settingCreateFailures)/错误码$($st.settingCreateError) 上个窗口存活=$($st.settingLastLifetimeMs)ms 关闭原因=$($st.settingCloseReason)") }
-    $counts = @(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,3,20,2,2,2,3)
-    $naturalY = 52 + 216 + $Row*48 + 19
-    $steps = [Math]::Max(0,[int][Math]::Ceiling(($naturalY-500)/72.0))
-    for ($step=0; $step -lt $steps; $step++) { Message $settings 0x020A 4287102976 }
-    $scale = [ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    $cell = [Math]::Floor(406/$counts[$Row])
-    $x = [int][Math]::Round((176 + $cell*($Option+0.5))*$scale)
-    if($Row -eq 25) {$x=[int][Math]::Round((188 + [Math]::Round(315*$Option/19))*$scale)}
-    $y = [int][Math]::Round(($naturalY-$steps*72)*$scale)
-    Click $settings $x $y
+    # 旧「显示与交互」第 $Row 行的第 $Option 项：设置窗口按定位消息滚到可见并报出坐标。
+    # 第 25 行是 20 档滑块（选项 = 档位）；原来的两项「关/开」行现在是开关，已是目标值时不点。
+    Wait-YeSettingsReady $settings
+    [void](Invoke-YeSettingsClick $settings LegacyRadio $Row $Option)
     Message $settings 0x0010
     # 窗口销毁先于设置线程释放 isWorking。程序现在会等旧线程收尾再开（Test-SettingsReopen 专测），这里留一点间隔只为让设置先落盘再读状态。
     Start-Sleep -Milliseconds 200
@@ -533,9 +529,10 @@ function Test-FeedbackInput {
     $s=Wait-State {param($v) $v.reader -eq '0'} 'Ctrl R未退出连续阅读'
     # 两套Alt改绑分别持久化，改绑后实际缩放，普通滚轮三种旧映射不变。
     foreach($reading in @(0,1)) {
-        $settings=Open-ShortcutSettings;$scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-        Click $settings ([int]((371+142*$reading)*$scale)) ([int](104*$scale))
-        Click $settings ([int](436*$scale)) ([int](271*$scale))
+        # 滚轮方案卡：先选「单图 / 连续阅读」，再把 Alt 行（下标 3）设成缩放（动作 0）。
+        $settings=Open-ShortcutSettings
+        [void](Invoke-YeSettingsClick $settings WheelMode $reading)
+        [void](Invoke-YeSettingsClick $settings WheelSegment 3 0)
         Message $settings 0x0010
         $field=if($reading){'readerWheel3'}else{'wheel3'}
         $s=Wait-State {param($v) $v[$field] -eq '0'} 'Alt配置未切换为缩放'
@@ -549,10 +546,8 @@ function Test-FeedbackInput {
         Assert-True ($s.image -eq $before.image) 'Alt改绑缩放不再切图'
     }
     # 在快捷键页重新绑定 F5，验证清空旧 Ctrl R 并跨重启生效。
-    $settings=Open-ShortcutSettings;$scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    $natural=52+330+40*36+20;$steps=[int][Math]::Ceiling(($natural-500)/72.0)
-    for($i=0;$i -lt $steps;$i++){Message $settings 0x020A 4287102976}
-    Click $settings ([int](417*$scale)) ([int](($natural-$steps*72)*$scale))
+    $settings=Open-ShortcutSettings
+    [void](Invoke-YeSettingsClick $settings KeyCap (Get-ShortcutRow 'ToggleReader'))
     Message $settings 0x0100 0x74;Message $settings 0x0101 0x74;Message $settings 0x0010
     $s=Wait-State {param($v) $v.binding36 -eq '116'} '阅读开关未改绑F5'
     Stop-Viewer;$s=Start-Viewer $paths[0]
@@ -602,12 +597,11 @@ function Test-ReaderWheel {
         $s=Set-Option 20 $axis 331
         for($modifier=0;$modifier -lt 4;$modifier++) {
             for($choice=0;$choice -lt 4;$choice++) {
+                # 滚轮方案卡切到「连续阅读」，再在组合 $modifier 那一行直接点动作 $choice 的分段。
                 $settings=Open-ShortcutSettings
-                $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-                Click $settings ([int](513*$scale)) ([int](104*$scale))
-                $s=Read-State; $field='readerWheel'+$modifier
-                $clicks=($choice-[int]$s[$field]+4)%4
-                for($i=0;$i -lt $clicks;$i++) {Click $settings ([int](436*$scale)) ([int]((52+93+42*$modifier)*$scale))}
+                [void](Invoke-YeSettingsClick $settings WheelMode 1)
+                $field='readerWheel'+$modifier
+                [void](Invoke-YeSettingsClick $settings WheelSegment $modifier $choice)
                 if($axis -eq 0 -and $modifier -eq 0 -and $choice -eq 1) {Save-ClientEvidence $settings '连续阅读独立滚轮设置.png'}
                 Message $settings 0x0010; Start-Sleep -Milliseconds 200
                 $s=Wait-State {param($v) [int]$v[$field] -eq $choice} '阅读滚轮设置未生效'
@@ -650,8 +644,8 @@ function Test-ReaderWheel {
             }
         }
     }
-    $settings=Open-ShortcutSettings; $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](494*$scale)) ([int](316*$scale))
+    $settings=Open-ShortcutSettings
+    [void](Invoke-YeSettingsClick $settings KeyReset)
     Message $settings 0x0010; Start-Sleep -Milliseconds 200
     Stop-Viewer; $s=Start-Viewer $paths[0]
     Assert-True ($s.readerWheel0 -eq '1' -and $s.readerWheel1 -eq '0' -and $s.readerWheel2 -eq '2' -and
@@ -821,14 +815,7 @@ function Test-KeyboardPan {
         }
     }
     $settings=Open-ShortcutSettings
-    $source=Get-Content (Join-Path $PSScriptRoot '../YeImageViewer/include/Setting.h') -Raw
-    $rows=@([regex]::Matches($source,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
-    $row=[Array]::IndexOf($rows,'PanUp')
-    $natural=52+330+40*$row+20
-    $steps=[Math]::Max(0,[int][Math]::Ceiling(($natural-500)/72.0))
-    for($i=0;$i -lt $steps;$i++) {Message $settings 0x020A 4287102976}
-    $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](417*$scale)) ([int](($natural-$steps*72)*$scale))
+    [void](Invoke-YeSettingsClick $settings KeyCap (Get-ShortcutRow 'PanUp'))
     Message $settings 0x0100 0x74; Message $settings 0x0101 0x74
     Message $settings 0x0010; Start-Sleep -Milliseconds 250
     Stop-Viewer; $s=Start-Viewer $keyboardFixture
@@ -1304,8 +1291,10 @@ function Test-ActualSize {
     $settings=[IntPtr]::Zero; $deadline=[DateTime]::UtcNow.AddSeconds(5)
     do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
     while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
-    $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](169*$scale)) ([int](194*$scale))
+    if($settings -eq [IntPtr]::Zero) {throw '默认实际大小测试的设置窗口未打开'}
+    # 旧复选框 4「优先 1:1」已并入「默认缩放规则」：勾上 = 选「实际大小」。
+    Wait-YeSettingsReady $settings
+    [void](Invoke-YeSettingsClick $settings LegacyCheckbox 4 1)
     Message $settings 0x0010; Start-Sleep -Milliseconds 400
     $s=Read-State
     Assert-True ($s.settingActualPreferred -eq '1' -and $s.zoom -eq '100') '默认实际大小开关实际改变大图显示为 100%，不是只保存勾选状态'
@@ -1333,9 +1322,21 @@ function Open-ShortcutSettings {
         if($settings -ne [IntPtr]::Zero) {throw "快捷键审计窗口晚开：超时 5 秒后又过 $($late.ElapsedMilliseconds) ms 才出现。$detail"}
         throw "快捷键审计窗口未打开（再等 10 秒也没有）。$detail"
     }
-    $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](387*$scale)) ([int](26*$scale))
+    # 不再有标签页：所有分类在一张连续页面上，定位消息会把目标滚到可见。
+    # 等第一帧画完再交出去（第一帧会按打开入口重设一次滚动位置）。
+    Wait-YeSettingsReady $settings
     return $settings
+}
+
+# 快捷键行在界面上的序号（KeyCap / KeyClear 的 Index），从生产声明按动作名查，不手抄顺序。
+function Get-ShortcutRow([string]$Action) {
+    if (-not (Test-Path variable:script:shortcutRows)) {
+        $source=Get-Content (Join-Path $PSScriptRoot '../YeImageViewer/include/Setting.h') -Raw
+        $script:shortcutRows=@([regex]::Matches($source,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
+    }
+    $row=[Array]::IndexOf($script:shortcutRows,$Action)
+    if ($row -lt 0) {throw "Setting.h 里找不到快捷键动作 $Action"}
+    return $row
 }
 
 # 工具栏悬停提示：0.5 秒后才出现、5 秒自动消失、按下就收起（维护者反馈「一直存在不消失」）。
@@ -1420,13 +1421,9 @@ function Test-ShortcutAudit {
     $rows=@([regex]::Matches($settingSource,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
     Assert-True ($rows.Count -eq 37 -and $actionNumbers.Count -eq 37 -and (@($rows | Select-Object -Unique).Count -eq 37)) '快捷键审计清单覆盖全部生产界面动作且无重复'
     for($bindingIndex=0;$bindingIndex -lt $rows.Count;$bindingIndex++) {
+        # 点该行的键帽进入录制（定位消息先把这一行滚到可见），再按 F5。
         $settings=Open-ShortcutSettings
-        $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-        $natural=52+330+40*$bindingIndex+20
-        $steps=[Math]::Max(0,[int][Math]::Ceiling(($natural-500)/72.0))
-        for($step=0;$step -lt $steps;$step++) {Message $settings 0x020A 4287102976}
-        $cy=[int](($natural-$steps*72)*$scale)
-        Click $settings ([int](417*$scale)) $cy
+        [void](Invoke-YeSettingsClick $settings KeyCap $bindingIndex)
         Message $settings 0x0100 0x74
         Message $settings 0x0101 0x74
         Message $settings 0x0010; Start-Sleep -Milliseconds 200
@@ -1435,8 +1432,7 @@ function Test-ShortcutAudit {
         Stop-Viewer; $s=Start-Viewer $paths[1]
         Assert-True ([int]$s[$field] -eq 116) ('快捷键行 '+$bindingIndex+' 改绑、换图与重启后恢复 F5')
         $settings=Open-ShortcutSettings
-        for($step=0;$step -lt $steps;$step++) {Message $settings 0x020A 4287102976}
-        Click $settings ([int](563*$scale)) $cy
+        [void](Invoke-YeSettingsClick $settings KeyClear $bindingIndex)
         Message $settings 0x0010; Start-Sleep -Milliseconds 200
         $s=Wait-State {param($v) $v[$field] -eq '0'} ('快捷键行 '+$bindingIndex+' 未清空')
         Stop-Viewer; $s=Start-Viewer $paths[0]
@@ -1445,21 +1441,17 @@ function Test-ShortcutAudit {
     }
     # 恢复默认必须重新提供 F1/F3 等入口；后续使用固定菜单命令不依赖改绑。
     $settings=Open-ShortcutSettings
-    $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](494*$scale)) ([int](316*$scale))
+    [void](Invoke-YeSettingsClick $settings KeyReset)
     Message $settings 0x0010; Start-Sleep -Milliseconds 200
     $s=Read-State
     Assert-True ($s.binding27 -eq '114' -and $s.wheel0 -eq '0' -and $s.wheel1 -eq '1' -and $s.wheel2 -eq '2') '快捷键页恢复默认同时还原键盘与滚轮'
     for($modifier=0;$modifier -lt 4;$modifier++) {
         for($wheelChoice=0;$wheelChoice -lt 4;$wheelChoice++) {
+            # 滚轮方案卡停在「单图」，在组合 $modifier 那一行直接点动作 $wheelChoice 的分段。
             $settings=Open-ShortcutSettings
-            $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-            $s=Read-State; $field='wheel'+$modifier
-            $current=[int]$s[$field]
-            $clicks=($wheelChoice-$current+4)%4
-            for($clickIndex=0;$clickIndex -lt $clicks;$clickIndex++) {
-                Click $settings ([int](436*$scale)) ([int]((52+93+42*$modifier)*$scale))
-            }
+            $field='wheel'+$modifier
+            [void](Invoke-YeSettingsClick $settings WheelMode 0)
+            [void](Invoke-YeSettingsClick $settings WheelSegment $modifier $wheelChoice)
             Message $settings 0x0010; Start-Sleep -Milliseconds 200
             $s=Wait-State {param($v) [int]$v[$field] -eq $wheelChoice} '滚轮设置未切换'
             Stop-Viewer; $s=Start-Viewer $paths[1]
@@ -1495,25 +1487,33 @@ function Move-SettingPointer([IntPtr]$Target,[double]$Scale,[int]$X,[int]$Y) {
     [void][ViewingRegressionNative]::SetCursorPos($p.X,$p.Y)
     Start-Sleep -Milliseconds 100
 }
+# 设置窗口的真实屏幕像素（逻辑 900×640 画布，物理倍率 = 客户区宽 / 900）。
+# 滑块是贴在窗口最右侧的细覆盖条（SettingsPage::SCROLLBAR_TRACK：x 886、宽 8、y 8～576；
+# 不悬停时只画右侧 5 像素），沿 x = 891 这一列找与页面底色明显不同的像素就是滑块。
+# 页面底色取侧栏与卡片之间那条空白（x 238，侧栏宽 224、卡片从 256 起），它永远是 SettingsTheme 的 page。
 function Read-ScrollPixels([IntPtr]$Target) {
     $r=New-Object ViewingRegressionNative+RECT;$o=New-Object ViewingRegressionNative+POINT
     [void][ViewingRegressionNative]::GetClientRect($Target,[ref]$r)
     [void][ViewingRegressionNative]::ClientToScreen($Target,[ref]$o)
-    $scale=$r.Right/620.0
+    $scale=$r.Right/900.0
     $b=[Drawing.Bitmap]::new($r.Right,$r.Bottom);$g=[Drawing.Graphics]::FromImage($b)
     try {
         $g.CopyFromScreen($o.X,$o.Y,0,0,$b.Size)
-        $ys=@();$color=0
-        # 仅沿实际滑块中心扫描，覆盖修复前后的浅/深色三态；不靠探针自报成功。
-        for($y=[int](58*$scale);$y -lt [int](614*$scale);$y++) {
-            $c=$b.GetPixel([int](612*$scale),$y);$rgb=$c.ToArgb() -band 0xffffff
-            if($rgb -in @(0x777777,0x555555,0x333333,0x999999,0xbbbbbb,0xdddddd,0x006aa4,0x4cc2ff)){$ys+=,$y;$color=$rgb}
+        $page=$b.GetPixel([int](238*$scale),[int](300*$scale))
+        $x=[int](891*$scale);$ys=@()
+        for($y=[int](8*$scale);$y -lt [int](576*$scale);$y++){
+            $c=$b.GetPixel($x,$y)
+            if(([Math]::Abs($c.R-$page.R)+[Math]::Abs($c.G-$page.G)+[Math]::Abs($c.B-$page.B)) -gt 60){$ys+=,$y}
         }
+        $color=if($ys.Count){$b.GetPixel($x,$ys[[int]($ys.Count/2)]).ToArgb() -band 0xffffff}else{0}
         return @{Top=if($ys.Count){$ys[0]/$scale}else{-1};Bottom=if($ys.Count){($ys[-1]+1)/$scale}else{-1};Color=$color;Scale=$scale;
-            Background=($b.GetPixel([int](10*$scale),[int](100*$scale)).ToArgb() -band 0xffffff);
-            Card=($b.GetPixel([int](24*$scale),[int](100*$scale)).ToArgb() -band 0xffffff)}
+            Background=($page.ToArgb() -band 0xffffff)}
     } finally {$g.Dispose();$b.Dispose()}
 }
+# 设置页的新行为（v1.41 起没有标签页，一张连续页面 + 左栏导航 + 右侧细覆盖滚动条），全部用真窗口、真像素验：
+# 主题 × 语言切换后页面底色是 SettingsTheme 的 F3F3F3 / 202020；点左栏分类页面真的滚过去；
+# 真鼠标拖滑块：按住不跳、移动立即滚、普通/悬停/按下三态颜色不同、拖离滚动条和拖出窗口仍保持捕获、
+# 松键后不再滚；点轨道按页前进；WM_CANCELMODE 取消捕获后移动不再滚。
 function Test-SettingsScroll {
     Wait-YeViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     Message $window 0x0100 0x70
@@ -1521,76 +1521,90 @@ function Test-SettingsScroll {
     do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd');Start-Sleep -Milliseconds 50}
     while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
     Assert-True ($settings -ne [IntPtr]::Zero) '设置滚动专项打开真实窗口'
+    Wait-YeSettingsReady $settings
     [ViewingRegressionNative]::Activate($settings)
     # 这一项从屏幕上读像素：先把设置窗口置顶，别的窗口盖上来就不会搅乱读数（2026-11-30 闸门在桌面被使用时
     # 两次失败、单独与 v1.39.1 对照四轮全过，见 docs/规范/错误复盘.md）。只改 Z 序，不抢焦点。
     [void][ViewingRegressionNative]::SetWindowPos($settings,[IntPtr](-1),0,0,0,0,0x0013)
+    $trackTop=8; $trackBottom=576
+    $settle=650   # 点左栏是平滑滚动（约 120 ms 走完九成），留足时间再读
     try {
+        $client=New-Object ViewingRegressionNative+RECT
+        [void][ViewingRegressionNative]::GetClientRect($settings,[ref]$client)
+        $scale=$client.Right/900.0
         foreach($mode in @(1,2)) {foreach($language in @(0,1,2)) {
-            $p=Read-ScrollPixels $settings;$scale=$p.Scale
-            Click $settings ([int](77*$scale)) ([int](26*$scale))
-            for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
-            Click $settings ([int]((176+135*($mode+0.5))*$scale)) ([int](335*$scale))
-            Click $settings ([int]((176+135*($language+0.5))*$scale)) ([int](383*$scale))
-            foreach($tab in @(0,2)) {
-                Click $settings ([int]((77+155*$tab)*$scale)) ([int](26*$scale))
-                for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
-                Move-SettingPointer $settings $scale 580 100
-                $start=Read-ScrollPixels $settings
-                Assert-True ($start.Top -ge 58 -and $start.Top -le 60) "主题$mode/语言$language/页$tab 滑块在轨道顶部"
-                $grip=[int](($start.Top+$start.Bottom)/2)
-                Move-SettingPointer $settings $scale 612 $grip
-                $hover=Read-ScrollPixels $settings
-                [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-                try {
-                    Start-Sleep -Milliseconds 100
-                    $down=Read-ScrollPixels $settings
-                    Assert-True ([Math]::Abs($down.Top-$start.Top) -le 1) '按住滑块不跳动'
-                    Move-SettingPointer $settings $scale 612 ($grip+90)
-                    $moved=Read-ScrollPixels $settings
-                    Assert-True ($moved.Top -gt $start.Top+75) '按住移动立即滚动，无需等松键'
-                    Assert-True ($start.Color -ne $hover.Color -and $hover.Color -ne $down.Color) '滚动条普通/悬停/按下三态真实像素不同'
-                    Move-SettingPointer $settings $scale 580 ($grip+90)
-                    $side=Read-ScrollPixels $settings
-                    Assert-True ([Math]::Abs($side.Top-$moved.Top) -le 1) '横向拖离滚动条仍保持捕获且不跳动'
-                } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
-                Move-SettingPointer $settings $scale 580 100
-                $released=Read-ScrollPixels $settings
-                Assert-True ([Math]::Abs($released.Top-$moved.Top) -le 1) '松键后移动不再滚动'
-                $expectedBg=if($mode -eq 1){0xededed}else{0x1c1c1c}
-                Assert-True ($released.Background -eq $expectedBg) '设置页实际绘制中性浅/深色背景'
-                # 回到顶部后，点远端轨道只翻一页，不跳到点击位置。
-                for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
-                Click $settings ([int](612*$scale)) ([int](610*$scale));Start-Sleep -Milliseconds 100
-                $page=Read-ScrollPixels $settings
-                Assert-True ($page.Top -gt 58 -and $page.Bottom -lt 612) '点击轨道按页前进'
-                Save-ClientEvidence $settings ("设置滚动-主题$mode-语言$language-页$tab.png")
-                $grip=[int](($page.Top+$page.Bottom)/2)
-                Move-SettingPointer $settings $scale 612 $grip
-                [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-                try {
-                    Message $settings 0x001F # WM_CANCELMODE，检验捕获取消及随后的松键隔离。
-                    Move-SettingPointer $settings $scale 612 ($grip+70)
-                    $cancel=Read-ScrollPixels $settings
-                    Assert-True ([Math]::Abs($cancel.Top-$page.Top) -le 1) '取消捕获后继续移动不改滚动位置'
-                } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+            $tag="主题$mode/语言$language"
+            [void](Invoke-YeSettingsClick $settings LegacyRadio 1 $mode)
+            [void](Invoke-YeSettingsClick $settings LegacyRadio 2 $language)
+            Start-Sleep -Milliseconds 300
+            # 指针放在内容区中间（不悬停滚动条），左栏点击用定位消息点。
+            Move-SettingPointer $settings $scale 600 300
+            [void](Invoke-YeSettingsClick $settings Nav 0); Start-Sleep -Milliseconds $settle
+            $top=Read-ScrollPixels $settings
+            Assert-True ($top.Top -ge $trackTop-1 -and $top.Top -le $trackTop+3) "$tag 点左栏「常规」滑块在轨道顶部：$($top.Top)"
+            $expectedBg=if($mode -eq 1){0xf3f3f3}else{0x202020}
+            Assert-True ($top.Background -eq $expectedBg) ("$tag 设置页实际绘制 SettingsTheme 页面底色：" + ('{0:x6}' -f $top.Background))
+            [void](Invoke-YeSettingsClick $settings Nav 7); Start-Sleep -Milliseconds $settle
+            $shortcuts=Read-ScrollPixels $settings
+            Assert-True ($shortcuts.Top -gt $top.Top+40) "$tag 点左栏「快捷键」页面真的滚过去：滑块 $($top.Top) → $($shortcuts.Top)"
+            [void](Invoke-YeSettingsClick $settings Nav 8); Start-Sleep -Milliseconds $settle
+            $about=Read-ScrollPixels $settings
+            Assert-True ($about.Bottom -ge $trackBottom-3 -and $about.Bottom -le $trackBottom+1) "$tag 点左栏「关于」滚到页面底部：滑块底 $($about.Bottom)"
+            [void](Invoke-YeSettingsClick $settings Nav 0); Start-Sleep -Milliseconds $settle
+
+            # 真鼠标拖滑块。
+            Wait-YeViewerDesktopTestSlot
+            [ViewingRegressionNative]::Activate($settings)
+            Move-SettingPointer $settings $scale 600 300
+            $start=Read-ScrollPixels $settings
+            $grip=[int](($start.Top+$start.Bottom)/2)
+            Move-SettingPointer $settings $scale 891 $grip
+            $hover=Read-ScrollPixels $settings
+            [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+            try {
+                Start-Sleep -Milliseconds 100
+                $down=Read-ScrollPixels $settings
+                Assert-True ([Math]::Abs($down.Top-$start.Top) -le 1) "$tag 按住滑块不跳动"
+                Move-SettingPointer $settings $scale 891 ($grip+90)
+                $moved=Read-ScrollPixels $settings
+                Assert-True ($moved.Top -gt $start.Top+75) "$tag 按住移动立即滚动，无需等松键：$($start.Top) → $($moved.Top)"
+                Assert-True ($start.Color -ne $hover.Color -and $hover.Color -ne $down.Color) ("$tag 滚动条普通/悬停/按下三态真实像素不同：" + ('{0:x6}/{1:x6}/{2:x6}' -f $start.Color,$hover.Color,$down.Color))
+                Move-SettingPointer $settings $scale 600 ($grip+90)
+                $last=Read-ScrollPixels $settings
+                Assert-True ([Math]::Abs($last.Top-$moved.Top) -le 1) "$tag 横向拖离滚动条仍保持捕获且不跳动"
                 if($mode -eq 1 -and $language -eq 0) {
-                    Move-SettingPointer $settings $scale 612 $grip
-                    [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-                    try {
-                        Move-SettingPointer $settings $scale 660 640
-                        $end=Read-ScrollPixels $settings
-                        Assert-True ($end.Bottom -ge 612 -and $end.Bottom -le 614) '捕获拖出窗口右下仍能到达底部'
-                        Move-SettingPointer $settings $scale -10 0
-                        $top=Read-ScrollPixels $settings
-                        Assert-True ($top.Top -ge 58 -and $top.Top -le 60) '捕获拖出窗口左上仍能回到顶部'
-                    } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+                    Move-SettingPointer $settings $scale 960 720
+                    $last=Read-ScrollPixels $settings
+                    Assert-True ($last.Bottom -ge $trackBottom-3 -and $last.Bottom -le $trackBottom+1) "$tag 捕获拖出窗口右下仍能到达底部：$($last.Bottom)"
+                    Move-SettingPointer $settings $scale -10 0
+                    $last=Read-ScrollPixels $settings
+                    Assert-True ($last.Top -ge $trackTop-1 -and $last.Top -le $trackTop+3) "$tag 捕获拖出窗口左上仍能回到顶部：$($last.Top)"
                 }
-            }
+            } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+            Move-SettingPointer $settings $scale 600 100
+            $released=Read-ScrollPixels $settings
+            Assert-True ([Math]::Abs($released.Top-$last.Top) -le 1) "$tag 松键后移动不再滚动"
+
+            # 回到顶部后，点滑块下方的轨道只翻一页，不跳到点击位置。
+            [void](Invoke-YeSettingsClick $settings Nav 0); Start-Sleep -Milliseconds $settle
+            $before=Read-ScrollPixels $settings
+            Click $settings ([int](891*$scale)) ([int](566*$scale)); Start-Sleep -Milliseconds $settle
+            $paged=Read-ScrollPixels $settings
+            Assert-True ($paged.Top -gt $before.Top+5 -and $paged.Bottom -lt $trackBottom-3) "$tag 点击轨道按页前进：$($before.Top) → $($paged.Top)"
+            Save-ClientEvidence $settings ("设置滚动-主题$mode-语言$language.png")
+
+            # 按住滑块时收到 WM_CANCELMODE：捕获取消，随后的移动和松键都不能再滚。
+            $grip=[int](($paged.Top+$paged.Bottom)/2)
+            Move-SettingPointer $settings $scale 891 $grip
+            [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+            try {
+                Message $settings 0x001F
+                Move-SettingPointer $settings $scale 891 ($grip+70)
+                $cancel=Read-ScrollPixels $settings
+                Assert-True ([Math]::Abs($cancel.Top-$paged.Top) -le 1) "$tag 取消捕获后继续移动不改滚动位置"
+            } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+            Move-SettingPointer $settings $scale 600 300
         }}
-        Click $settings ([int](542*$scale)) ([int](26*$scale));Move-SettingPointer $settings $scale 612 100
-        $about=Read-ScrollPixels $settings
-        Assert-True ($about.Top -eq -1) '无溢出的关于页不绘制滚动条'
         Write-Host "设置滚动与主题专项通过：$script:passed 项"
     } finally {Message $settings 0x0010}
 }
@@ -1600,7 +1614,13 @@ function Test-SettingsAudit {
     $s=Wait-State {param($v) $v.slideshowSeconds -eq '15'} '幻灯片15秒选项未生效'
     Stop-Viewer;$s=Start-Viewer $paths[0]
     Assert-True ($s.slideshowSeconds -eq '15') '幻灯片间隔退出重启后保留'
-    $counts=@(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,3,20,2,2,2,3)
+    # 每行的选项数从生产页面模型读（SettingsPage::OPTION_ROWS 的 legacy 编号 → options），不手抄。
+    $pageSource=Get-Content (Join-Path $PSScriptRoot '../YeImageViewer/include/SettingsPage.h') -Raw
+    $counts=@(0)*30
+    foreach($m in [regex]::Matches($pageSource,'\{\s*(\d+),\s*Section::\w+,\s*Kind::\w+,\s*(\d+)\s*\}')) {
+        $legacy=[int]$m.Groups[1].Value; if($legacy -lt 30){$counts[$legacy]=[int]$m.Groups[2].Value}
+    }
+    if(@($counts | Where-Object {$_ -lt 2}).Count) {throw ('SettingsPage.h 的 OPTION_ROWS 没覆盖全部 30 行旧单选：'+($counts -join ','))}
     $fields=@('settingSwitchAnimation','settingTheme','settingLanguage','settingRightClick',
         'pref325','pref259','pref258','pref261','pref263','pref262','pref264','pref265',
         'pref323','pref324','pref322','pref326','pref327','pref328','pref329','pref330',
@@ -1617,8 +1637,9 @@ function Test-SettingsAudit {
                 do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
                 while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
                 if($settings -eq [IntPtr]::Zero) {throw '设置审计窗口未打开'}
-                $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-                Click $settings ([int]((169+280*($index%2))*$scale)) ([int]((52+70+36*[Math]::Floor($index/2))*$scale))
+                # 旧复选框现在是各分类里的开关；4「优先 1:1」并入「默认缩放规则」（1 = 实际大小，0 = 适应窗口）。
+                Wait-YeSettingsReady $settings
+                [void](Invoke-YeSettingsClick $settings LegacyCheckbox $index $choice)
                 Message $settings 0x0010
                 Start-Sleep -Milliseconds 250
                 $s=Wait-State {param($v) [int]$v[$checks[$index]] -eq $choice} ('复选项未更新：'+$checks[$index])
@@ -1660,7 +1681,25 @@ function Test-AssociationDpi {
         Start-Sleep -Milliseconds 60
     } while ([DateTime]::UtcNow -lt $deadline)
     if ($settings -eq [IntPtr]::Zero) {throw 'DPI 回归设置窗口未打开'}
+    Wait-YeSettingsReady $settings
     [ViewingRegressionNative]::Activate($settings)
+    # 关联网格的格子数 = supportExt ∪ supportRaw（Setting.h 的 Init 用 std::set<wstring> 这样建，区分大小写），
+    # 最后一个格子就在网格最后一行；从生产声明读，不手抄。
+    $databaseSource=Get-Content (Join-Path $PSScriptRoot '../YeImageViewer/include/ImageDatabase.h') -Raw
+    $associationExtensions=@(foreach($listName in @('supportExt','supportRaw')) {
+        $block=[regex]::Match($databaseSource,"$listName\s*\{(.*?)\};",'Singleline')
+        if(-not $block.Success){throw "ImageDatabase.h 里找不到 $listName"}
+        [regex]::Matches($block.Groups[1].Value,'L"([^"]+)"') | ForEach-Object {$_.Groups[1].Value}
+    }) | Sort-Object -Unique -CaseSensitive
+    $lastTag=@($associationExtensions).Count-1
+    if ($lastTag -lt 8) {throw "关联扩展名数量异常：$($lastTag+1)"}
+    function Read-SettingsPixel([int]$X,[int]$Y) {
+        $origin=New-Object ViewingRegressionNative+POINT
+        [void][ViewingRegressionNative]::ClientToScreen($settings,[ref]$origin)
+        $bmp=[Drawing.Bitmap]::new(1,1); $g=[Drawing.Graphics]::FromImage($bmp)
+        try {$g.CopyFromScreen($origin.X+$X,$origin.Y+$Y,0,0,$bmp.Size); return $bmp.GetPixel(0,0)}
+        finally {$g.Dispose(); $bmp.Dispose()}
+    }
     $client = New-Object ViewingRegressionNative+RECT
     $outer = New-Object ViewingRegressionNative+RECT
     [void][ViewingRegressionNative]::GetClientRect($settings,[ref]$client)
@@ -1674,12 +1713,13 @@ function Test-AssociationDpi {
     if(-not [ViewingRegressionNative]::GetMonitorInfo([ViewingRegressionNative]::MonitorFromWindow($settings,2),[ref]$monitorInfo)) {throw '无法读取设置窗口工作区'}
     $availableWidth=[Math]::Floor(($monitorInfo.Work.Right-$monitorInfo.Work.Left)*94/100.0)
     $availableHeight=[Math]::Floor(($monitorInfo.Work.Bottom-$monitorInfo.Work.Top)*94/100.0)
-    $dpiLimit=[Math]::Max(96,[Math]::Min([Math]::Floor($availableWidth*96/620),[Math]::Floor($availableHeight*96/620)))
+    # 逻辑画布 900×640（SettingsPage::WIDTH/HEIGHT），限位规则同 MatWindow::dpiFittedToWorkArea。
+    $dpiLimit=[Math]::Max(96,[Math]::Min([Math]::Floor($availableWidth*96/900),[Math]::Floor($availableHeight*96/640)))
     foreach ($dpi in @(96,120,144,192)) {
         $rect = New-Object ViewingRegressionNative+RECT
         $rect.Left=20; $rect.Top=20
-        $rect.Right=20+[int](620*$dpi/96)+$frameW
-        $rect.Bottom=20+[int](620*$dpi/96)+$frameH
+        $rect.Right=20+[int](900*$dpi/96)+$frameW
+        $rect.Bottom=20+[int](640*$dpi/96)+$frameH
         $memory = [Runtime.InteropServices.Marshal]::AllocHGlobal([Runtime.InteropServices.Marshal]::SizeOf($rect))
         try {
             [Runtime.InteropServices.Marshal]::StructureToPtr($rect,$memory,$false)
@@ -1689,32 +1729,27 @@ function Test-AssociationDpi {
         $fittedDpi=[Math]::Min($dpi,$dpiLimit)
         $scale = $fittedDpi/96.0
         [void][ViewingRegressionNative]::GetClientRect($settings,[ref]$client)
-        Assert-True ([Math]::Abs($client.Right-[Math]::Round(620*$scale)) -le 1 -and
-            [Math]::Abs($client.Bottom-[Math]::Round(620*$scale)) -le 1) ("请求 $dpi DPI，工作区有效 $fittedDpi DPI，客户区 $($client.Right)×$($client.Bottom) 符合限位规则")
-        Click $settings ([int](232*$scale)) ([int](26*$scale))
-        Start-Sleep -Milliseconds 250
+        Assert-True ([Math]::Abs($client.Right-[Math]::Round(900*$scale)) -le 1 -and
+            [Math]::Abs($client.Bottom-[Math]::Round(640*$scale)) -le 1) ("请求 $dpi DPI，工作区有效 $fittedDpi DPI，客户区 $($client.Right)×$($client.Bottom) 符合限位规则")
         if ($dpi -eq 96) {
-            # 仅选择全格式，不点击关联，不修改用户注册表。
-            Click $settings 233 486
+            # 仅选择全格式（关联卡的「全选」），不点击关联，不修改用户注册表。
+            [void](Invoke-YeSettingsClick $settings AssocButton 1)
             Start-Sleep -Milliseconds 250
         }
-        $origin = New-Object ViewingRegressionNative+POINT
-        [void][ViewingRegressionNative]::ClientToScreen($settings,[ref]$origin)
-        $bmp = [Drawing.Bitmap]::new(1,1)
-        $g = [Drawing.Graphics]::FromImage($bmp)
-        try {
-            # 最后一行第十个标签底部内侧，避开字体、圆角及边框。
-            $x=[int](474*$scale); $y=[int](367*$scale)
-            $g.CopyFromScreen($origin.X+$x,$origin.Y+$y,0,0,$bmp.Size)
-            $color=$bmp.GetPixel(0,0)
-            if ($null -eq $baseColor) {$baseColor=$color}
-            Save-ClientEvidence $settings ("文件关联-$dpi-DPI.png")
-            Assert-True ([Math]::Abs($color.R-$baseColor.R) -le 3 -and [Math]::Abs($color.G-$baseColor.G) -le 3 -and
-                [Math]::Abs($color.B-$baseColor.B) -le 3) ("文件关联网格请求 $dpi／有效 $fittedDpi DPI，最后一行标签可见：$color / $baseColor")
-        } finally {$g.Dispose(); $bmp.Dispose()}
+        # 网格最后一个标签：定位消息把它滚到可见并给出中心（物理像素）。取中心下方 11 逻辑像素
+        # （标签高 30，离底边 4），避开文字、圆角及边框。
+        $tagPoint=Get-YeSettingsPoint $settings AssocTag $lastTag
+        [void][ViewingRegressionNative]::SetWindowPos($settings,[IntPtr](-1),0,0,0,0,0x0013)
+        Start-Sleep -Milliseconds 300
+        $color=Read-SettingsPixel $tagPoint.X ($tagPoint.Y+[int][Math]::Round(11*$scale))
+        if ($null -eq $baseColor) {$baseColor=$color}
         Save-ClientEvidence $settings ("文件关联-$dpi-DPI.png")
-        # 点击实际显示的“立即关联”，真实生产注册只写进该进程的 HKCU 沙箱。
-        $position=([int](531*$scale) -band 65535) -bor ([int](486*$scale) -shl 16)
+        Assert-True ([Math]::Abs($color.R-$baseColor.R) -le 3 -and [Math]::Abs($color.G-$baseColor.G) -le 3 -and
+            [Math]::Abs($color.B-$baseColor.B) -le 3) ("文件关联网格请求 $dpi／有效 $fittedDpi DPI，最后一个标签（第 $($lastTag+1) 个）可见：$color / $baseColor")
+        # 点击实际显示的“立即关联”，真实生产注册只写进该进程的 HKCU 沙箱。会弹模态结果框，所以用 PostMessage 点。
+        $applyPoint=Get-YeSettingsPoint $settings AssocButton 3
+        $position=($applyPoint.X -band 65535) -bor ($applyPoint.Y -shl 16)
+        [void][ViewingRegressionNative]::PostMessage($settings,0x0200,[UIntPtr]0,[IntPtr]$position)
         [void][ViewingRegressionNative]::PostMessage($settings,0x0201,[UIntPtr]1,[IntPtr]$position)
         [void][ViewingRegressionNative]::PostMessage($settings,0x0202,[UIntPtr]0,[IntPtr]$position)
         $dialog=[IntPtr]::Zero; $deadline=[DateTime]::UtcNow.AddSeconds(5)
@@ -1728,18 +1763,14 @@ function Test-AssociationDpi {
         if ($no -eq [IntPtr]::Zero) {throw '关联结果缺少取消打开系统设置的按钮'}
         Message $no 0x00F5
         Start-Sleep -Milliseconds 100
-        Click $settings ([int](387*$scale)) ([int](26*$scale))
-        Start-Sleep -Milliseconds 200
-        $wheelBitmap=[Drawing.Bitmap]::new(1,1)
-        $wheelGraphics=[Drawing.Graphics]::FromImage($wheelBitmap)
-        try {
-            $wheelGraphics.CopyFromScreen($origin.X+[int](540*$scale),$origin.Y+[int](144*$scale),0,0,$wheelBitmap.Size)
-            $wheelColor=$wheelBitmap.GetPixel(0,0)
-            if($null -eq $wheelBaseColor) {$wheelBaseColor=$wheelColor}
-            Assert-True ([Math]::Abs($wheelColor.R-$wheelBaseColor.R) -le 3 -and
-                [Math]::Abs($wheelColor.G-$wheelBaseColor.G) -le 3 -and [Math]::Abs($wheelColor.B-$wheelBaseColor.B) -le 3) `
-                ("$dpi DPI 快捷键页滚轮选项的右侧卡片完整缩放，不挤在左上角")
-        } finally {$wheelGraphics.Dispose(); $wheelBitmap.Dispose()}
+        # 滚轮方案卡第一行（普通滚轮）最右一段「切换图片」：取段中心右侧 55 逻辑像素（段宽 145，避开文字）。
+        $wheelPoint=Get-YeSettingsPoint $settings WheelSegment 0 3
+        Start-Sleep -Milliseconds 300
+        $wheelColor=Read-SettingsPixel ($wheelPoint.X+[int][Math]::Round(55*$scale)) $wheelPoint.Y
+        if($null -eq $wheelBaseColor) {$wheelBaseColor=$wheelColor}
+        Assert-True ([Math]::Abs($wheelColor.R-$wheelBaseColor.R) -le 3 -and
+            [Math]::Abs($wheelColor.G-$wheelBaseColor.G) -le 3 -and [Math]::Abs($wheelColor.B-$wheelBaseColor.B) -le 3) `
+            ("$dpi DPI 快捷键分类滚轮选项的右侧完整缩放，不挤在左上角：$wheelColor / $wheelBaseColor")
     }
     Message $settings 0x0010
     Stop-Viewer

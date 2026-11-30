@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'Wait-DesktopTestSlot.ps1')
+. (Join-Path $PSScriptRoot 'SettingsLocate.ps1')
 Wait-YeViewerDesktopTestSlot
 
 # 真窗口回归：每轮用独立 exe、配置和最小图片夹具，不能污染开发目录的设置。
@@ -109,12 +110,10 @@ function Send-WindowMessage([IntPtr]$Window, [uint32]$Message, [uint32]$Value = 
     [void][MenuMonitorRegressionNative]::PostMessage($Window, $Message, [UIntPtr]$Value, [IntPtr]$Data)
 }
 
-function Click-Setting([IntPtr]$Window, [int]$X, [int]$Y) {
-    $scale = [MenuMonitorRegressionNative]::GetDpiForWindow($Window) / 96.0
-    $point = ([int][Math]::Round($X * $scale) -band 65535) -bor
-        (([int][Math]::Round($Y * $scale) -band 65535) -shl 16)
-    Send-WindowMessage $Window 0x0201 1 $point
-    Send-WindowMessage $Window 0x0202 0 $point
+# 设置窗口控件不写死坐标：按定位消息找到控件并点击（scripts/SettingsLocate.ps1）。
+function Click-Setting([IntPtr]$Window, [string]$Kind, [int]$Index, [int]$Option) {
+    Wait-YeSettingsReady $Window
+    [void](Invoke-YeSettingsClick $Window $Kind $Index $Option)
     Start-Sleep -Milliseconds 150
 }
 
@@ -171,8 +170,8 @@ try {
     if ($Mode -ne 'Monitor') {
         $window = Start-TestViewer
         $settings = Open-Settings $window
-        # 常规第 4 组的第 2 项：右键退出。几何对应 SettingLayout / SettingCommand。
-        Click-Setting $settings 480 431
+        # 旧「显示与交互」第 4 行（下标 3）的第 2 项：右键退出。
+        Click-Setting $settings LegacyRadio 3 1
         Close-Settings $settings
         $point = 200 -bor (150 -shl 16)
         foreach ($releaseControlFirst in @($false, $true)) {
@@ -258,8 +257,8 @@ try {
             $window = Start-TestViewer $false
             if ([MenuMonitorRegressionNative]::WindowMonitor($window) -ne $secondary.Device) { throw '无图片启动未记住最后显示器' }
             $settings = Open-Settings $window
-            # 常规第 6 个复选框：记住最后使用显示器。默认选中，这里关闭。
-            Click-Setting $settings 420 194
+            # 旧第 6 个复选框（下标 5）：记住最后使用显示器。默认选中，这里关闭。
+            Click-Setting $settings LegacyCheckbox 5 0
             Close-Settings $settings
             Close-TestViewer $window
             $window = Start-TestViewer

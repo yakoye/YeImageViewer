@@ -6,6 +6,8 @@ param(
 $ErrorActionPreference = "Stop"
 $env:YEIMAGEVIEWER_COLOR_DATA_DIR=Join-Path ([IO.Path]::GetTempPath()) ('YeColorSuite-'+[guid]::NewGuid().ToString('N'))
 Set-StrictMode -Version Latest
+# 设置窗口控件定位（不写死坐标）：Get-YeSettingsPoint / Invoke-YeSettingsClick / Wait-YeSettingsReady
+. (Join-Path $PSScriptRoot 'scripts/SettingsLocate.ps1')
 
 # Keep visible real-window regressions on the primary (small) monitor so they
 # do not interrupt work on a larger secondary display. Normal application
@@ -1869,17 +1871,18 @@ try {
     do {
         [void][YeImageViewerTestNativeV1365]::GetClientRect($settingWindow, [ref]$settingRect)
         $settingDpi = [YeImageViewerTestNativeV1365]::GetDpiForWindow($settingWindow)
-        # The drawing canvas stays a logical 620x620; the window scales itself up by
-        # DPI because the process is PerMonitorHighDPIAware and Windows does no
-        # stretching of its own. The viewer caps that scaling so the window still
-        # fits the work area, so the client is a square between 620 and the full
-        # DPI-scaled size.
-        $expectedSettingWidth = [int][Math]::Round(620 * $settingDpi / 96.0)
-        $expectedSettingHeight = $expectedSettingWidth
+        # The drawing canvas stays a logical 900x640 (SettingsPage::WIDTH/HEIGHT); the
+        # window scales itself up by DPI because the process is PerMonitorHighDPIAware
+        # and Windows does no stretching of its own. The viewer caps that scaling so the
+        # window still fits the work area, so the client keeps the 900:640 aspect and lies
+        # between 900x640 and the full DPI-scaled size.
+        $expectedSettingWidth = [int][Math]::Round(900 * $settingDpi / 96.0)
+        $expectedSettingHeight = [int][Math]::Round(640 * $settingDpi / 96.0)
         $actualSettingWidth = $settingRect.Right - $settingRect.Left
         $actualSettingHeight = $settingRect.Bottom - $settingRect.Top
-        $settingSizeMatches = ($actualSettingWidth -eq $actualSettingHeight) -and
-            ($actualSettingWidth -ge 620) -and ($actualSettingWidth -le $expectedSettingWidth)
+        $settingSizeMatches = ([Math]::Abs($actualSettingWidth * 640 - $actualSettingHeight * 900) -le 900) -and
+            ($actualSettingWidth -ge 900) -and ($actualSettingWidth -le $expectedSettingWidth) -and
+            ($actualSettingHeight -ge 640) -and ($actualSettingHeight -le $expectedSettingHeight)
         $settingLayoutReady = $settingSizeMatches -and
             [YeImageViewerTestNativeV1365]::IsWindowEnabled($settingWindow)
         if (-not $settingLayoutReady) {
@@ -1888,14 +1891,19 @@ try {
     } while (-not $settingLayoutReady -and [DateTime]::UtcNow -lt $settingLayoutDeadline)
     if (-not $settingLayoutReady) {
         $actualSettingSize = "$(($settingRect.Right - $settingRect.Left))x$(($settingRect.Bottom - $settingRect.Top))"
-        throw "Settings-layout regression failed: expected a logical 620x620 canvas (${expectedSettingWidth}x${expectedSettingHeight} physical at ${settingDpi} DPI), got $actualSettingSize."
+        throw "Settings-layout regression failed: expected a logical 900x640 canvas (up to ${expectedSettingWidth}x${expectedSettingHeight} physical at ${settingDpi} DPI), got $actualSettingSize."
     }
     $initialSettingWidth = $settingRect.Right - $settingRect.Left
     $initialSettingHeight = $settingRect.Bottom - $settingRect.Top
-    foreach ($tabStep in 1..4) {
+    # No tabs any more: Tab jumps to the next section of the one continuous page and the
+    # wheel scrolls it. Neither may change the fixed client size or disable the window.
+    # The wheel goes to the content area (x right of the 224-logical sidebar, which ignores it).
+    $settingWheelPoint = [IntPtr][int64](([int]($initialSettingHeight / 2) -shl 16) -bor [int]($initialSettingWidth * 3 / 4))
+    foreach ($tabStep in 1..9) {
         [void][YeImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0100, [UIntPtr]0x09, [IntPtr]::Zero)
         [void][YeImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0101, [UIntPtr]0x09, [IntPtr]::Zero)
         if ($tabStep -eq 2) {
+            [void][YeImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0200, [UIntPtr]0, $settingWheelPoint)
             [void][YeImageViewerTestNativeV1365]::SendMessage(
                 $settingWindow, 0x020A, [UIntPtr][uint64]4287102976, [IntPtr]::Zero)
         }
@@ -1904,10 +1912,10 @@ try {
         if (($settingRect.Right - $settingRect.Left) -ne $initialSettingWidth -or
             ($settingRect.Bottom - $settingRect.Top) -ne $initialSettingHeight -or
             -not [YeImageViewerTestNativeV1365]::IsWindowEnabled($settingWindow)) {
-            throw "Settings-layout regression failed: switching tabs changed the fixed client size or interaction state."
+            throw "Settings-layout regression failed: Tab section jumps or wheel scrolling changed the fixed client size or interaction state."
         }
     }
-    Write-Host "PASS Settings keeps a fixed logical 620x620 client area, DPI-scaled, across all tabs and scrolls Shortcuts content."
+    Write-Host "PASS Settings keeps a fixed logical 900x640 client area, DPI-scaled, across Tab section jumps and wheel scrolling."
 
     [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0112, [UIntPtr]0xF060, [IntPtr]::Zero)
     if (-not $freshProcess.WaitForExit(3000)) {
@@ -2191,21 +2199,10 @@ try {
     if ($escapeSettingWindow -eq [IntPtr]::Zero) {
         throw "Escape-shortcut regression failed: F3 did not open the Shortcuts page."
     }
-    # 坐标写在固定的 620x620 逻辑画布里，鼠标消息带的是物理客户区像素；缩放倍率按
-    # 实际客户区宽度反推，不能直接用 DPI——窗口放不下时程序会自己压低缩放。
-    $escapeSettingRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($escapeSettingWindow, [ref]$escapeSettingRect)
-    $escapeSettingWidth = $escapeSettingRect.Right - $escapeSettingRect.Left
-    if ($escapeSettingWidth -le 0) { $escapeSettingWidth = 620 }
-    # 「关闭图片」是键盘快捷键里的第 5 行（下标 4）：行 y = 330 + 4*40，x 见 SettingLayout 的
-    # SHORTCUT_CLEAR_X；再加上标签页高度 52 换算成窗口坐标。
-    $clearX = [int][Math]::Round((36 + 512 + 15) * $escapeSettingWidth / 620.0)
-    $clearY = [int][Math]::Round((52 + 330 + 4 * 40 + 20) * $escapeSettingWidth / 620.0)
-    $clearPosition = [IntPtr](($clearY -shl 16) -bor ($clearX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
-        $escapeSettingWindow, 0x0201, [UIntPtr]1, $clearPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
-        $escapeSettingWindow, 0x0202, [UIntPtr]0, $clearPosition)
+    # 「关闭图片」是键盘快捷键里的第 5 行（下标 4）。不再写死坐标：设置窗口按定位消息
+    # 把该行的 × 滚到可见并报出物理客户区坐标（scripts/SettingsLocate.ps1）。
+    Wait-YeSettingsReady $escapeSettingWindow
+    [void](Invoke-YeSettingsClick $escapeSettingWindow KeyClear 4)
     [void][YeImageViewerTestNativeV1365]::SendMessage(
         $escapeSettingWindow, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 250
@@ -2644,10 +2641,10 @@ finally {
     }
 }
 
-# 通过设置界面改「关闭图片」的快捷键。这一项在快捷键页的键盘区第 5 行（下标 4）：
-# 几何见 SettingLayout 的 SHORTCUT_KEYBOARD_ROW_Y / SHORTCUT_KEY_CELL_X / SHORTCUT_CLEAR_X。
-# 坐标写在固定的 620x620 逻辑画布里，鼠标消息带的是物理客户区像素，倍率按实际客户区
-# 宽度反推——不能直接用 DPI，窗口放不下时程序会自己压低缩放。
+# 通过设置界面改「关闭图片」的快捷键。这一项在快捷键页的键盘区第 5 行（下标 4）。
+# 不写死坐标：设置窗口响应定位消息（scripts/SettingsLocate.ps1），把键帽 / × 滚到可见
+# 并报出物理客户区坐标。调用方要先点源 SettingsLocate.ps1（本脚本开头已点源；
+# scripts/test-shortcut-recording.ps1 单独抽出这个函数时也自己点源）。
 function Set-CloseImageShortcut {
     param(
         [Parameter(Mandatory)][IntPtr]$ViewerWindow,
@@ -2666,17 +2663,9 @@ function Set-CloseImageShortcut {
     if ($settingWindow -eq [IntPtr]::Zero) {
         throw "Shortcut regression failed: F3 did not open the Shortcuts page."
     }
-    $rect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($settingWindow, [ref]$rect)
-    $width = $rect.Right - $rect.Left
-    if ($width -le 0) { $width = 620 }
-    $rowCenterY = 52 + 330 + 4 * 40 + 20
-    $targetX = if ($Assign) { 36 + 256 + 125 } else { 36 + 512 + 15 }
-    $x = [int][Math]::Round($targetX * $width / 620.0)
-    $y = [int][Math]::Round($rowCenterY * $width / 620.0)
-    $position = [IntPtr](($y -shl 16) -bor ($x -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0201, [UIntPtr]1, $position)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0202, [UIntPtr]0, $position)
+    Wait-YeSettingsReady $settingWindow
+    # 录入：点键帽进入录制；清空：点该行的 ×。
+    [void](Invoke-YeSettingsClick $settingWindow $(if ($Assign) { 'KeyCap' } else { 'KeyClear' }) 4)
     if ($Assign) {
         # GetKeyState 来自目标线程输入队列，SendMessage(KEYDOWN) 不等于真实按键。
         # 在前台发送配对输入，并明确同步已释放的修饰键，避免误录 Ctrl+Esc。
@@ -3308,30 +3297,24 @@ try {
     if ($targetSettings -eq [IntPtr]::Zero) {
         throw "Copy/move regression failed: F3 did not open the Shortcuts settings page."
     }
-    # 滚到最底部，点击路径直接输入尚不存在的 copied\01，再给两条动作绑定 C/M。
-    # 这样验的是用户可达的完整路径，而不是手写配置绕过设置控件。
-    for ($scroll = 0; $scroll -lt 30; $scroll++) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x020A,
-            [UIntPtr][uint64]4287102976, [IntPtr]::Zero)
-    }
-    Start-Sleep -Milliseconds 200
-    $targetSettingsRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($targetSettings, [ref]$targetSettingsRect)
-    $targetSettingsScale = ($targetSettingsRect.Right - $targetSettingsRect.Left) / 620.0
-    # 新动作会延长快捷键卡片。按生产布局的行数推导目标区与滚动到底的偏移，
-    # 不能一边更新目标行坐标、一边还沿用旧卡片高度1822。
-    $targetLayoutSource = Get-Content (Join-Path $repoRoot 'YeImageViewer/include/SettingLayout.h') -Raw
-    $targetKeyboardCountMatch = [regex]::Match($targetLayoutSource, 'SHORTCUT_KEYBOARD_ROW_COUNT\s*=\s*(\d+)')
-    if (-not $targetKeyboardCountMatch.Success) { throw '无法读取快捷键生产布局行数' }
-    $targetKeyboardCount = [int]$targetKeyboardCountMatch.Groups[1].Value
-    $targetRowY = 330 + $targetKeyboardCount * 40 + 16 + 36
-    $targetContentHeight = $targetRowY + 2 * 46 + 10 + 20
-    $targetScrollOffset = $targetContentHeight - (620 - 52)
+    # 点「文件」分类里复制 / 移动默认位置的路径框，直接输入尚不存在的 copied\01，
+    # 再给两条动作（快捷键第 33、34 行，下标 32、33）绑定 C/M。这样验的是用户可达的
+    # 完整路径，而不是手写配置绕过设置控件。控件位置由设置窗口的定位消息给出
+    # （scripts/SettingsLocate.ps1），它会先把控件滚到可见。
+    Wait-YeSettingsReady $targetSettings
+    # 快捷键行的「动作」从生产声明里按名字查，不手抄下标。
+    $targetSettingSource = Get-Content (Join-Path $repoRoot 'YeImageViewer/include/Setting.h') -Raw
+    $targetShortcutRows = @([regex]::Matches($targetSettingSource,
+        'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object { $_.Groups[1].Value })
+    $targetBindingRows = @([Array]::IndexOf($targetShortcutRows, 'CopyToTarget'),
+        [Array]::IndexOf($targetShortcutRows, 'MoveToTarget'))
+    if ($targetBindingRows -contains -1) { throw '无法在 Setting.h 里找到复制 / 移动到目标的快捷键行' }
     for ($operation = 0; $operation -lt 2; $operation++) {
-        $targetPathX = [int][Math]::Round(320 * $targetSettingsScale)
-        $targetPathY = [int][Math]::Round((52 + $targetRowY + 23 + $operation * 46 -
-            $targetScrollOffset) * $targetSettingsScale)
-        $targetPathPosition = [IntPtr](($targetPathY -shl 16) -bor $targetPathX)
+        # 路径框点下去会弹模态输入框，SendMessage 会卡在里面，所以定位后用 PostMessage 点。
+        $targetPathPoint = Get-YeSettingsPoint $targetSettings TargetPath $operation
+        $targetPathPosition = [IntPtr](([int64]$targetPathPoint.Y -shl 16) -bor $targetPathPoint.X)
+        [void][YeImageViewerTestNativeV1365]::PostMessage($targetSettings, 0x0200,
+            [UIntPtr]::Zero, $targetPathPosition)
         [void][YeImageViewerTestNativeV1365]::PostMessage($targetSettings, 0x0201,
             [UIntPtr]1, $targetPathPosition)
         [void][YeImageViewerTestNativeV1365]::PostMessage($targetSettings, 0x0202,
@@ -3358,14 +3341,7 @@ try {
             [UIntPtr]1, [IntPtr]::Zero)
         Start-Sleep -Milliseconds 200
 
-        $bindingX = [int][Math]::Round(417 * $targetSettingsScale)
-        $bindingY = [int][Math]::Round((52 + 330 + (32 + $operation) * 40 + 20 -
-            $targetScrollOffset) * $targetSettingsScale)
-        $bindingPosition = [IntPtr](($bindingY -shl 16) -bor $bindingX)
-        [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0201,
-            [UIntPtr]1, $bindingPosition)
-        [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0202,
-            [UIntPtr]::Zero, $bindingPosition)
+        [void](Invoke-YeSettingsClick $targetSettings KeyCap $targetBindingRows[$operation])
         $bindingKey = if ($operation -eq 0) { 0x43 } else { 0x4D }
         [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0100,
             [UIntPtr]$bindingKey, [IntPtr]::Zero)
@@ -3667,35 +3643,14 @@ try {
     if ($deleteSettings -eq [IntPtr]::Zero) {
         throw "File-operation regression failed: F1 did not open General settings."
     }
-    $settingsRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($deleteSettings, [ref]$settingsRect)
-    $settingsWidth = $settingsRect.Right - $settingsRect.Left
-    if ($settingsWidth -le 0) { $settingsWidth = 620 }
-    # GENERAL_CHECK_BOXES[2]：逻辑中心 (169, 106)，再加 52 高的标签栏。
-    $deleteToggleX = [int][Math]::Round(169 * $settingsWidth / 620.0)
-    $deleteToggleY = [int][Math]::Round((52 + 106) * $settingsWidth / 620.0)
-    $deleteTogglePosition = [IntPtr](($deleteToggleY -shl 16) -bor
-        ($deleteToggleX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings, 0x0201,
-        [UIntPtr]1, $deleteTogglePosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings, 0x0202,
-        [UIntPtr]0, $deleteTogglePosition)
-    # Toast 的背景基线不能含切图时会改变文件名的全屏信息条；在此独立关闭该条。
-    for ($step=0; $step -lt 5; $step++) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings,0x020A,
-            [UIntPtr]4287102976,[IntPtr]::Zero)
-    }
-    $infoOffX=[int][Math]::Round(277*$settingsWidth/620.0)
-    $infoOffY=[int][Math]::Round(455*$settingsWidth/620.0)
-    $infoOffPosition=[IntPtr](($infoOffY -shl 16) -bor ($infoOffX -band 65535))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings,0x0201,[UIntPtr]1,$infoOffPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings,0x0202,[UIntPtr]0,$infoOffPosition)
-    # 普通窗口＋不透明背景隔离桌面合成变化；提示本身仍通过屏幕像素验证。
-    $normalX=[int][Math]::Round(244*$settingsWidth/620.0)
-    $normalY=[int][Math]::Round(503*$settingsWidth/620.0)
-    $normalPosition=[IntPtr](($normalY -shl 16) -bor ($normalX -band 65535))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings,0x0201,[UIntPtr]1,$normalPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings,0x0202,[UIntPtr]0,$normalPosition)
+    # 控件位置由设置窗口的定位消息给出（scripts/SettingsLocate.ps1）。
+    Wait-YeSettingsReady $deleteSettings
+    # 旧复选框 2「删除前提示」，现在是「常规」里的开关：要的是关。
+    [void](Invoke-YeSettingsClick $deleteSettings LegacyCheckbox 2 0)
+    # Toast 的背景基线不能含切图时会改变文件名的全屏信息条；在此独立关闭该条（旧第 11 行，现为开关）。
+    [void](Invoke-YeSettingsClick $deleteSettings LegacyRadio 11 0)
+    # 普通窗口＋不透明背景隔离桌面合成变化；提示本身仍通过屏幕像素验证（旧第 12 行选项 0 = 普通窗口）。
+    [void](Invoke-YeSettingsClick $deleteSettings LegacyRadio 12 0)
     [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings, 0x0010,
         [UIntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 500
@@ -4031,17 +3986,8 @@ try {
         throw "Language regression failed: the Settings window did not close."
     }
 
-    # 语言单选是「显示」卡片里的第 3 行（下标 2），逻辑坐标按 SettingLayout 推：
-    #   GENERAL_CHECK_BOTTOM    = 54 + 2*36 + 32   = 158
-    #   GENERAL_BEHAVIOR_CARD.h = 158 + 4 - 20     = 142
-    #   GENERAL_DISPLAY_CARD_Y  = 20 + 142 + 16    = 178
-    #   GENERAL_RADIO_FIRST_Y   = 178 + 38         = 216
-    #   行 y（下标 2）          = 216 + 2*48        = 312
-    # 选项区从行左边 +138（labelWidth）起、宽 544-138=406，三个选项各 135 宽
-    # （见 Setting.h 的 handleGeneralTab）。窗口坐标还要加 52 的标签页高度。
-    $languageOptionY = 52 + 312 + 5 + 14
-    $languageOptionX = @(0, 1, 2 | ForEach-Object { 38 + 138 + $_ * 135 + 67 })
-
+    # 语言是旧「显示与交互」的第 3 行（下标 2），主题是第 2 行（下标 1）；现在都在「常规」分类里。
+    # 不写死坐标：设置窗口按定位消息报出该选项的物理客户区坐标（scripts/SettingsLocate.ps1）。
     $languageExpectations = @(
         @{ Index = 0; Name = "简体中文"; Title = "设置" },
         @{ Index = 1; Name = "English"; Title = "Settings" },
@@ -4051,17 +3997,8 @@ try {
     $languageSettings = Open-LanguageSettings
     try {
         foreach ($expectation in $languageExpectations) {
-            # 逻辑画布固定 620 宽，倍率按实际客户区宽度反推（窗口放不下时程序会压低缩放）
-            $settingRect = New-Object YeImageViewerTestNativeV1365+RECT
-            [void][YeImageViewerTestNativeV1365]::GetClientRect($languageSettings, [ref]$settingRect)
-            $settingWidth = $settingRect.Right - $settingRect.Left
-            if ($settingWidth -le 0) { $settingWidth = 620 }
-
-            $clickX = [int][Math]::Round($languageOptionX[$expectation.Index] * $settingWidth / 620.0)
-            $clickY = [int][Math]::Round($languageOptionY * $settingWidth / 620.0)
-            $position = [IntPtr](($clickY -shl 16) -bor ($clickX -band 0xFFFF))
-            [void][YeImageViewerTestNativeV1365]::SendMessage($languageSettings, 0x0201, [UIntPtr]1, $position)
-            [void][YeImageViewerTestNativeV1365]::SendMessage($languageSettings, 0x0202, [UIntPtr]0, $position)
+            Wait-YeSettingsReady $languageSettings
+            [void](Invoke-YeSettingsClick $languageSettings LegacyRadio 2 $expectation.Index)
             Start-Sleep -Milliseconds 400
 
             Close-LanguageSettings $languageSettings
@@ -4088,8 +4025,7 @@ try {
     # ---- 主题：跟随系统 / 浅色 / 深色 ----
     # 主题是「界面主题」里唯一能在窗口外部验的部分：切过去之后程序会给主窗口设
     # DWMWA_USE_IMMERSIVE_DARK_MODE(20)，读回来就知道到底切没切。
-    # 行是「显示」卡片的第 2 行（下标 1）：y = 216 + 1*48 = 264，三个选项，x 同语言那一行。
-    $themeOptionY = 52 + 264 + 5 + 14
+    # 主题是旧「显示与交互」的第 2 行（下标 1），三个选项；位置由定位消息给出。
     $systemUsesLightTheme = 1
     try {
         $systemUsesLightTheme = (Get-ItemProperty -Path `
@@ -4110,16 +4046,8 @@ try {
     $themeSettings = Open-LanguageSettings
     try {
         foreach ($expectation in $themeExpectations) {
-            $settingRect = New-Object YeImageViewerTestNativeV1365+RECT
-            [void][YeImageViewerTestNativeV1365]::GetClientRect($themeSettings, [ref]$settingRect)
-            $settingWidth = $settingRect.Right - $settingRect.Left
-            if ($settingWidth -le 0) { $settingWidth = 620 }
-
-            $clickX = [int][Math]::Round($languageOptionX[$expectation.Index] * $settingWidth / 620.0)
-            $clickY = [int][Math]::Round($themeOptionY * $settingWidth / 620.0)
-            $position = [IntPtr](($clickY -shl 16) -bor ($clickX -band 0xFFFF))
-            [void][YeImageViewerTestNativeV1365]::SendMessage($themeSettings, 0x0201, [UIntPtr]1, $position)
-            [void][YeImageViewerTestNativeV1365]::SendMessage($themeSettings, 0x0202, [UIntPtr]0, $position)
+            Wait-YeSettingsReady $themeSettings
+            [void](Invoke-YeSettingsClick $themeSettings LegacyRadio 1 $expectation.Index)
 
             # 主题是异步落到主窗口上的（isNeedUpdateTheme 由绘制循环消费），轮询等它生效
             $themeDeadline = [DateTime]::UtcNow.AddSeconds(6)
@@ -4442,10 +4370,10 @@ Write-Host ("PASS all $($extremeOpsSteps.Count) common operations survive on " +
 Write-Host "Checking the donation QR codes still scan at their on-screen size..."
 
 $donateQrSizeMatch = [regex]::Match(
-    (Get-Content -LiteralPath (Join-Path $repoRoot "YeImageViewer/include/SettingLayout.h") -Raw),
-    'ABOUT_DONATE_QR_SIZE\s*=\s*(\d+)')
+    (Get-Content -LiteralPath (Join-Path $repoRoot "YeImageViewer/include/SettingsPage.h") -Raw),
+    'DONATE_QR\s*=\s*(\d+)')
 if (-not $donateQrSizeMatch.Success) {
-    throw "Donation QR check failed: SettingLayout.h no longer declares ABOUT_DONATE_QR_SIZE."
+    throw "Donation QR check failed: SettingsPage.h no longer declares DONATE_QR."
 }
 $donateDisplaySize = [int]$donateQrSizeMatch.Groups[1].Value
 
@@ -4567,7 +4495,7 @@ foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
             throw ("Donation QR check failed: $donateName has $donateModuleCount modules, so at " +
                 "$donateDisplaySize logical pixels each module is only " +
                 ("{0:N1}" -f $donateOnScreen) + " pixels wide - the edges blur into grey and " +
-                "scanners stop reading it. Either enlarge ABOUT_DONATE_QR_SIZE or use a " +
+                "scanners stop reading it. Either enlarge SettingsPage::DONATE_QR or use a" +
                 "lower-density code.")
         }
 

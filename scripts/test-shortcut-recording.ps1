@@ -2,6 +2,7 @@
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 . (Join-Path $PSScriptRoot 'Wait-DesktopTestSlot.ps1')
+. (Join-Path $PSScriptRoot 'SettingsLocate.ps1')   # Set-CloseImageShortcut 用它定位键帽 / ×
 Wait-YeViewerDesktopTestSlot
 $runner=Join-Path $repo 'runTests.ps1'
 $text=[IO.File]::ReadAllText($runner)
