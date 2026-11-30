@@ -286,25 +286,25 @@ try {
     $embeddedIconBitmap = $embeddedIcon.ToBitmap()
     try {
         $visibleIconPixels = 0
-        $warmIconPixels = 0
+        $purpleIconPixels = 0
         $magentaIconPixels = 0
         for ($iconY = 0; $iconY -lt $embeddedIconBitmap.Height; $iconY++) {
             for ($iconX = 0; $iconX -lt $embeddedIconBitmap.Width; $iconX++) {
                 $iconPixel = $embeddedIconBitmap.GetPixel($iconX, $iconY)
                 if ($iconPixel.A -gt 16) {
                     $visibleIconPixels++
-                    if ($iconPixel.R -gt 180 -and $iconPixel.G -gt 90 -and $iconPixel.B -lt 120) {
-                        $warmIconPixels++
+                    # 花棒 logo（2026-11-30 第二版，按花棒真实花色）：深紫的眼睛和玫粉的外圈，两种都得有
+                    if ($iconPixel.B -gt 110 -and $iconPixel.R -lt 170 -and $iconPixel.G -lt 90) {
+                        $purpleIconPixels++
                     }
-                    # 花棒 logo（2026-11-30）：左边品红、右边橙黄，两种都得有
                     if ($iconPixel.R -gt 170 -and $iconPixel.B -gt 50 -and $iconPixel.G -lt 110) {
                         $magentaIconPixels++
                     }
                 }
             }
         }
-        if ($visibleIconPixels -lt 100 -or $warmIconPixels -lt 15 -or $magentaIconPixels -lt 15) {
-            throw "Viewer embedded icon does not contain the expected transparent Huabang logo (magenta and orange)."
+        if ($visibleIconPixels -lt 100 -or $purpleIconPixels -lt 15 -or $magentaIconPixels -lt 15) {
+            throw "Viewer embedded icon does not contain the expected transparent Huabang logo (deep purple and rose pink)."
         }
     }
     finally {
@@ -354,13 +354,13 @@ if ($actualJaggedHash -ne $expectedJaggedHash) {
     throw "Jagged-image regression fixture hash mismatch: expected $expectedJaggedHash, got $actualJaggedHash."
 }
 
-$expectedAppIconPreviewHash = "92421D911000849C12DDAF796B1FDA400863E610D7B6149D28D78A97DE0A6ED1"
+$expectedAppIconPreviewHash = "5EFE00A3DDB9B05DA8023080548DC09508CCA0CD1000220E74EA09E629C3755E"
 $actualAppIconPreviewHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $appIconPreview).Hash
 if ($actualAppIconPreviewHash -ne $expectedAppIconPreviewHash) {
     throw "Application icon preview hash mismatch: expected $expectedAppIconPreviewHash, got $actualAppIconPreviewHash."
 }
 
-$expectedAppIconHash = "5C3DC01A12A077726B3173AAA854D38418E8A97DBCCF068F98C555924E2255A6"
+$expectedAppIconHash = "3A4CC1AE82513CEE14571EC790DE884DD72A7AA7B686CF6902BCE54F04C3A36D"
 foreach ($appIcon in $appIcons) {
     $actualAppIconHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $appIcon).Hash
     if ($actualAppIconHash -ne $expectedAppIconHash) {

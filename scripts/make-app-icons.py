@@ -1,5 +1,9 @@
 """从 huabang-icon.png（维护者做的 logo 原图）生成程序图标和仓库里的几张品牌图。
 
+logo 第二版（2026-11-30，按花棒真实花色的淡紫→紫→玫粉）原稿是白底的（docs/brand/huabang-logo-white-original.webp），
+huabang-icon.png 由 scripts/cutout-white-logo.py 从它抠出来（按「前景色与白色的混合」逐像素反解，边缘不留白边、细缝不留白线）。
+以后若有透明底的原稿，直接覆盖 huabang-icon.png 再跑本脚本即可。
+
     python scripts/make-app-icons.py
 
 产出（覆盖写）：
@@ -97,10 +101,10 @@ def social_preview(logo):
         t = y / h
         for x in range(0, w, 4):
             s = (x / w + t) / 2
-            col = (int(28 + 40 * s), int(18 + 6 * s), int(44 - 10 * s))
+            col = (int(30 + 26 * s), int(16 + 8 * s), int(48 + 14 * s))  # 深紫底，衬花棒的淡紫和玫粉
             draw.rectangle([x, y, x + 3, y], fill=col)
     glow = Image.new('RGBA', (w, h), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).ellipse([40, 60, 560, 580], fill=(255, 80, 120, 70))
+    ImageDraw.Draw(glow).ellipse([40, 60, 560, 580], fill=(200, 90, 200, 70))
     bg = Image.alpha_composite(bg.convert('RGBA'), glow.filter(ImageFilter.GaussianBlur(90)))
     bg.alpha_composite(scaled(logo, 420), (70, 110))
     draw = ImageDraw.Draw(bg)
@@ -108,9 +112,9 @@ def social_preview(logo):
     zh = font(['msyhbd.ttc', 'msyh.ttc'], 46)
     en = font(['segoeui.ttf', 'msyh.ttc'], 32)
     draw.text((540, 200), 'Huabang', font=title, fill=(255, 255, 255))
-    draw.text((540, 300), 'ImageViewer', font=title, fill=(255, 196, 120))
-    draw.text((544, 432), '简约且飞快的看图软件', font=zh, fill=(255, 235, 240))
-    draw.text((546, 500), 'A minimalist and lightning-fast image viewer', font=en, fill=(230, 205, 215))
+    draw.text((540, 300), 'ImageViewer', font=title, fill=(236, 156, 214))
+    draw.text((544, 432), '简约且飞快的看图软件', font=zh, fill=(246, 236, 250))
+    draw.text((546, 500), 'A minimalist and lightning-fast image viewer', font=en, fill=(214, 200, 228))
     bg.convert('RGB').save(os.path.join(ROOT, 'SocialPreview.png'), optimize=True)
 
 
