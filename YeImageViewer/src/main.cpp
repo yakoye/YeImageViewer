@@ -76,8 +76,8 @@
 */
 
 std::wstring_view appName = L"YeImageViewer";
-std::wstring_view appVersion = L"v1.40.0";
-constinit int appVersionCode = 14000; // 主版本*10000 + 次版本*100 + 修订版本
+std::wstring_view appVersion = L"v1.41.0";
+constinit int appVersionCode = 14100; // 主版本*10000 + 次版本*100 + 修订版本
 
 std::wstring_view RepositoryLink = L"https://github.com/yakoye/YeImageViewer";
 
