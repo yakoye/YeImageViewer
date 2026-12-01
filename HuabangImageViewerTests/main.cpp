@@ -2314,6 +2314,13 @@ void expectSettingsPage() {
         spy &= activeSection(layout, target) == static_cast<Section>(s) || target == maxScroll(layout);
     }
     passOrFail("clicking a section scrolls to a position where that section is highlighted", spy);
+    bool titleAtTop = true;
+    for (int s = 0; s < SECTION_COUNT; ++s) {
+        const int target = scrollTargetFor(layout, static_cast<Section>(s));
+        if (target != maxScroll(layout)) titleAtTop &= layout.sectionTop[s] - target == JUMP_TOP;
+    }
+    // 维护者 2026-12-01：点左栏后标题上面空了一行（停在 28 处），要求标题顶到最上面
+    passOrFail("clicking a section puts its title at the top of the view with no blank line above", titleAtTop && JUMP_TOP <= 8);
     passOrFail("at the very bottom the last section is highlighted", activeSection(layout, maxScroll(layout)) == Section::About);
     bool spyMonotonic = true;
     for (int y = 0, last = 0; y <= maxScroll(layout); y += 37) {

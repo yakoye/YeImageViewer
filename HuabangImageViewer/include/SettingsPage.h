@@ -22,7 +22,8 @@ namespace SettingsPage {
     inline constexpr int ROW_PAD = 16;             // 卡片内左右边距
     inline constexpr int ROW_H = 56, STACK_H = 92, KEY_ROW_H = 44, HEADER_H = 56;
     inline constexpr int CONTROL_H = 32, SEG_INLINE_W = 360;
-    inline constexpr int SPY_OFFSET = PAD_TOP + 12; // 分类标题到了视口顶部这么近就算进入该分类（点左栏后标题停在 PAD_TOP 处，必须算进入）
+    inline constexpr int JUMP_TOP = 8;             // 点左栏分类后标题离视口顶边的距离（维护者 2026-12-01：标题要顶到最上面，不要先空一行）
+    inline constexpr int SPY_OFFSET = PAD_TOP + 12; // 分类标题到了视口顶部这么近就算进入该分类（点左栏后标题停在 JUMP_TOP 处，必须算进入）
     inline constexpr int WHEEL_STEP = 72;          // 一格滚轮的滚动量
     inline constexpr int SCROLLBAR_W = 8, SCROLLBAR_MARGIN = 6;
 
@@ -221,9 +222,9 @@ namespace SettingsPage {
         return static_cast<Section>(active);
     }
 
-    // 点左栏分类：让标题停在视口顶部下方 PAD_TOP 处（和页面最顶上第一个分类一样的留白）。
+    // 点左栏分类：让标题顶到视口最上面（只留 JUMP_TOP）。原来停在 PAD_TOP（28）处，看着像标题上面空了一行。
     inline int scrollTargetFor(const Layout& layout, Section section) {
-        return clampScroll(layout, layout.sectionTop[static_cast<int>(section)] - PAD_TOP);
+        return clampScroll(layout, layout.sectionTop[static_cast<int>(section)] - JUMP_TOP);
     }
 
     // 让页面上一块区域完整可见所需的滚动量（已可见则不动）。
