@@ -267,7 +267,9 @@ class ScreenColorWindow {
                 boldFont=CreateFontW(-s(12),0,0,0,face.weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,face.face);}
             fontDensity=density;fontChinese=chinese;
         }
-        SendMessageW(window,WM_SETREDRAW,FALSE,0);
+        // 只对已显示的窗口暂停重画：WM_SETREDRAW TRUE 会顺手置上 WS_VISIBLE，隐藏的窗口（离屏自检、还没弹出时）会被它「显示」出来
+        const bool pauseRedraw=IsWindowVisible(window)!=FALSE;
+        if(pauseRedraw)SendMessageW(window,WM_SETREDRAW,FALSE,0);
         const auto place=[&](int id,PickerCore::Rect box,bool show=true){const auto r=rect(box);const HWND child=GetDlgItem(window,id);
             MoveWindow(child,r.left,r.top,r.right-r.left,r.bottom-r.top,FALSE);ShowWindow(child,show?SW_SHOW:SW_HIDE);
             if(rebuildFonts)SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);};
@@ -286,7 +288,7 @@ class ScreenColorWindow {
         place(ColorTab,{ColorWorkbenchPanel::NAV_WIDTH+16,12,90,32},colorPage&&geometry.narrow);place(ValueTab,{ColorWorkbenchPanel::NAV_WIDTH+114,12,90,32},colorPage&&geometry.narrow);
         library.layout(ColorPanel::WINDOW_WIDTH,ColorPanel::WINDOW_HEIGHT,density,font);
         if(previous)DeleteObject(previous);
-        SendMessageW(window,WM_SETREDRAW,TRUE,0);
+        if(pauseRedraw)SendMessageW(window,WM_SETREDRAW,TRUE,0);
         RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
     }
     void scrollTo(int value){scroll=value;position();}

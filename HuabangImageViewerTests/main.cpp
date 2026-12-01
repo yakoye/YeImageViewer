@@ -31,6 +31,7 @@
 #include "LoadingBadge.h"
 #include "LivePhotoBadge.h"
 #include "FullscreenInfoBar.h"
+#include "InfoPanelWindow.h"
 #include "FileTargetConfig.h"
 #include "OperationToast.h"
 #include "MotionTiming.h"
@@ -3059,6 +3060,125 @@ void expectFullscreenInfoBar() {
         FullscreenInfoBar::badgeTopOffset(true, 192) == 64);
 }
 
+// 图片信息浮动面板（维护者 2026-12-01，参考 QuickView）：整行点复制、文件名行复制完整路径、标题右边复制全部、
+// 标题栏可拖、位置记住且总能抓回来。
+static ImageInfoPresentation::Model sampleInfoModel(uint32_t language) {
+    return ImageInfoPresentation::build(
+        "路径: D:\\照片\\2026\\IMG_0001.JPG\n大小: 3.2 MB\n分辨率: 4000x3000\n型号: Canon EOS R5\n光圈值: f/2.8\n"
+        "Xmp.xmpMM.InstanceID: xmp.iid:7f3c2a90-1b2c-4d5e-8f90-0a1b2c3d4e5f",
+        language, "RGB · 24bpp", "sRGB", 92);
+}
+static InfoPanelLayout::Content sampleInfoContent(uint32_t language, bool withHistogram) {
+    ImageHistogram::Bins bins;
+    for (int i = 0; i < 256; ++i) { bins.red[i] = i; bins.green[i] = 255 - i; bins.blue[i] = (i * 7) % 200; bins.luma[i] = 128 + (i % 50); }
+    bins.sampled = 1000;
+    auto model = sampleInfoModel(language);
+    model.fileDate = "2026-12-01 10:20:30";
+    return InfoPanelLayout::fromModel(model, language, L"D:\\照片\\2026\\IMG_0001.JPG", withHistogram ? &bins : nullptr);
+}
+
+void expectInfoPanel() {
+    using namespace InfoPanelLayout;
+    const auto content = sampleInfoContent(0, true);
+    passOrFail("info panel: sections are basic, histogram, photo metadata in that order",
+        content.sections.size() == 3 && content.sections[0].title == L"基本信息" &&
+        content.sections[1].histogram && content.sections[1].entries.empty() && content.sections[2].title == L"照片信息");
+    const auto& basic = content.sections[0].entries;
+    const auto name = std::ranges::find_if(basic, [](const Entry& e) { return e.label == L"文件名"; });
+    passOrFail("info panel: the file-name row shows the name but copies the full path",
+        name != basic.end() && name->value == L"IMG_0001.JPG" && copyTextOf(*name) == L"D:\\照片\\2026\\IMG_0001.JPG");
+    const auto size = std::ranges::find_if(basic, [](const Entry& e) { return e.label == L"文件大小"; });
+    passOrFail("info panel: an ordinary row copies its own value",
+        size != basic.end() && copyTextOf(*size) == L"3.2 MB");
+    passOrFail("info panel: the modified time is listed with the basics",
+        std::ranges::any_of(basic, [](const Entry& e) { return e.label == L"修改时间" && e.value == L"2026-12-01 10:20:30"; }));
+    const auto all = copyAllText(content);
+    passOrFail("info panel: copy-all lists every row as label: value and skips the histogram",
+        all.find(L"文件名: IMG_0001.JPG\r\n") != std::wstring::npos && all.find(L"相机: Canon EOS R5\r\n") != std::wstring::npos &&
+        all.find(L"直方图") == std::wstring::npos && all.find(L"\r\n\r\n") != std::wstring::npos);
+    passOrFail("info panel: English and Traditional Chinese labels follow the UI language",
+        sampleInfoContent(1, false).sections[0].title == L"Basic" && sampleInfoContent(2, false).title == L"影像資訊" &&
+        sampleInfoContent(1, false).sections.size() == 2);
+
+    // 布局与命中
+    std::vector<int> heights;
+    for (const auto& s : content.sections) for (std::size_t i = 0; i < s.entries.size(); ++i) heights.push_back(30);
+    const auto items = stack(content, heights, 96);
+    const int w = scaled(WIDTH, 96), h = 400;
+    bool ordered = true;
+    for (std::size_t i = 1; i < items.size(); ++i) ordered = ordered && items[i].y >= items[i - 1].y + items[i - 1].height;
+    passOrFail("info panel: stacked items never overlap", ordered && contentHeight(items, 96) > items.back().y);
+    const RECT close = closeButton(w, 96), copy = copyAllButton(w, 96);
+    passOrFail("info panel: copy-all sits just left of close, both inside the title bar",
+        copy.right <= close.left && close.right <= w && close.top >= 0 && close.bottom <= HEADER && copy.top == close.top);
+    passOrFail("info panel: the title bar drags, its buttons do not",
+        hitTest(items, w, h, 96, 0, 30, 20).kind == Hit::Kind::Caption &&
+        hitTest(items, w, h, 96, 0, (close.left + close.right) / 2, 20).kind == Hit::Kind::Close &&
+        hitTest(items, w, h, 96, 0, (copy.left + copy.right) / 2, 20).kind == Hit::Kind::CopyAll);
+    const auto firstRow = std::ranges::find_if(items, [](const Item& i) { return i.kind == Item::Kind::Row; });
+    const int rowY = HEADER + firstRow->y + firstRow->height / 2;
+    const auto hit = hitTest(items, w, h, 96, 0, w / 2, rowY);
+    passOrFail("info panel: clicking anywhere across a row hits that row (label side too)",
+        hit.kind == Hit::Kind::Row && hit.item == static_cast<int>(firstRow - items.begin()) &&
+        hitTest(items, w, h, 96, 0, PADDING + 4, rowY).kind == Hit::Kind::Row);
+    const auto histogramItem = std::ranges::find_if(items, [](const Item& i) { return i.kind == Item::Kind::Histogram; });
+    passOrFail("info panel: section titles and the histogram are not clickable rows",
+        hitTest(items, w, h, 96, 0, w / 2, HEADER + items[0].y + 2).kind == Hit::Kind::None &&
+        histogramItem != items.end() && hitTest(items, w, h, 96, 0, w / 2, HEADER + histogramItem->y + 10).kind == Hit::Kind::None);
+    const auto scrolled = hitTest(items, w, h, 96, firstRow->height, w / 2, rowY);
+    passOrFail("info panel: scrolling shifts which row is under the cursor",
+        scrolled.kind == Hit::Kind::Row && scrolled.item != hit.item);
+    passOrFail("info panel: scroll stays within content",
+        clampScroll(-5, 500, 300) == 0 && clampScroll(900, 500, 300) == 200 && clampScroll(50, 200, 300) == 0);
+
+    // 位置：可以挂在屏幕边上，但标题栏总能抓到
+    const RECT work{ 0, 0, 1920, 1040 };
+    const RECT inside = clampToWorkArea({ 100, 100, 440, 600 }, work, 96);
+    const RECT farRight = clampToWorkArea({ 5000, 100, 5340, 600 }, work, 96);
+    const RECT farLeft = clampToWorkArea({ -5000, -300, -4660, 200 }, work, 96);
+    const RECT low = clampToWorkArea({ 100, 2000, 440, 2500 }, work, 96);
+    passOrFail("info panel: a position on screen is kept as is", inside.left == 100 && inside.top == 100);
+    passOrFail("info panel: off-screen positions come back with the title bar grabbable",
+        farRight.left == 1920 - MIN_VISIBLE && farLeft.right == MIN_VISIBLE && farLeft.top == 0 &&
+        low.top == 1040 - HEADER && farRight.right - farRight.left == 340 && low.bottom - low.top == 500);
+    passOrFail("info panel: saved positions parse strictly",
+        parsePosition("120,-40").has_value() && parsePosition("120,-40")->x == 120 && parsePosition("120,-40")->y == -40 &&
+        !parsePosition("12").has_value() && !parsePosition("a,b").has_value() && !parsePosition("1,2x").has_value() &&
+        !parsePosition("999999,0").has_value());
+    {
+        const auto file = std::filesystem::temp_directory_path() / L"huabang-info-panel-config.db";
+        std::filesystem::remove(file);
+        ConfigFile::writeLines(file.wstring(), { "reader.pair.abc=1", "Name0=Paint" });
+        const bool saved = savePosition(file.wstring(), { 640, 220 }) && savePosition(file.wstring(), { 700, 230 });
+        const auto lines = ConfigFile::readLines(file.wstring());
+        const auto loaded = loadPosition(file.wstring());
+        passOrFail("info panel: the position is saved once, other modules' lines survive",
+            saved && loaded && loaded->x == 700 && loaded->y == 230 &&
+            std::ranges::count_if(lines, [](const std::string& l) { return l.starts_with("infoPanel.pos="); }) == 1 &&
+            std::ranges::find(lines, std::string("reader.pair.abc=1")) != lines.end() &&
+            std::ranges::find(lines, std::string("Name0=Paint")) != lines.end());
+        std::filesystem::remove(file);
+    }
+    passOrFail("info panel: the copy toast shortens long values",
+        toastText(L"已复制：", L"short") == L"已复制：short" &&
+        toastText(L"已复制：", std::wstring(60, L'a')).size() == 4 + 28 + 1);
+
+    // 离屏渲染：底色不透明、按主题、文字真的画上了
+    InfoPanelWindow panel;
+    for (const bool dark : { false, true }) {
+        const auto image = panel.renderOffscreen(content, dark, 96);
+        const auto& theme = SettingsTheme::get(dark);
+        const auto at = [&](int x, int y) { const auto p = image.at<cv::Vec4b>(y, x); return 0xFF000000u | (uint32_t(p[2]) << 16) | (uint32_t(p[1]) << 8) | p[0]; };
+        int textPixels = 0;
+        for (int y = HEADER; y < image.rows; ++y)
+            for (int x = PADDING + LABEL + GAP; x < image.cols - PADDING; ++x)
+                if (ContrastRatio::between(at(x, y), theme.card) > 3.0) ++textPixels;
+        passOrFail(std::string("info panel renders opaque on the ") + (dark ? "dark" : "light") + " card with readable text",
+            !image.empty() && image.cols == WIDTH && at(image.cols / 2, HEADER + 3) == theme.card && textPixels > 500 &&
+            ContrastRatio::between(theme.text, theme.card) >= 4.5 && ContrastRatio::between(theme.textMuted, theme.card) >= 4.5);
+    }
+}
+
 void expectWheelInput() {
     for(uint32_t flags:{WheelInput::ALT_FLAG,WheelInput::ALT_FLAG|WheelInput::CONTROL_FLAG,
         WheelInput::ALT_FLAG|WheelInput::SHIFT_FLAG,WheelInput::ALT_FLAG|WheelInput::CONTROL_FLAG|WheelInput::SHIFT_FLAG}) {
@@ -5252,6 +5372,17 @@ int main(int argc, char* argv[]) {
         if(!std::filesystem::exists(target))ImageExport::writeNew(target,makeVisibilityPsd());
         return 0;
     }
+    if(argc==3&&std::string_view(argv[1])=="--info-panel-render") {
+        // 浅/深色 × 三语 × 两种 DPI 渲染面板，给人眼核对（docs/规范/统一界面设计.md 第一批第 2 项）
+        InfoPanelWindow panel;std::vector<uchar> png;
+        for(const uint32_t language:{0u,1u,2u})for(const bool dark:{false,true})for(const int dpi:{96,144}){
+            const auto image=panel.renderOffscreen(sampleInfoContent(language,true),dark,dpi,language);
+            cv::imencode(".png",image,png);
+            const auto name=std::format("info-panel-{}-{}-{}.png",language==0?"zh":language==1?"en":"tw",dark?"dark":"light",dpi);
+            std::ofstream(std::filesystem::path(argv[2])/name,std::ios::binary).write(reinterpret_cast<const char*>(png.data()),png.size());
+        }
+        return 0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--picker-core-selftest") {
         expectPickerCore();std::cout<<passedTests<<" passed, "<<failedTests<<" failed\n";return failedTests?2:0;
     }
@@ -5360,6 +5491,7 @@ int main(int argc, char* argv[]) {
     expectFileTargetConfig();
     expectOperationToast();
     expectFullscreenInfoBar();
+    expectInfoPanel();
     expectWheelInput();
     expectShortcutConfig();
     expectLivePhotoOptions();

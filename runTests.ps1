@@ -61,6 +61,16 @@ $appIcons = @(
 )
 $appIconPreview = Join-Path $repoRoot "ico.png"
 
+# 快捷键行在设置界面上的序号（KeyCap / KeyClear 的 Index），从 Setting.h 按动作名查，不手抄。
+# 曾写死「关闭图片 = 下标 4」，插入「复制文件」一行后它变成 5，测试点到了「打印图片」上。
+function Get-HuabangShortcutRow([string]$Action) {
+    $source = Get-Content (Join-Path $repoRoot 'HuabangImageViewer/include/Setting.h') -Raw
+    $rows = @([regex]::Matches($source, 'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object { $_.Groups[1].Value })
+    $row = [Array]::IndexOf($rows, $Action)
+    if ($row -lt 0) { throw "Setting.h 里找不到快捷键动作 $Action" }
+    return $row
+}
+
 if (-not $SkipBuild) {
     $shell = Join-Path $PSHOME "pwsh.exe"
     if (-not (Test-Path -LiteralPath $shell)) {
@@ -2200,10 +2210,10 @@ try {
     if ($escapeSettingWindow -eq [IntPtr]::Zero) {
         throw "Escape-shortcut regression failed: F3 did not open the Shortcuts page."
     }
-    # 「关闭图片」是键盘快捷键里的第 5 行（下标 4）。不再写死坐标：设置窗口按定位消息
+    # 「关闭图片」那一行的序号从 Setting.h 查（Get-HuabangShortcutRow）。不再写死坐标：设置窗口按定位消息
     # 把该行的 × 滚到可见并报出物理客户区坐标（scripts/SettingsLocate.ps1）。
     Wait-HuabangSettingsReady $escapeSettingWindow
-    [void](Invoke-HuabangSettingsClick $escapeSettingWindow KeyClear 4)
+    [void](Invoke-HuabangSettingsClick $escapeSettingWindow KeyClear (Get-HuabangShortcutRow 'CloseImage'))
     [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         $escapeSettingWindow, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 250
@@ -2642,7 +2652,7 @@ finally {
     }
 }
 
-# 通过设置界面改「关闭图片」的快捷键。这一项在快捷键页的键盘区第 5 行（下标 4）。
+# 通过设置界面改「关闭图片」的快捷键。行号从 Setting.h 按动作名查（Get-HuabangShortcutRow）。
 # 不写死坐标：设置窗口响应定位消息（scripts/SettingsLocate.ps1），把键帽 / × 滚到可见
 # 并报出物理客户区坐标。调用方要先点源 SettingsLocate.ps1（本脚本开头已点源；
 # scripts/test-shortcut-recording.ps1 单独抽出这个函数时也自己点源）。
@@ -2666,7 +2676,7 @@ function Set-CloseImageShortcut {
     }
     Wait-HuabangSettingsReady $settingWindow
     # 录入：点键帽进入录制；清空：点该行的 ×。
-    [void](Invoke-HuabangSettingsClick $settingWindow $(if ($Assign) { 'KeyCap' } else { 'KeyClear' }) 4)
+    [void](Invoke-HuabangSettingsClick $settingWindow $(if ($Assign) { 'KeyCap' } else { 'KeyClear' }) (Get-HuabangShortcutRow 'CloseImage'))
     if ($Assign) {
         # GetKeyState 来自目标线程输入队列，SendMessage(KEYDOWN) 不等于真实按键。
         # 在前台发送配对输入，并明确同步已释放的修饰键，避免误录 Ctrl+Esc。

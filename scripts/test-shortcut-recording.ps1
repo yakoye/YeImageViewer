@@ -15,6 +15,10 @@ if($errors.Count){throw '回归脚本语法错误'}
 $function=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Set-CloseImageShortcut'},$true)
 if(-not $function){throw '没有找到真实测试函数'}
 . ([scriptblock]::Create($function.Extent.Text))
+$repoRoot=$repo   # Get-HuabangShortcutRow 按 $repoRoot 找 Setting.h
+$rowFunction=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-HuabangShortcutRow'},$true)
+if(-not $rowFunction){throw '没有找到快捷键行号函数'}
+. ([scriptblock]::Create($rowFunction.Extent.Text))
 . (Join-Path $repo 'scripts/New-RegressionRuntime.ps1')
 . (Join-Path $repo 'scripts/KeyboardRecordingAudit.ps1')
 $source=Join-Path $repo 'x64/Release/huabang-imageviewer.exe'

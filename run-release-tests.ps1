@@ -178,6 +178,10 @@ Invoke-Stage -Name "翻页响应性探针" -LogName "05-paging.log" -Blocking $t
 Invoke-Stage -Name "缩放动画探针" -LogName "05b-zoom-animation.log" -Blocking $true `
     -Body { & (Join-Path $repoRoot "scripts\probe-zoom-animation.ps1") }
 
+# 图片信息浮动面板：独立窗口、整行复制（文件名行 = 完整路径）、复制全部、位置记住、关闭同步；发窗口消息，不发真实键鼠
+Invoke-Stage -Name "图片信息面板探针" -LogName "05c-info-panel.log" -Blocking $true `
+    -Body { & (Join-Path $repoRoot "scripts\probe-info-panel.ps1") }
+
 # 读音频会话电平判定：自动播放默认静音，空格重播与悬停「实况」标记出声
 Invoke-Stage -Name "实况照片声音探针" -LogName "06-live-audio.log" -Blocking $true `
     -Body { & (Join-Path $repoRoot "tools\image-test-runner\probe-live-photo-audio.ps1") }

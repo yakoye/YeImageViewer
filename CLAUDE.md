@@ -280,6 +280,11 @@ RAW 样本用 `./scripts/fetch-raw-corpus.ps1` 按需下载（CC0 来源，约 3
   锚点（光标或窗口中心下的那个像素）每帧按当前倍率重算平移，别退回「先算终点平移再和倍率各自插值」——那样中途会漂。
   滚轮缩放的锚点取滚轮消息自带的光标位置，不是上一次 WM_MOUSEMOVE 记下的。
   改这块之后跑 `./scripts/probe-zoom-animation.ps1`（发窗口消息、读状态探针，不发真实键鼠）。
+- 图片信息面板是独立的浮动窗口（`InfoPanelWindow.h`，维护者 2026-12-01 定的交互，参考 QuickView）：主窗口拥有的 popup，
+  `WS_EX_NOACTIVATE` 不抢键盘焦点；`showExif` 仍是唯一的开关状态，`DrawScene` 每帧按它显示 / 隐藏面板，内容只在图片、语言、
+  直方图开关变化时重灌（`syncInfoPanel`）。位置存在配置文本区的 `infoPanel.pos=x,y`（自己的键前缀，保存时带回别人的行）。
+  布局、命中、复制文本、位置钳制是纯函数（`InfoPanelLayout`，有单元测试）；改它之后跑 `./scripts/probe-info-panel.ps1`
+  （窗口消息驱动，不发真实键鼠；`-ShotDir` 可存截图）。GDI 写字不写 alpha，离屏渲染存 PNG 前要补成不透明，否则浅色主题的字在图里是透明的。
 - 查「打开一张图为什么慢」用 `HUABANG_IMAGEVIEWER_STARTUP_TRACE=<文件路径>` 环境变量（见 `StartupTrace.h`），会记下 CRT 静态初始化、建窗口、建 D3D 设备、解码、格式转换、色彩管理、首帧绘制各段的时刻。没设环境变量时一个字节都不写。
 - 建 D3D 设备要七十多毫秒，建窗口只要五毫秒。图片解码在 `onWindowCreated()` 里就派出去了，和建设备并行跑；启动那一次的 `initOpenFile` 要传 `keepWarmCache = true`，否则 `imgDB.clear()` 会把在途的解码作废。
 - 别再去给 libpng 的去滤波写 SIMD。做过一轮完整的：libpng 自带的 SSE2 只覆盖 3 和 4 字节像素（`intel/intel_init.c` 里 `if (bpp == 3) ... else if (bpp == 4)`），16 位图是 6 或 8 字节像素，确实掉回标量。补齐 6/8 字节的 SSE2 实现之后，自检确认结果与规范逐字节一致，解码耗时却一点没变——A/B 各跑四轮：原版 1506/1513/1513/1523 ms，SIMD 版 1512/1524/1594/1608 ms。

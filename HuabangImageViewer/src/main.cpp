@@ -41,6 +41,7 @@
 #include "LongImagePolicy.h"
 #include "ReadingPolicy.h"
 #include "ReadingConfig.h"
+#include "InfoPanelWindow.h"
 #include "ContinuousZoom.h"
 #include "ZoomAnimation.h"
 #include "ClipboardFile.h"
@@ -427,6 +428,12 @@ public:
     mutable const uint8_t* qualitySource = nullptr;
     mutable int64_t qualityZoom = 0;
     ReadingConfig readingConfig;
+    // 图片信息面板：独立浮动窗口（InfoPanelWindow.h）。showExif 仍是「开着没有」的唯一状态，
+    // 每帧由 syncInfoPanel() 按它显示 / 隐藏面板；内容只在图片、语言、直方图开关变了时重灌。
+    InfoPanelWindow infoPanel;
+    const ImageAsset* infoPanelAsset = nullptr;
+    uint32_t infoPanelLanguage = ~0u;
+    int infoPanelHistogram = -1;
     ReadingLayout::Layout readerLayout;
     std::vector<ReadingLayout::Size> readerSizes;
     struct ReaderTile {
@@ -591,6 +598,8 @@ public:
         rotationStore.setStoragePath(rotationPath);
         rotationStore.load();
         readingConfig.load(GlobalVar::settingPath);
+        infoPanel.setConfigPath(GlobalVar::settingPath);
+        infoPanel.onClosed = [this] { showExif = false; operateQueue.push({ ActionENUM::refresh }); };
         lockWasApplied = viewingLocked();
         lastExplicitScale = GlobalVar::settingParameter.reserve[ViewingOptions::SCALE];
         const DWORD probeLength = GetEnvironmentVariableW(L"HUABANG_IMAGEVIEWER_INTERACTION_PROBE", nullptr, 0);
@@ -3848,6 +3857,7 @@ public:
             if (!readingConfig.save())
                 showToast(trW(L"未能保存图片缩放记录", L"Could not save image zooms", L"未能儲存圖片縮放紀錄"));
         }
+        infoPanel.destroy();
         D3D11App::OnDestroy();
     }
 
@@ -5367,248 +5377,23 @@ public:
         return imageInfoHistogramCache;
     }
 
-    // 面板里的直方图。三条通道曲线叠加 + 一条亮度轮廓。
-    //
-    // 用叠加的半透明填充而不是三张并排的小图：并排每张只剩几十像素宽，
-    // 形状根本看不出来。叠加还能直接看出偏色——某个通道单独贴右边就是过曝。
-    void drawHistogramBlock(cv::Mat& canvas, const cv::Rect& area,
-        const ImageInfoPalette& palette) {
-        if (area.width <= 8 || area.height <= 8)
-            return;
-        // 区块可能被滚动到可视区之外，裁掉越界部分再画
-        const cv::Rect clipped = area & cv::Rect(0, 0, canvas.cols, canvas.rows);
-        if (clipped.width <= 8 || clipped.height <= 8)
-            return;
-
-        const auto& bins = currentImageHistogram();
-        if (bins.empty())
-            return;
-
-        // 底板：比面板底色再深/浅一档，让曲线有个可辨的画布
-        cv::Mat plot(clipped.height, clipped.width, CV_8UC4,
-            jarkUtils::to_cv_scalar(imageInfoUsesLightPalette() ? 0x30000000u : 0x40FFFFFFu));
-
-        struct Curve {
-            const std::array<uint32_t, ImageHistogram::HISTOGRAM_BINS>* channel;
-            uint32_t color;
-        };
-        // 亮度放最底层当背景轮廓，RGB 叠在上面
-        const std::array<Curve, 4> curves{
-            Curve{ &bins.luma,  imageInfoUsesLightPalette() ? 0x59303030u : 0x59D0D0D0u },
-            Curve{ &bins.blue,  0x8C5A8CFFu },
-            Curve{ &bins.green, 0x8C5ACD5Au },
-            Curve{ &bins.red,   0x8C5A5AFFu },
-        };
-
-        for (const auto& curve : curves) {
-            const auto heights = ImageHistogram::normalize(*curve.channel, clipped.height);
-            const auto columns = ImageHistogram::resampleToWidth(heights, clipped.width);
-            const auto color = jarkUtils::to_cv_scalar(curve.color);
-            for (int x = 0; x < clipped.width; ++x) {
-                const int barHeight = std::clamp(columns[x], 0, clipped.height);
-                if (barHeight <= 0)
-                    continue;
-                // 半透明叠加：直接 rectangle 会互相覆盖，看不出通道重合处
-                for (int y = clipped.height - barHeight; y < clipped.height; ++y) {
-                    auto& pixel = plot.at<cv::Vec4b>(y, x);
-                    const int alpha = static_cast<int>(color[3]);
-                    for (int c = 0; c < 3; ++c) {
-                        pixel[c] = static_cast<uint8_t>(
-                            (static_cast<int>(color[c]) * alpha +
-                             static_cast<int>(pixel[c]) * (255 - alpha) + 127) / 255);
-                    }
-                    pixel[3] = 255;
-                }
-            }
-        }
-
-        cv::rectangle(plot, { 0, 0, plot.cols - 1, plot.rows - 1 },
-            jarkUtils::to_cv_scalar(palette.border), 1);
-        jarkUtils::overlayImg(canvas, plot, clipped.x, clipped.y);
-    }
-
-    void drawImageInfoCard(cv::Mat& canvas, ImageInfoPresentation::Mode mode) {
-        imageInfoPanelRect = {};
-        imageInfoCloseRect = {};
-        imageInfoContentHeight = 0;
-        imageInfoViewportHeight = 0;
-        if (canvas.cols < 160 || canvas.rows < 160)
-            return;
-
-        const auto& model = currentImageInfoModel();
-        const bool chinese = isChineseUI();
-        const bool compact = mode == ImageInfoPresentation::Mode::Compact;
-        const auto rows = compact ?
-            ImageInfoPresentation::compactRows(model, GlobalVar::settingParameter.UI_LANG) :
-            model.basic;
-        const UINT dpi = m_hWnd ? GetDpiForWindow(m_hWnd) : 96;
-        const auto scaled = [dpi](int logical) {
-            return TextRenderingPolicy::scaledPixelSize(logical, dpi);
-            };
-        const int logicalPadding = compact ? ImageInfoPresentation::LOGICAL_COMPACT_PADDING :
-            ImageInfoPresentation::LOGICAL_FULL_PADDING;
-        const int margin = scaled(compact ? 12 : 16);
-        const int padding = scaled(logicalPadding);
-        const int fontSize = scaled(ImageInfoPresentation::LOGICAL_FONT_SIZE);
-        const int lineHeight = scaled(ImageInfoPresentation::LOGICAL_LINE_HEIGHT);
-        const int rowPadding = scaled(ImageInfoPresentation::LOGICAL_ROW_PADDING);
-        const int headerHeight = scaled(compact ?
-            ImageInfoPresentation::LOGICAL_COMPACT_HEADER_HEIGHT :
-            ImageInfoPresentation::LOGICAL_FULL_HEADER_HEIGHT);
-        const int sectionHeight = scaled(ImageInfoPresentation::LOGICAL_SECTION_HEIGHT);
-        const int footerHeight = scaled(ImageInfoPresentation::LOGICAL_FOOTER_HEIGHT);
-        const int labelWidth = scaled(compact ? ImageInfoPresentation::LOGICAL_COMPACT_LABEL_WIDTH :
-            ImageInfoPresentation::LOGICAL_FULL_LABEL_WIDTH);
-        const int panelWidth = std::min(scaled(compact ?
-            ImageInfoPresentation::LOGICAL_COMPACT_PANEL_WIDTH :
-            ImageInfoPresentation::LOGICAL_FULL_PANEL_WIDTH),
-            canvas.cols - margin * 2);
-        const int valueWidth = std::max(fontSize, panelWidth - padding * 2 - labelWidth - scaled(12));
-        const int maxUnits = std::max(1, valueWidth * 17 /
-            (std::max(1, fontSize) * 10));
-        const auto rowHeight = [&](const ImageInfoPresentation::Row& row) {
-            return static_cast<int>(ImageInfoPresentation::wrapUtf8(row.value, maxUnits).size()) *
-                lineHeight + rowPadding * 2;
-            };
-
-        // 直方图只在完整面板里出现：紧凑面板本来就窄，再塞一块图会把字挤没。
-        // 也可以在设置里关掉——纯色截图之类的场景它没有信息量。
-        const bool showHistogram =
-            ViewerOptions::infoHistogramEnabled(GlobalVar::settingParameter.reserve) &&
-            !currentImageHistogram().empty();
-        const int histogramHeight = scaled(ImageHistogram::LOGICAL_HEIGHT);
-        const int histogramBlockHeight = showHistogram ?
-            sectionHeight + histogramHeight + scaled(8) : 0;
-
-        int contentHeight = compact ? 0 : sectionHeight;
-        for (const auto& row : rows)
-            contentHeight += rowHeight(row);
-        contentHeight += histogramBlockHeight;
-        if (!compact && !model.details.empty()) {
-            contentHeight += 1 + sectionHeight;
-            for (const auto& row : model.details)
-                contentHeight += rowHeight(row);
-        }
-
-        const int availableHeight = canvas.rows - margin * 2;
-        const int maxPanelHeight = ImageInfoPresentation::maxPanelHeight(mode, availableHeight,
-            scaled(ImageInfoPresentation::LOGICAL_COMPACT_MAX_HEIGHT));
-        const int panelHeight = std::min(maxPanelHeight, headerHeight + contentHeight + footerHeight);
-        if (panelWidth <= 0 || panelHeight <= headerHeight + footerHeight)
-            return;
-        const int panelY = compact ? margin : canvas.rows - margin - panelHeight;
-        const cv::Rect panel{ margin, panelY, panelWidth, panelHeight };
-        const bool light = imageInfoUsesLightPalette();
-        const auto palette = imageInfoPalette(light);
-        drawInfoPanelBackdrop(canvas, panel, scaled(compact ? 12 : 14), palette);
-
-        imageInfoPanelRect = panel;
-        imageInfoCloseRect = {
-            panel.x + panel.width - padding - scaled(20),
-            panel.y + (headerHeight - scaled(20)) / 2,
-            scaled(20), scaled(20)
-        };
-
-        textDrawer.setSize(fontSize);
-        const int iconSize = scaled(14);
-        const cv::Point iconCenter{ panel.x + padding + iconSize / 2,
-            panel.y + headerHeight / 2 };
-        cv::circle(canvas, iconCenter, iconSize / 2,
-            jarkUtils::to_cv_scalar(palette.accent), 1, cv::LINE_AA);
-        textDrawer.putAlignCenter(canvas,
-            { iconCenter.x - iconSize / 2, iconCenter.y - iconSize / 2, iconSize, iconSize },
-            "i", palette.accent);
-        textDrawer.putAlignLeft(canvas,
-            { panel.x + padding + iconSize + scaled(8), panel.y,
-                panel.width - padding * 2 - iconSize - scaled(36), headerHeight },
-            tr("图像信息", "Image information", "影像資訊"),
-            palette.primary);
-        cv::line(canvas,
-            { imageInfoCloseRect.x + scaled(5), imageInfoCloseRect.y + scaled(5) },
-            { imageInfoCloseRect.x + imageInfoCloseRect.width - scaled(5),
-                imageInfoCloseRect.y + imageInfoCloseRect.height - scaled(5) },
-            jarkUtils::to_cv_scalar(palette.muted), 1, cv::LINE_AA);
-        cv::line(canvas,
-            { imageInfoCloseRect.x + imageInfoCloseRect.width - scaled(5), imageInfoCloseRect.y + scaled(5) },
-            { imageInfoCloseRect.x + scaled(5),
-                imageInfoCloseRect.y + imageInfoCloseRect.height - scaled(5) },
-            jarkUtils::to_cv_scalar(palette.muted), 1, cv::LINE_AA);
-        cv::line(canvas, { panel.x, panel.y + headerHeight },
-            { panel.x + panel.width, panel.y + headerHeight },
-            jarkUtils::to_cv_scalar(palette.border), 1);
-
-        const cv::Rect contentRect{ panel.x, panel.y + headerHeight,
-            panel.width, panel.height - headerHeight - footerHeight };
-        imageInfoContentHeight = contentHeight;
-        imageInfoViewportHeight = contentRect.height;
-        imageInfoScrollOffset = ImageInfoPresentation::clampScrollOffset(
-            contentHeight, contentRect.height, imageInfoScrollOffset);
-        cv::Mat contentCanvas = canvas(contentRect);
-        int y = -imageInfoScrollOffset;
-
-        const auto drawSectionLabel = [&](const char* title) {
-            textDrawer.putWrappedLeft(contentCanvas,
-                { padding, y + (sectionHeight - lineHeight) / 2,
-                    contentRect.width - padding * 2, lineHeight },
-                title, palette.accent);
-            y += sectionHeight;
-            };
-        const auto drawRows = [&](const std::vector<ImageInfoPresentation::Row>& sectionRows) {
-            for (const auto& row : sectionRows) {
-                const auto lines = ImageInfoPresentation::wrapUtf8(row.value, maxUnits);
-                const std::string wrapped = ImageInfoPresentation::joinWrappedLines(lines);
-                const int height = static_cast<int>(lines.size()) * lineHeight + rowPadding * 2;
-                textDrawer.putWrappedLeft(contentCanvas,
-                    { padding, y + rowPadding, labelWidth, lineHeight },
-                    row.label.c_str(), palette.muted);
-                textDrawer.putWrappedLeft(contentCanvas,
-                    { padding + labelWidth + scaled(12), y + rowPadding,
-                        valueWidth, static_cast<int>(lines.size()) * lineHeight },
-                    wrapped.c_str(), palette.secondary);
-                if (y + height >= 0 && y + height < contentRect.height) {
-                    cv::line(contentCanvas, { padding, y + height - 1 },
-                        { contentRect.width - padding, y + height - 1 },
-                        jarkUtils::to_cv_scalar(palette.border), 1);
-                }
-                y += height;
-            }
-            };
-
-        if (compact) {
-            drawRows(rows);
+    // 把当前图片的信息灌进浮动面板（内容没变时只确保它可见）
+    void syncInfoPanel() {
+        const ImageAsset* asset = curPar.imageAssetPtr.get();
+        const uint32_t language = GlobalVar::settingParameter.UI_LANG;
+        const int histogram = ViewerOptions::infoHistogramEnabled(GlobalVar::settingParameter.reserve) ? 1 : 0;
+        const bool dark = GlobalVar::isCurrentUIDarkMode;
+        if (asset != infoPanelAsset || language != infoPanelLanguage || histogram != infoPanelHistogram) {
+            const auto& model = currentImageInfoModel();
+            const auto content = InfoPanelLayout::fromModel(model, language,
+                hasCurrentImagePath() ? std::wstring_view(imgFileList[curFileIdx]) : std::wstring_view{},
+                histogram ? &currentImageHistogram() : nullptr);
+            infoPanelAsset = asset; infoPanelLanguage = language; infoPanelHistogram = histogram;
+            infoPanel.show(m_hWnd, language, dark, &content);
         }
         else {
-            drawSectionLabel(tr("基本信息", "BASIC INFORMATION", "基本資訊"));
-            drawRows(rows);
-            if (showHistogram) {
-                drawSectionLabel(tr("直方图", "HISTOGRAM", "直方圖"));
-                drawHistogramBlock(contentCanvas,
-                    { padding, y, contentRect.width - padding * 2, histogramHeight },
-                    palette);
-                y += histogramHeight + scaled(8);
-            }
-            if (!model.details.empty()) {
-                cv::line(contentCanvas, { padding, y },
-                    { contentRect.width - padding, y },
-                    jarkUtils::to_cv_scalar(palette.border), 1);
-                ++y;
-                drawSectionLabel(tr("照片信息", "PHOTO METADATA", "照片資訊"));
-                drawRows(model.details);
-            }
+            infoPanel.show(m_hWnd, language, dark, nullptr);
         }
-
-        if (contentHeight > contentRect.height) {
-            const int trackWidth = std::max(2, scaled(3));
-            const int trackX = panel.x + panel.width - scaled(7);
-            const int thumbHeight = std::max(scaled(24),
-                contentRect.height * contentRect.height / contentHeight);
-            const int maxScroll = std::max(1, contentHeight - contentRect.height);
-            const int thumbY = contentRect.y +
-                (contentRect.height - thumbHeight) * imageInfoScrollOffset / maxScroll;
-            cv::rectangle(canvas, { trackX, thumbY, trackWidth, thumbHeight },
-                jarkUtils::to_cv_scalar(palette.muted), -1, cv::LINE_AA);
-        }
-
     }
 
     void drawExifInfo(cv::Mat& canvas) {
@@ -5629,7 +5414,7 @@ public:
             }
             return;
         }
-        drawImageInfoCard(canvas, ImageInfoPresentation::Mode::Full);
+        syncInfoPanel();
     }
 
     static cv::Mat roundedSurface(int width, int height, int radius,
@@ -6356,6 +6141,9 @@ public:
             ViewerOptions::infoHistogramEnabled(GlobalVar::settingParameter.reserve) &&
             !currentImageHistogram().empty() ? 1 : 0);
         put("footer", ImageInfoPresentation::LOGICAL_FOOTER_HEIGHT);
+        put("infoPanel", infoPanel.visible() ? 1 : 0); put("infoPanelCopies", infoPanel.copies());
+        if (infoPanel.visible()) { RECT r{}; GetWindowRect(infoPanel.handle(), &r);
+            put("infoPanelX", r.left); put("infoPanelY", r.top); put("infoPanelW", r.right - r.left); put("infoPanelH", r.bottom - r.top); }
         put("heldKey", heldZoomKey); put("ctrl", ctrlIsPressing ? 1 : 0);
         put("keyboardPanActive", keyboardPanning() ? 1 : 0);
         put("zoomLevels", curPar.zoomList.size());
@@ -6765,7 +6553,8 @@ public:
     }
 
     void DrawScene() {
-        if (closingFade) { drawCloseFade(); return; }
+        if (closingFade) { infoPanel.hide(); drawCloseFade(); return; }
+        if (!showExif || GlobalVar::settingParameter.reserve[ViewerOptions::INFO_TEXT_ONLY]) infoPanel.hide();
         // 后续逻辑大量直接解引用 imageAssetPtr，这里兜底避免任何路径下的空指针访问
         if (!curPar.imageAssetPtr)
             curPar.imageAssetPtr = imgDB.makeErrorAsset();
