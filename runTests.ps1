@@ -293,7 +293,7 @@ try {
                 $iconPixel = $embeddedIconBitmap.GetPixel($iconX, $iconY)
                 if ($iconPixel.A -gt 16) {
                     $visibleIconPixels++
-                    # 花棒 logo（2026-11-30 第二版，按花棒真实花色）：深紫的眼睛和玫粉的外圈，两种都得有
+                    # 花棒 logo（2026-12-01 第三版，花棒 + 眼睛）：紫色的虹膜和玫粉的眼睑/花瓣，两种都得有
                     if ($iconPixel.B -gt 110 -and $iconPixel.R -lt 170 -and $iconPixel.G -lt 90) {
                         $purpleIconPixels++
                     }
@@ -314,7 +314,7 @@ try {
 finally {
     $embeddedIcon.Dispose()
 }
-Write-Host "PASS viewer embeds the new transparent flower-frame application icon."
+Write-Host "PASS viewer embeds the transparent Huabang logo (flower over eye) application icon."
 
 $expectedCommitId = (& git -C $repoRoot rev-parse --short=7 HEAD).Trim()
 $viewerAscii = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($viewer))
@@ -354,13 +354,13 @@ if ($actualJaggedHash -ne $expectedJaggedHash) {
     throw "Jagged-image regression fixture hash mismatch: expected $expectedJaggedHash, got $actualJaggedHash."
 }
 
-$expectedAppIconPreviewHash = "5EFE00A3DDB9B05DA8023080548DC09508CCA0CD1000220E74EA09E629C3755E"
+$expectedAppIconPreviewHash = "A547C5BA3B811DF269BFE43A775535E492A7E433A14A40F75D178C0D6F119C51"   # logo 第三版（2026-12-01，花棒 + 眼睛）
 $actualAppIconPreviewHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $appIconPreview).Hash
 if ($actualAppIconPreviewHash -ne $expectedAppIconPreviewHash) {
     throw "Application icon preview hash mismatch: expected $expectedAppIconPreviewHash, got $actualAppIconPreviewHash."
 }
 
-$expectedAppIconHash = "3A4CC1AE82513CEE14571EC790DE884DD72A7AA7B686CF6902BCE54F04C3A36D"
+$expectedAppIconHash = "682219B402C39499111D1AA6E222EF10DB64F944789183CCA3FED568DEC9C748"
 foreach ($appIcon in $appIcons) {
     $actualAppIconHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $appIcon).Hash
     if ($actualAppIconHash -ne $expectedAppIconHash) {

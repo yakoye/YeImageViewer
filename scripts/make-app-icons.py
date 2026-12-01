@@ -1,8 +1,8 @@
 """从 huabang-icon.png（维护者做的 logo 原图）生成程序图标和仓库里的几张品牌图。
 
-logo 第二版（2026-11-30，按花棒真实花色的淡紫→紫→玫粉）原稿是白底的（docs/brand/huabang-logo-white-original.webp），
-huabang-icon.png 由 scripts/cutout-white-logo.py 从它抠出来（按「前景色与白色的混合」逐像素反解，边缘不留白边、细缝不留白线）。
-以后若有透明底的原稿，直接覆盖 huabang-icon.png 再跑本脚本即可。
+logo 第三版（2026-12-01 维护者定稿：眼睛上方一朵花棒）原稿 docs/brand/huabang-logo-v3-original.png，自带透明背景；
+huabang-icon.png 由 scripts/prepare-logo.py 从它生成（眼白和高光改成透明，深色背景上不出现亮白眼球）。
+换 logo 时：覆盖原稿 → python scripts/prepare-logo.py → python scripts/make-app-icons.py。
 
     python scripts/make-app-icons.py
 
