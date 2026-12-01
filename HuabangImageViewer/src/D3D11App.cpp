@@ -1021,6 +1021,8 @@ HMENU D3D11App::CreateContextMenu(HWND hwnd) {
     // ---- 文件 ----
     HMENU copyMenu = CreatePopupMenu();
     AppendMenuW(copyMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageData, getUIStringW(27));
+    AppendMenuW(copyMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageFile,
+        trW(L"复制文件（粘贴为原图文件）(&F)", L"Copy &file (paste the original file)", L"複製檔案（貼上為原圖檔案）(&F)"));
     AppendMenuW(copyMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImagePath, getUIStringW(26));
     AppendMenuW(copyMenu, MF_STRING, (UINT_PTR)ContextMenu::copyImageInfo, getUIStringW(25));
     AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)copyMenu, trW(L"复制", L"Copy", L"複製"));

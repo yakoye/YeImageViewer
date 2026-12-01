@@ -484,6 +484,7 @@ enum class ContextMenu :int {
     invertDisplay,
     slideshowIntervalFirst=1500,
     slideshowIntervalLast=1509,
+    copyImageFile = 1600,   // 复制文件（原图文件本身，CF_HDROP）
 };
 
 struct Action {

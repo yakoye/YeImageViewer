@@ -187,9 +187,9 @@ std::wstring_view UIStringTableW[STRING_MAX_NUM][3] = {
     {L"清空剪贴板失败", L"Clearing clipboard failed", L"清除剪貼簿失敗"},
     {L"保存到图像文件", L"Save to image file", L"儲存為影像檔案"},
     {L"XX", L"XX", L"XX"},
-    {L"复制EXIF信息 (&E)", L"Copy &EXIF info", L"複製EXIF資訊 (&E)"},  // 25
-    {L"复制文件路径 (&P)", L"Copy file &path", L"複製檔案路徑 (&P)"},
-    {L"复制图像数据 (&C)", L"&Copy image data", L"複製影像資料 (&C)"},
+    {L"复制图片信息（尺寸、EXIF 等文字）(&E)", L"Copy image &info (size, EXIF… as text)", L"複製圖片資訊（尺寸、EXIF 等文字）(&E)"},  // 25
+    {L"复制文件路径（粘贴为文字）(&P)", L"Copy file &path (paste as text)", L"複製檔案路徑（貼上為文字）(&P)"},
+    {L"复制图片（粘贴为图像，同 Ctrl+C）(&C)", L"&Copy picture (paste as image, Ctrl+C)", L"複製圖片（貼上為影像，同 Ctrl+C）(&C)"},
     {L"显示EXIF信息 (&I)", L"Show EXIF &info", L"顯示EXIF資訊 (&I)"},
     {L"打开所在位置 (&L)", L"Open file &location", L"開啟所在位置 (&L)"},
     {L"移至回收站 (&D)", L"Move to Recycle Bin", L"移至資源回收筒 (&D)"},  // 30

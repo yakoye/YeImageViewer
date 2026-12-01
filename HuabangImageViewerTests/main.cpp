@@ -58,6 +58,7 @@
 #include "ReadingConfig.h"
 #include "ContinuousZoom.h"
 #include "ZoomAnimation.h"
+#include "ClipboardFile.h"
 #include "AnimationControls.h"
 #include "ImageResampling.h"
 #include "ReadingLayout.h"
@@ -2525,6 +2526,19 @@ void expectExternalEditorConfig() {
     passOrFail("external editor image argument preserves spaces and Unicode with quotes",
         ExternalEditorConfig::quoteImageArgument(L"D:\\Pictures\\测试 图片.png") ==
             L"\"D:\\Pictures\\测试 图片.png\"");
+}
+
+void expectClipboardFile() {
+    // 「复制文件」放进剪贴板的 CF_HDROP：DROPFILES 头 + 宽字符路径 + 两个结尾零。错一个字节，
+    // 资源管理器和浏览器就当剪贴板里没有文件，粘贴毫无反应，也不报错。
+    const std::wstring path = L"D:\\相册\\花棒 2026.jpg";
+    const auto data = ClipboardFile::buildDropFiles(path);
+    const auto* header = reinterpret_cast<const DROPFILES*>(data.data());
+    const auto* text = reinterpret_cast<const wchar_t*>(data.data() + header->pFiles);
+    const std::size_t chars = (data.size() - header->pFiles) / sizeof(wchar_t);
+    passOrFail("copy-file clipboard data is a wide DROPFILES list holding exactly the image path, double-NUL terminated",
+        header->pFiles == sizeof(DROPFILES) && header->fWide && chars == path.size() + 2 &&
+        std::wstring(text) == path && text[path.size()] == 0 && text[path.size() + 1] == 0);
 }
 
 void expectZoomAnimation() {
@@ -5281,6 +5295,7 @@ int main(int argc, char* argv[]) {
     expectMonitorPlacement();
     expectEscapeBehavior();
     expectSettingsPage();
+    expectClipboardFile();
     expectZoomAnimation();
     expectHomeScreenLayout();
     expectTextRendering();

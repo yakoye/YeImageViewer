@@ -43,6 +43,7 @@
 #include "ReadingConfig.h"
 #include "ContinuousZoom.h"
 #include "ZoomAnimation.h"
+#include "ClipboardFile.h"
 #include "AnimationControls.h"
 #include "ImageResampling.h"
 #include "ReadingLayout.h"
@@ -4061,6 +4062,16 @@ public:
 
         case ContextMenu::copyImagePath: {
             jarkUtils::copyToClipboard(imgFileList[curFileIdx]);
+        }break;
+
+        case ContextMenu::copyImageFile: {
+            // 原图文件本身进剪贴板：粘贴到资源管理器是复制文件，粘贴到聊天 / 浏览器是发原图
+            if (!hasCurrentImagePath()) break;
+            if (ClipboardFile::copyFile(m_hWnd, imgFileList[curFileIdx]))
+                showToast(trW(L"已复制文件，可直接粘贴原图", L"File copied: paste to send the original", L"已複製檔案，可直接貼上原圖"));
+            else
+                showToast(trW(L"复制文件失败：剪贴板被占用或文件已不存在", L"Could not copy the file: clipboard busy or file missing",
+                    L"複製檔案失敗：剪貼簿被佔用或檔案已不存在"));
         }break;
 
         case ContextMenu::copyImageData: {
