@@ -1,6 +1,7 @@
 #pragma once
 #include "TextDrawer.h"
 #include "SystemFont.h"
+#include "UiFontPolicy.h"
 
 // https://github.com/nothings/stb
 // 整个工程只能一个源文件定义 STB_TRUETYPE_IMPLEMENTATION， 其他地方只需include
@@ -252,13 +253,14 @@ void TextDrawer::drawNativeText(cv::Mat& img, cv::Rect rect, const char* str,
             static_cast<std::size_t>(clippedRect.width) * 4);
     }
 
-    HFONT font = CreateFontW(-fontSize, 0, 0, 0, fontWeight, FALSE, FALSE, FALSE,
+    const std::wstring text = jarkUtils::utf8ToWstring(str);
+    const auto face = UiFontPolicy::choose(text, fontWeight);
+    HFONT font = CreateFontW(-fontSize, 0, 0, 0, face.weight, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_NATURAL_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+        CLEARTYPE_NATURAL_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face.face);
     HGDIOBJ oldFont = SelectObject(memoryDc, font);
     SetBkMode(memoryDc, TRANSPARENT);
     SetTextColor(memoryDc, RGB(color[2], color[1], color[0]));
-    const std::wstring text = jarkUtils::utf8ToWstring(str);
     RECT nativeRect{ 0, 0, requestedRect.width, requestedRect.height };
     DrawTextW(memoryDc, text.c_str(), static_cast<int>(text.size()), &nativeRect, format);
 
@@ -367,12 +369,13 @@ int TextDrawer::measureWidth(const char* str, bool reserveEllipsis) const {
     HDC dc = CreateCompatibleDC(nullptr);
     if (!dc)
         return 0;
-    // 字体参数与 drawNativeText 保持一致，量出的宽度才与实际绘制相符
-    HFONT font = CreateFontW(-fontSize, 0, 0, 0, fontWeight, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_NATURAL_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-    HGDIOBJ oldFont = SelectObject(dc, font);
+    // 字体参数与 drawNativeText 保持一致（同一条 UiFontPolicy），量出的宽度才与实际绘制相符
     const std::wstring text = jarkUtils::utf8ToWstring(str);
+    const auto face = UiFontPolicy::choose(text, fontWeight);
+    HFONT font = CreateFontW(-fontSize, 0, 0, 0, face.weight, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_NATURAL_QUALITY, DEFAULT_PITCH | FF_DONTCARE, face.face);
+    HGDIOBJ oldFont = SelectObject(dc, font);
     RECT bounds{ 0, 0, 0, 0 };
     DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &bounds,
         DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);

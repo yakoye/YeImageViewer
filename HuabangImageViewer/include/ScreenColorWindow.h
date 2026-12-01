@@ -7,6 +7,7 @@
 #include "../resource.h"
 #include "ColorWorkbenchPanel.h"
 #include "StartupTrace.h"
+#include "UiFontPolicy.h"
 #include "ColorToolHost.h"
 #include "ControlFeedback.h"
 #include "SettingsTheme.h"
@@ -252,7 +253,9 @@ class ScreenColorWindow {
         density=(std::max)(1,(std::min)({dpi,int(client.right*96/ColorPanel::WINDOW_WIDTH),int(client.bottom*96/ColorPanel::WINDOW_HEIGHT)}));
         geometry=ColorPanel::compactLayout();scroll=0;
         const HFONT previous=font;font=CreateFontW(-s(12),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
-        if(boldFont)DeleteObject(boldFont);boldFont=CreateFontW(-s(12),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
+        // 左栏当前项加粗：中文界面用雅黑真粗体，不让 GDI 把常规雅黑人工加粗（UiFontPolicy.h）
+        if(boldFont)DeleteObject(boldFont);{const auto face=UiFontPolicy::chooseForLanguage(isChineseUI(),FW_SEMIBOLD);
+            boldFont=CreateFontW(-s(12),0,0,0,face.weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,face.face);}
         const auto place=[&](int id,PickerCore::Rect box,bool show=true){const auto r=rect(box);const HWND child=GetDlgItem(window,id);
             MoveWindow(child,r.left,r.top,r.right-r.left,r.bottom-r.top,TRUE);ShowWindow(child,show?SW_SHOW:SW_HIDE);SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);};
         const bool colorPage=library.page()==0,left=colorPage&&(!geometry.narrow||tab==0),right=colorPage&&(!geometry.narrow||tab==1);
@@ -536,7 +539,7 @@ class ScreenColorWindow {
                 DRAWITEMSTRUCT draw{};draw.CtlID=nav;draw.hwndItem=GetDlgItem(window,nav);draw.hDC=dc;draw.rcItem={0,0,200,40};drawButton(draw);GdiFlush();
                 check("active navigation visibly colored without focus",GetPixel(dc,20,4)==SoftShapes::colorref(tk().navActive));
             }
-            LOGFONTW weight{};GetObjectW(boldFont,sizeof(weight),&weight);check("active navigation semibold like settings",weight.lfWeight==FW_SEMIBOLD);
+            LOGFONTW weight{};GetObjectW(boldFont,sizeof(weight),&weight);check("active navigation is bold like settings (real bold face, no synthetic emboldening)",weight.lfWeight>=FW_SEMIBOLD);
             SendMessageW(window,WM_COMMAND,410,0);
             for(int id:std::array<int,8>{410,411,105,Sample,FavoriteCurrent,Original,Current,Chip}){
                 const HWND child=GetDlgItem(window,id);SendMessageW(child,WM_MOUSELEAVE,0,0);
