@@ -35,7 +35,7 @@ private:
     COLORREF paper()const{return SoftShapes::colorref(tk().page);}
     COLORREF ink()const{return SoftShapes::colorref(tk().text);}
     COLORREF rowFill(bool selected,bool hovered,bool pressed)const{const auto& t=tk();
-        return SoftShapes::colorref(pressed?t.pressed:selected?t.navActive:hovered?t.hover:t.page);}
+        return SoftShapes::colorref(pressed?t.pressed:selected?t.navActive:hovered?t.hover:t.card);}
     RECT bar()const {auto r=client();r.left=std::max<LONG>(0,r.right-s(12));return r;}
     RECT thumb()const {auto r=bar();const int height=r.bottom;const int content=std::max(1,s(layout_.height()));
         const int size=std::min(height,std::max(s(24),height*height/content));
@@ -87,7 +87,7 @@ private:
                 else{RECT caption=r;caption.top=caption.bottom-s(24);fill(dc,caption,SoftShapes::colorref(tk().card));SetTextColor(dc,ink());InflateRect(&caption,-s(5),0);DrawTextW(dc,item.title.c_str(),-1,&caption,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);}
             }
             if(list_){RECT star{r.right-s(26),r.top+s(3),r.right-s(2),r.top+s(27)};if(e.item==hover_&&hoverStar_)fill(dc,star,rowFill(false,true,e.item==pressed_));SetTextColor(dc,e.item==hover_&&hoverStar_?SoftShapes::colorref(tk().accent):ink());DrawTextW(dc,item.favorite?L"★":L"☆",-1,&star,DT_CENTER|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX);}
-            if(e.item==hover_)ControlFeedback::outline(dc,r,e.item==pressed_,s(1));
+            if(e.item==hover_&&!list_)ControlFeedback::outline(dc,r,e.item==pressed_,s(1));   // 列表行靠底色表示悬停，不画框
             if(e.item==selection_&&GetFocus()==window_){RECT focus=r;InflateRect(&focus,-2,-2);DrawFocusRect(dc,&focus);}
         }
         if(items_.empty()){RECT empty=viewport;InflateRect(&empty,-s(12),-s(12));DrawTextW(dc,trW(L"没有匹配的颜色",L"No matching colors",L"沒有符合的色彩"),-1,&empty,DT_CENTER|DT_TOP|DT_WORDBREAK);}

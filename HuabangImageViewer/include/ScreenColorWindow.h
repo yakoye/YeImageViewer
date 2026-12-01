@@ -64,7 +64,7 @@ class ScreenColorWindow {
     }
     RECT rect(PickerCore::Rect r)const{return {s(r.x),s(r.y),s(r.x+r.width),s(r.y+r.height)};}
     std::wstring text(int id)const{wchar_t value[256]{};GetDlgItemTextW(window,id,value,256);return value;}
-    void status(const wchar_t* value){SetDlgItemTextW(window,Status,value);}
+    void status(const wchar_t* value,bool transient=true){SetDlgItemTextW(window,Status,value);if(transient)SetTimer(window,74,1800,nullptr);else KillTimer(window,74);}
     void setTip(int id,std::wstring value){
         if(!tooltip)return;const bool exists=tooltips.contains(id);tooltips[id]=std::move(value);
         TOOLINFOW tool{sizeof(tool)};tool.uFlags=TTF_IDISHWND|TTF_SUBCLASS;tool.hwnd=window;
@@ -396,7 +396,7 @@ class ScreenColorWindow {
         case WM_DPICHANGED:{self->dpi=HIWORD(key);const auto* r=reinterpret_cast<RECT*>(param);const auto size=self->fixedSize(self->dpi);SetWindowPos(hwnd,nullptr,r->left,r->top,size.cx,size.cy,SWP_NOZORDER);self->position();return 0;}
         case WM_SETTINGCHANGE:GlobalVar::isSystemDarkMode=jarkUtils::getSystemDarkMode();GlobalVar::isCurrentUIDarkMode=GlobalVar::settingParameter.UI_Mode==0?GlobalVar::isSystemDarkMode:GlobalVar::settingParameter.UI_Mode==2;self->theme();InvalidateRect(hwnd,nullptr,TRUE);return 0;
         case WM_APP+68:if(key)self->library.command(410,0);self->adopt();ShowWindow(hwnd,SW_SHOWNORMAL);SetForegroundWindow(hwnd);return 0;
-        case WM_TIMER:if(key==71){self->library.timer();return 0;}if(key==72){self->library.imageTimer();return 0;}if(key==73){self->library.searchTimer();return 0;}if(!self->selecting&&self->observed!=CurrentColor::packed.load())self->adopt();return 0;
+        case WM_TIMER:if(key==74){KillTimer(hwnd,74);SetDlgItemTextW(hwnd,Status,L"");return 0;}if(key==71){self->library.timer();return 0;}if(key==72){self->library.imageTimer();return 0;}if(key==73){self->library.searchTimer();return 0;}if(!self->selecting&&self->observed!=CurrentColor::packed.load())self->adopt();return 0;
         case WM_DROPFILES:self->library.drop(reinterpret_cast<HDROP>(key));return 0;
         case ColorWorkbenchPanel::EDIT_MESSAGE:CurrentColor::packed=uint64_t(param);self->adopt();self->library.parent=static_cast<long long>(key);return 0;
         case ColorWorkbenchPanel::COLOR_MESSAGE:self->library.parent=0;self->change(CurrentColor::unpack(uint64_t(param)));return 0;

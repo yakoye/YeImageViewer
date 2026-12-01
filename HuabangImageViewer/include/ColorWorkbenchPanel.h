@@ -12,7 +12,7 @@ class ColorWorkbenchPanel {
     enum {NavColor=410,NavHistory=411,NavFavorites=412,Search=420,Source=421,From=422,To=423,Flow=424,Results=425,
         Edit=431,Delete=432,Favorite=433,Jump=439,Capacity=440,Copies=441,Coordinates=442,Clear=444,Backup=445,Restore=446,
         Name=450,Tags=451,Hex=452,Status=460,NavPalette=480,NavTraditional=481,NavGradient=482,NavImage=483,
-        Open=510,Clipboard=511,Current=512,Count=513,Stop0=524,Angle=528,Kind=529};
+        Open=510,Clipboard=511,Current=512,Count=513,Stop0=524,Angle=528,Kind=529,StopsLabel=530,AngleLabel=531,KindLabel=532};
     HWND owner=nullptr;int dpi=96,page_=0;bool updating=false,searching=false,editing=false,gradientEditing=false;
     std::filesystem::path path_;ColorFlowView view,results;
     std::vector<ColorLibrary::Record> records;std::vector<ColorFlow::Item> rows,searchRows;
@@ -27,11 +27,17 @@ class ColorWorkbenchPanel {
     std::optional<ColorCatalog::Gradient> editedGradient;
     int s(int n)const{return MulDiv(n,dpi,96);}
     std::wstring text(int id)const{wchar_t value[1024]{};GetDlgItemTextW(owner,id,value,1024);return value;}
-    void status(const wchar_t* value){SetDlgItemTextW(owner,Status,value);}
+    void status(const wchar_t* value,bool transient=true){SetDlgItemTextW(owner,Status,value);if(transient)SetTimer(owner,74,1800,nullptr);else KillTimer(owner,74);}  // 74：一次性提示自动清空
     void failure(){status(trW(L"操作失败，数据未报告保存成功；请检查数值、权限或备份",L"Operation failed; data not reported as saved",L"操作失敗，資料未報告儲存成功；請檢查數值、權限或備份"));}
     void control(const wchar_t* cls,const wchar_t* label,int id,DWORD style=0){const auto child=CreateWindowExW(0,cls,label,WS_CHILD|WS_TABSTOP|style,0,0,1,1,owner,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);if(wcscmp(cls,L"EDIT")==0)SendMessageW(child,EM_SETLIMITTEXT,160,0);}
     bool confirm(const std::wstring& question){return MessageBoxW(owner,question.c_str(),trW(L"颜色数据",L"Color data",L"色彩資料"),MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES;}
     static long long suffix(const std::wstring& key){const auto slash=key.find_last_of(L'/');if(slash==std::wstring::npos)return 0;try{return std::stoll(key.substr(slash+1));}catch(...){return 0;}}
+    // 库里存的是 UTC 的 ISO 时间（2026-11-30T10:15:48.185Z）。界面上分组用本地日期、行里用本地时分秒。
+    static bool localTime(const std::string& utc,SYSTEMTIME& local){
+        SYSTEMTIME u{};if(utc.size()<19||std::sscanf(utc.c_str(),"%hu-%hu-%huT%hu:%hu:%hu",&u.wYear,&u.wMonth,&u.wDay,&u.wHour,&u.wMinute,&u.wSecond)!=6)return false;
+        return SystemTimeToTzSpecificLocalTime(nullptr,&u,&local)!=FALSE;}
+    static std::wstring localDate(const std::string& utc){SYSTEMTIME t{};if(!localTime(utc,t))return ColorLibrary::wide(utc.substr(0,10));wchar_t b[16];swprintf_s(b,L"%04u-%02u-%02u",t.wYear,t.wMonth,t.wDay);return b;}
+    static std::wstring localClock(const std::string& utc){SYSTEMTIME t{};if(!localTime(utc,t))return ColorLibrary::wide(utc);wchar_t b[16];swprintf_s(b,L"%02u:%02u:%02u",t.wHour,t.wMinute,t.wSecond);return b;}
     static ColorCatalog::Gradient gradientOf(const ColorFlow::Item& item){ColorCatalog::Gradient gradient;gradient.colors=item.stops;gradient.angle=item.angle;gradient.radial=item.radial;return gradient;}
     static ColorFlow::Item assetItem(const ColorLibrary::Asset& asset,int destination){ColorFlow::Item item;item.key=L"asset/"+std::to_wstring(asset.id);item.group=asset.group;item.title=asset.name;item.color=asset.colors.front();item.stops=asset.colors;item.favorite=asset.favorite;item.destination=destination;item.angle=asset.angle;item.radial=asset.radial;item.copy=gradientOf(item).css();item.detail=std::to_wstring(asset.colors.size())+trW(L" 色渐变",L" color gradient",L" 色漸層");return item;}
     void appendRecords(std::vector<ColorFlow::Item>& out,ColorLibrary::Store& store,bool favorites,const std::wstring& query={}){
@@ -39,7 +45,7 @@ class ColorWorkbenchPanel {
         ColorLibrary::Query filter;filter.text=query;filter.limit=5000;
         if(!favorites&&query.empty()){const auto source=SendDlgItemMessageW(owner,Source,CB_GETCURSEL,0,0);if(source==1)filter.source="screen";if(source==2)filter.source="editor";filter.fromDate=ColorLibrary::utf8(text(From));filter.toDate=ColorLibrary::utf8(text(To));}
         for(filter.offset=0;;filter.offset+=filter.limit){const auto part=store.list(favorites,filter);
-            for(const auto& record:part){ColorFlow::Item item;item.key=(favorites?L"favorite/":L"history/")+std::to_wstring(record.id);item.group=favorites?trW(L"收藏颜色",L"Favorite colors",L"收藏色彩"):ColorLibrary::wide(record.utc.substr(0,10));item.color=record.color;item.title=ColorValue::hex(record.color)+(record.name.empty()?L"":L"  "+ColorLibrary::wide(record.name));item.detail=ColorLibrary::wide(favorites?record.tags:record.utc);item.copy=ColorValue::hex(record.color);item.favorite=favorites;item.destination=favorites?2:1;out.push_back(std::move(item));}
+            for(const auto& record:part){ColorFlow::Item item;item.key=(favorites?L"favorite/":L"history/")+std::to_wstring(record.id);item.group=favorites?trW(L"收藏颜色",L"Favorite colors",L"收藏色彩"):localDate(record.utc);item.color=record.color;item.title=ColorValue::hex(record.color)+(record.name.empty()?L"":L"  "+ColorLibrary::wide(record.name));item.detail=favorites?ColorLibrary::wide(record.tags):localClock(record.utc);item.copy=ColorValue::hex(record.color);item.favorite=favorites;item.destination=favorites?2:1;out.push_back(std::move(item));}
             if(!favorites)for(size_t i=out.size()-part.size();i<out.size();++i){out[i].title=PickerCore::display(out[i].color,format);out[i].copy=PickerCore::format(out[i].color,format);}
             if(part.size()<size_t(filter.limit))break;}
     }
@@ -72,7 +78,7 @@ class ColorWorkbenchPanel {
         if(!copy)return;
         const auto value=item.copy.empty()?ColorValue::hex(item.color):item.copy;
         if(!jarkUtils::copyToClipboard(value)){status(trW(L"复制失败，请重试",L"Copy failed; retry",L"複製失敗，請重試"));return;}
-        status(trW(L"已复制",L"Copied",L"已複製"));
+        status(item.stops.size()>1?trW(L"已复制 CSS 渐变代码（可贴进网页样式或设计软件）",L"Copied CSS gradient code (paste into web styles or design tools)",L"已複製 CSS 漸層程式碼（可貼進網頁樣式或設計軟體）"):trW(L"已复制",L"Copied",L"已複製"));
         try{ColorLibrary::Store store(path_);if(store.preferences().recordCopies)store.record(item.color,"editor",ColorLibrary::eventKey());}catch(...){status(trW(L"已复制，但历史未保存",L"Copied; history not saved",L"已複製，但歷史未儲存"));}
     }
     void favorite(const ColorFlow::Item& item){ColorLibrary::Store store(path_);if(item.stops.empty())store.ensureFavorite(item.color);
@@ -107,20 +113,29 @@ public:
         control(L"BUTTON",trW(L"复制即记录",L"Record copies",L"複製即記錄"),Copies,BS_AUTOCHECKBOX);control(L"BUTTON",trW(L"保留坐标",L"Keep coordinates",L"保留座標"),Coordinates,BS_AUTOCHECKBOX);
         for(const auto& [id,label]:std::initializer_list<std::pair<int,const wchar_t*>>{{Clear,trW(L"清空历史",L"Clear history",L"清空歷史")},{Backup,trW(L"备份",L"Backup",L"備份")},{Restore,trW(L"恢复备份",L"Restore backup",L"還原備份")},{Open,trW(L"导入图片",L"Open images",L"匯入圖片")},{Clipboard,trW(L"粘贴图片",L"Paste image",L"貼上圖片")},{Current,trW(L"当前图片",L"Current image",L"目前圖片")}})control(L"BUTTON",label,id);
         control(L"COMBOBOX",L"",Count,CBS_DROPDOWNLIST);for(int count:{3,5,6,8,12}){const auto label=std::to_wstring(count)+trW(L" 色",L" colors",L" 色");SendDlgItemMessageW(owner,Count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));}SendDlgItemMessageW(owner,Count,CB_SETCURSEL,2,0);control(L"STATIC",L"",Status);
-        for(int i=0;i<4;++i)control(L"EDIT",L"",Stop0+i,ES_AUTOHSCROLL);control(L"EDIT",L"90",Angle,ES_AUTOHSCROLL);control(L"COMBOBOX",L"",Kind,CBS_DROPDOWNLIST);for(const auto* n:{trW(L"线性",L"Linear",L"線性"),trW(L"径向",L"Radial",L"放射")})SendDlgItemMessageW(owner,Kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(n));SendDlgItemMessageW(owner,Kind,CB_SETCURSEL,0,0);
+        for(int i=0;i<4;++i)control(L"EDIT",L"",Stop0+i,ES_AUTOHSCROLL);control(L"EDIT",L"90",Angle,ES_AUTOHSCROLL);control(L"COMBOBOX",L"",Kind,CBS_DROPDOWNLIST);
+        // 渐变编辑那几格原来没有标签、还分两行，看不出是干什么的（维护者 2026-12-01）：加标签、排成一行
+        control(L"STATIC",trW(L"颜色",L"Colors",L"色彩"),StopsLabel,SS_CENTERIMAGE);control(L"STATIC",trW(L"角度",L"Angle",L"角度"),AngleLabel,SS_CENTERIMAGE);control(L"STATIC",trW(L"类型",L"Type",L"類型"),KindLabel,SS_CENTERIMAGE);
+        for(const auto* n:{trW(L"线性",L"Linear",L"線性"),trW(L"径向",L"Radial",L"放射")})SendDlgItemMessageW(owner,Kind,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(n));SendDlgItemMessageW(owner,Kind,CB_SETCURSEL,0,0);
         view.create(owner,Flow);results.create(owner,Results);try{page_=testMode?0:ColorLibrary::Store(path_).preferences().page;}catch(...){page_=0;failure();}preferences();if(page_)reload();
     }
     void layout(int width,int height,int density,HFONT font){dpi=density;const int x=NAV_WIDTH+14,w=width-x-12;
         const auto place=[&](int id,int px,int py,int pw,int ph,bool visible=true){const auto child=GetDlgItem(owner,id);MoveWindow(child,s(px),s(py),s(pw),s(ph),TRUE);ShowWindow(child,visible?SW_SHOW:SW_HIDE);SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);};
         place(Search,6,12,NAV_WIDTH-12,28);const int navigation[]{NavColor,NavHistory,NavPalette,NavTraditional,NavGradient,NavImage,NavFavorites};for(int i=0;i<7;++i)place(navigation[i],6,52+i*40,NAV_WIDTH-12,32);
-        const int contentControls[]{Source,From,To,Capacity,Copies,Coordinates,Clear,Backup,Restore,Name,Tags,Hex,Status,Open,Clipboard,Current,Count,Stop0,Stop0+1,Stop0+2,Stop0+3,Angle,Kind};
+        const int contentControls[]{Source,From,To,Capacity,Copies,Coordinates,Clear,Backup,Restore,Name,Tags,Hex,Status,Open,Clipboard,Current,Count,Stop0,Stop0+1,Stop0+2,Stop0+3,Angle,Kind,StopsLabel,AngleLabel,KindLabel};
         for(int id:contentControls)ShowWindow(GetDlgItem(owner,id),SW_HIDE);
         const bool history=page_==1&&!searching,favorites=page_==2&&!searching,images=page_==6&&!searching;int top=12,bottom=height-30;
         if(history){place(Source,x,12,110,160);place(From,x+120,12,114,26);place(To,x+244,12,114,26);place(Capacity,x+370,12,88,180);place(Copies,x,48,160,26);place(Coordinates,x+174,48,160,26);top=84;}
         if(history||favorites){place(Clear,x,height-62,100,26,history);place(Backup,x+110,height-62,72,26);place(Restore,x+192,height-62,114,26);bottom=height-70;}
         if(favorites&&editing){place(Name,x,12,150,26);place(Tags,x+158,12,220,26);place(Hex,x+386,12,150,26);top=48;}
         if(images){place(Open,x,12,96,26);place(Clipboard,x+104,12,96,26);place(Current,x+208,12,96,26);place(Count,x+312,12,96,150);top=48;}
-        if(page_==5&&gradientEditing&&!searching){for(int i=0;i<4;++i)place(Stop0+i,x+i*108,12,100,26,editedGradient&&i<int(editedGradient->colors.size()));place(Angle,x,46,80,26);place(Kind,x+88,46,120,120);top=84;}
+        if(page_==5&&gradientEditing&&!searching){
+            // 一行：颜色 [#…][#…]  角度 [90]  类型 [线性 ▾]
+            const int stops=editedGradient?int(std::min<std::size_t>(editedGradient->colors.size(),4)):0;int cx=x;
+            place(StopsLabel,cx,12,40,26);cx+=44;
+            for(int i=0;i<4;++i){place(Stop0+i,cx,12,92,26,i<stops);if(i<stops)cx+=98;}
+            cx+=10;place(AngleLabel,cx,12,40,26);cx+=44;place(Angle,cx,12,56,26);cx+=66;
+            place(KindLabel,cx,12,40,26);cx+=44;place(Kind,cx,12,100,120);top=48;}
         place(Status,x,height-26,w,22,page()!=0);
         view.place(x,top,w,std::max(40,bottom-top),density,font,!searching&&page_!=0,GlobalVar::isCurrentUIDarkMode);
         results.place(x,12,w,height-44,density,font,searching,GlobalVar::isCurrentUIDarkMode);
@@ -128,7 +143,7 @@ public:
     void reload(bool preserve=false){try{rows.clear();if(page_!=0)build(rows,page_);view.set(rows,page_==1||page_==2,false,preserve);if(searching)search();}catch(...){failure();}}
     void search(){searchText=text(Search);searching=!searchText.empty();searchRows.clear();results.set({});
         {std::lock_guard lock(searchMutex);++searchGeneration;pendingSearch=searchText;searchPending=searching;readyGeneration=0;}
-        if(searching){status(trW(L"正在搜索全部颜色…",L"Searching all colors…",L"正在搜尋全部色彩…"));SetTimer(owner,73,40,nullptr);
+        if(searching){status(trW(L"正在搜索全部颜色…",L"Searching all colors…",L"正在搜尋全部色彩…"),false);SetTimer(owner,73,40,nullptr);
             if(!searchWorker.joinable())searchWorker=std::jthread([this](std::stop_token stop){for(;;){std::wstring query;uint64_t generation;
                 {std::unique_lock lock(searchMutex);searchWake.wait(lock,[&]{return stop.stop_requested()||searchPending;});if(stop.stop_requested())return;query=pendingSearch;generation=searchGeneration;searchPending=false;}
                 std::vector<ColorFlow::Item> found;bool failed=false;try{for(int page=1;page<=6&&!stop.stop_requested();++page){const auto first=found.size();build(found,page,query);const wchar_t* names[]{L"",trW(L"取色历史",L"History",L"取色歷史"),trW(L"收藏颜色",L"Favorites",L"收藏色彩"),trW(L"色卡",L"Palettes",L"色卡"),trW(L"传统色",L"Traditional",L"傳統色"),trW(L"渐变色",L"Gradients",L"漸層色"),trW(L"图片色卡",L"Image palettes",L"圖片色卡")};for(size_t i=first;i<found.size();++i)found[i].group=std::wstring(names[page])+L" / "+found[i].group;
@@ -138,7 +153,7 @@ public:
         }else KillTimer(owner,73);SendMessageW(owner,WM_SIZE,0,0);}
     void searchTimer(){std::vector<ColorFlow::Item> found;bool failed;
         {std::lock_guard lock(searchMutex);if(!readyGeneration||readyGeneration!=searchGeneration)return;readyGeneration=0;found=std::move(pendingResults);failed=searchFailed;}
-        KillTimer(owner,73);if(failed){failure();return;}searchRows=std::move(found);results.set(searchRows);status((std::to_wstring(searchRows.size())+trW(L" 个结果 · 右键跳到来源",L" results · right-click to locate",L" 個結果 · 右鍵跳到來源")).c_str());}
+        KillTimer(owner,73);if(failed){failure();return;}searchRows=std::move(found);results.set(searchRows);status((std::to_wstring(searchRows.size())+trW(L" 个结果 · 右键跳到来源",L" results · right-click to locate",L" 個結果 · 右鍵跳到來源")).c_str(),false);}
     void timer(){KillTimer(owner,71);search();}
     void wheel(short delta){if(searching)results.wheel(delta);else if(page_!=0)view.wheel(delta);}
     void theme(bool dark){view.theme(dark);results.theme(dark);}
@@ -147,7 +162,7 @@ public:
     void addImage(const cv::Mat& image,const std::wstring& name){const int counts[]{3,5,6,8,12};const int choice=std::clamp(int(SendDlgItemMessageW(owner,Count,CB_GETCURSEL,0,0)),0,4);const auto colors=ColorCatalog::extract(image,counts[choice]);
         if(colors.empty()){status(trW(L"图片没有有效非透明颜色",L"No non-transparent image colors",L"圖片沒有有效非透明色彩"));return;}ColorLibrary::Asset asset;asset.kind=2;asset.name=name;asset.group=trW(L"图片色卡",L"Image palettes",L"圖片色卡");for(const auto& c:colors){asset.colors.push_back(c.color);asset.weights.push_back(int(std::lround(c.fraction*1000000)));}ColorLibrary::Store(path_).asset(asset);reload(true);}
     void startImages(std::vector<std::filesystem::path> files){if(files.empty())return;if(imageRunning){status(trW(L"正在处理上一批图片",L"Previous image batch is still running",L"正在處理上一批圖片"));return;}if(imageWorker.joinable())imageWorker.join();
-        const int counts[]{3,5,6,8,12};const int count=counts[std::clamp(int(SendDlgItemMessageW(owner,Count,CB_GETCURSEL,0,0)),0,4)];imageRunning=true;imageReady=false;status(trW(L"正在后台提取色卡…",L"Extracting palettes…",L"正在背景擷取色卡…"));SetTimer(owner,72,40,nullptr);
+        const int counts[]{3,5,6,8,12};const int count=counts[std::clamp(int(SendDlgItemMessageW(owner,Count,CB_GETCURSEL,0,0)),0,4)];imageRunning=true;imageReady=false;status(trW(L"正在后台提取色卡…",L"Extracting palettes…",L"正在背景擷取色卡…"),false);SetTimer(owner,72,40,nullptr);
         imageWorker=std::jthread([this,files=std::move(files),count](std::stop_token stop){std::vector<ColorLibrary::Asset> output;bool failed=false;const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
             for(const auto& file:files){if(stop.stop_requested())break;try{const auto image=ColorCatalog::readImage(file);const auto colors=ColorCatalog::extract(image,count);if(colors.empty()){failed=true;continue;}ColorLibrary::Asset value;value.kind=2;value.name=file.filename().wstring();value.group=L"image";for(const auto& c:colors){value.colors.push_back(c.color);value.weights.push_back(int(std::lround(c.fraction*1000000)));}output.push_back(std::move(value));}catch(...){failed=true;}}
             {std::lock_guard lock(imageMutex);pendingImages=std::move(output);imageError=failed;}if(SUCCEEDED(com))CoUninitialize();imageRunning=false;imageReady=true;});
