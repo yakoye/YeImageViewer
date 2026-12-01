@@ -12,9 +12,22 @@ struct Rect {
     int height = 0;
 };
 
+// 内容区的设计坐标（下面各矩形都在这 500×350 里）。
 inline constexpr int WIDTH = 500;
 inline constexpr int HEIGHT = 350;
 inline constexpr int BASE_DPI = 96;
+
+// 整张首页（= 无图启动时的窗口客户区）和设置窗口差不多大（维护者 2026-12-01）：
+// 原来窗口正好 500×350，底部浮动工具栏压住了「设置」按钮，点不到。
+// 内容放大 1.3 倍、水平居中，竖直方向在「去掉底部工具栏那一截」的空间里居中。
+inline constexpr int CANVAS_WIDTH = 900;
+inline constexpr int CANVAS_HEIGHT = 640;
+inline constexpr int CONTENT_SCALE_NUM = 13, CONTENT_SCALE_DEN = 10;
+inline constexpr int TOOLBAR_RESERVE = 84;   // 工具栏 50 + 底边距 20 + 悬停显现区 12，再留一点
+inline constexpr int CONTENT_WIDTH = WIDTH * CONTENT_SCALE_NUM / CONTENT_SCALE_DEN;    // 650
+inline constexpr int CONTENT_HEIGHT = HEIGHT * CONTENT_SCALE_NUM / CONTENT_SCALE_DEN;  // 455
+inline constexpr int CONTENT_X = (CANVAS_WIDTH - CONTENT_WIDTH) / 2;
+inline constexpr int CONTENT_Y = (CANVAS_HEIGHT - TOOLBAR_RESERVE - CONTENT_HEIGHT) / 2;
 inline constexpr Rect TITLE{ 40, 18, 420, 36 };
 inline constexpr Rect SUBTITLE{ 40, 54, 420, 24 };
 inline constexpr Rect OPEN_BUTTON{ 36, 92, 428, 66 };
@@ -30,8 +43,18 @@ constexpr int scaleForDpi(int value, int dpi) {
     return dpi > 0 ? (value * dpi + BASE_DPI / 2) / BASE_DPI : value;
 }
 
+// 整张首页在该 DPI 下的像素尺寸（窗口客户区按它定）
 constexpr Rect nativeCanvas(int dpi) {
-    return { 0, 0, scaleForDpi(WIDTH, dpi), scaleForDpi(HEIGHT, dpi) };
+    return { 0, 0, scaleForDpi(CANVAS_WIDTH, dpi), scaleForDpi(CANVAS_HEIGHT, dpi) };
+}
+// 内容区按放大后的 DPI 画，文字和圆角都是原生清晰度，不是位图放大
+constexpr int contentDpi(int dpi) {
+    return (dpi > 0 ? dpi : BASE_DPI) * CONTENT_SCALE_NUM / CONTENT_SCALE_DEN;
+}
+// 内容区在整张首页里的位置（像素）
+constexpr Rect contentPlacement(int dpi) {
+    return { scaleForDpi(CONTENT_X, dpi), scaleForDpi(CONTENT_Y, dpi),
+             scaleForDpi(WIDTH, contentDpi(dpi)), scaleForDpi(HEIGHT, contentDpi(dpi)) };
 }
 
 constexpr bool isInside(const Rect& rect) {
@@ -52,26 +75,22 @@ constexpr bool contains(const Rect& rect, int x, int y) {
 // Map a client-area click through the rendered home-screen rectangle. This
 // keeps the primary action functional when Windows DPI or window fitting scales
 // the 500 x 350 canvas.
-constexpr bool hitOpenButton(const Rect& renderedHome, int clientX, int clientY) {
+// 客户区一点 → 内容区设计坐标：先按整张首页实际画出来的矩形折回 900×640，再去掉内容区偏移、除以放大倍数。
+constexpr bool hitContentRect(const Rect& target, const Rect& renderedHome, int clientX, int clientY) {
     if (renderedHome.width <= 0 || renderedHome.height <= 0 ||
         !contains(renderedHome, clientX, clientY))
         return false;
-    const int sourceX = static_cast<int>(
-        static_cast<int64_t>(clientX - renderedHome.x) * WIDTH / renderedHome.width);
-    const int sourceY = static_cast<int>(
-        static_cast<int64_t>(clientY - renderedHome.y) * HEIGHT / renderedHome.height);
-    return contains(OPEN_BUTTON, sourceX, sourceY);
+    const int64_t canvasX = static_cast<int64_t>(clientX - renderedHome.x) * CANVAS_WIDTH * 1000 / renderedHome.width;
+    const int64_t canvasY = static_cast<int64_t>(clientY - renderedHome.y) * CANVAS_HEIGHT * 1000 / renderedHome.height;
+    const int sourceX = static_cast<int>((canvasX - CONTENT_X * 1000LL) * CONTENT_SCALE_DEN / CONTENT_SCALE_NUM / 1000);
+    const int sourceY = static_cast<int>((canvasY - CONTENT_Y * 1000LL) * CONTENT_SCALE_DEN / CONTENT_SCALE_NUM / 1000);
+    return contains(target, sourceX, sourceY);
 }
-
+constexpr bool hitOpenButton(const Rect& renderedHome, int clientX, int clientY) {
+    return hitContentRect(OPEN_BUTTON, renderedHome, clientX, clientY);
+}
 constexpr bool hitSettingsButton(const Rect& renderedHome, int clientX, int clientY) {
-    if (renderedHome.width <= 0 || renderedHome.height <= 0 ||
-        !contains(renderedHome, clientX, clientY))
-        return false;
-    const int sourceX = static_cast<int>(
-        static_cast<int64_t>(clientX - renderedHome.x) * WIDTH / renderedHome.width);
-    const int sourceY = static_cast<int>(
-        static_cast<int64_t>(clientY - renderedHome.y) * HEIGHT / renderedHome.height);
-    return contains(SETTINGS_BUTTON, sourceX, sourceY);
+    return hitContentRect(SETTINGS_BUTTON, renderedHome, clientX, clientY);
 }
 
 constexpr bool hasSeparatedGuideCards() {
@@ -92,5 +111,7 @@ inline constexpr bool USES_RASTER_HERO_IMAGE = false;
 static_assert(isInside(TITLE) && isInside(SUBTITLE));
 static_assert(isInside(OPEN_BUTTON) && isInside(SETTINGS_BUTTON));
 static_assert(hasSeparatedGuideCards());
+static_assert(CONTENT_X >= 0 && CONTENT_Y >= 0 && CONTENT_X + CONTENT_WIDTH <= CANVAS_WIDTH &&
+    CONTENT_Y + CONTENT_HEIGHT <= CANVAS_HEIGHT - TOOLBAR_RESERVE);
 
 }

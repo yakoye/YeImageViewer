@@ -1614,8 +1614,12 @@ public:
         const UINT dpi = GetDpiForWindow(m_hWnd);
         const auto homeCanvas = HomeScreenLayout::nativeCanvas(
             static_cast<int>(dpi));
+        const int maxClientWidth = (monitorInfo.rcWork.right - monitorInfo.rcWork.left) * 9 / 10;
+        const int maxClientHeight = (monitorInfo.rcWork.bottom - monitorInfo.rcWork.top) * 9 / 10;
+        const double shrink = std::min({ 1.0, double(maxClientWidth) / std::max(1, homeCanvas.width),
+            double(maxClientHeight) / std::max(1, homeCanvas.height) });
         RECT outerRect{ 0, 0,
-            homeCanvas.width, homeCanvas.height };
+            int(homeCanvas.width * shrink), int(homeCanvas.height * shrink) };
         const auto style = static_cast<DWORD>(GetWindowLongPtrW(m_hWnd, GWL_STYLE));
         const auto extendedStyle = static_cast<DWORD>(
             GetWindowLongPtrW(m_hWnd, GWL_EXSTYLE));
@@ -3413,6 +3417,9 @@ public:
             break;
         case ShortcutConfig::Action::ToggleReader:
             OnContextMenuCommand(WPARAM(ContextMenu::readerToggle));
+            break;
+        case ShortcutConfig::Action::CopyFile:
+            OnContextMenuCommand(WPARAM(ContextMenu::copyImageFile));
             break;
         }
         return true;

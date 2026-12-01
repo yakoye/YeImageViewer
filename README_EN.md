@@ -38,7 +38,7 @@ This project is based on [JarkViewer](https://github.com/jark006/JarkViewer) and
 4. Pan: use `Ctrl + mouse wheel` vertically and `Shift + mouse wheel` horizontally, drag with the mouse, or press `W` / `A` / `S` / `D`
 5. Image information: click the mouse wheel, or press `Tab` / `I`
 6. Fullscreen: double-click, or press `F` / `F11`
-7. Copy image: `Ctrl + C`
+7. Copy image: `Ctrl + C`; copy the original file (paste it into Explorer, ChatGPT, chat apps…): `Ctrl + Shift + C`, or Copy › Copy file in the context menu
 8. Print image: use the context menu, or press `Ctrl + P`; adjust color mode, brightness/contrast, rotation, paper orientation and size (fit / fill / custom percentage)
 9. Settings: use the bottom-right toolbar, or press `F1`
 10. Browse frames: use the top controls, or press `J` / `K` / `L`

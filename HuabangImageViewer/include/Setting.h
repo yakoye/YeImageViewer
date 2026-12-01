@@ -214,6 +214,7 @@ private:
             ShortcutItem{ ShortcutConfig::Action::OpenFile, "打开图片", "Open image", "開啟圖片" },
             ShortcutItem{ ShortcutConfig::Action::ExportFrames, "导出全部帧", "Export all frames", "匯出全部影格" },
             ShortcutItem{ ShortcutConfig::Action::CopyImage, "复制图片", "Copy image", "複製圖片" },
+            ShortcutItem{ ShortcutConfig::Action::CopyFile, "复制文件（原图）", "Copy file (original)", "複製檔案（原圖）" },
             ShortcutItem{ ShortcutConfig::Action::PrintImage, "打印图片", "Print image", "列印圖片" },
             ShortcutItem{ ShortcutConfig::Action::CloseImage, "关闭图片", "Close image", "關閉圖片" },
             ShortcutItem{ ShortcutConfig::Action::CloseViewer, "关闭看图窗口", "Close viewer", "關閉看圖視窗" },

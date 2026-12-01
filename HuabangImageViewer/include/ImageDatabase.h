@@ -456,17 +456,19 @@ public:
         const int language = std::clamp(static_cast<int>(GlobalVar::settingParameter.UI_LANG), 0, 2);
         const bool dark = GlobalVar::isCurrentUIDarkMode;
         const std::size_t cacheIndex = static_cast<std::size_t>(language) * 2 + (dark ? 1 : 0);
-        auto& home = homeMats[cacheIndex];
-        if (!home.empty() && homeMatDpis[cacheIndex] == dpi)
-            return home;
+        auto& cached = homeMats[cacheIndex];
+        if (!cached.empty() && homeMatDpis[cacheIndex] == dpi)
+            return cached;
         homeMatDpis[cacheIndex] = dpi;
 
-        const auto scaled = [dpi](int value) {
-            return std::max(1, HomeScreenLayout::scaleForDpi(value, dpi));
+        // 内容区按放大后的 DPI 画（文字原生清晰），再贴进和设置窗口差不多大的整张首页里
+        const int contentDpi = HomeScreenLayout::contentDpi(dpi);
+        const auto scaled = [contentDpi](int value) {
+            return std::max(1, HomeScreenLayout::scaleForDpi(value, contentDpi));
         };
         const auto& t = SettingsTheme::get(dark);
 
-        home = cv::Mat(scaled(HomeScreenLayout::HEIGHT), scaled(HomeScreenLayout::WIDTH),
+        cv::Mat home(scaled(HomeScreenLayout::HEIGHT), scaled(HomeScreenLayout::WIDTH),
             CV_8UC4, jarkUtils::to_cv_scalar(t.page));
 
         const auto toRect = [&](const HomeScreenLayout::Rect& rect) {
@@ -544,7 +546,15 @@ public:
             scaled(SettingsTheme::RADIUS_CONTROL), std::max(1, scaled(1)));
         drawer.setSize(scaled(SettingsTheme::FONT_BODY));
         drawer.putAlignCenter(home, toRect(HomeScreenLayout::SETTINGS_BUTTON), tr("设置", "Settings", "設定"), t.text);
-        return home;
+
+        const auto canvasRect = HomeScreenLayout::nativeCanvas(dpi);
+        cv::Mat canvas(canvasRect.height, canvasRect.width, CV_8UC4, jarkUtils::to_cv_scalar(t.page));
+        const auto place = HomeScreenLayout::contentPlacement(dpi);
+        const cv::Rect target = cv::Rect(place.x, place.y, home.cols, home.rows) & cv::Rect(0, 0, canvas.cols, canvas.rows);
+        if (!target.empty())
+            home(cv::Rect(0, 0, target.width, target.height)).copyTo(canvas(target));
+        cached = canvas;
+        return cached;
     }
 
 

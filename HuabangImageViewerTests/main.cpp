@@ -2367,7 +2367,7 @@ void expectSettingsPage() {
         const auto row = keyboardRow(keyboard, i), cap = keyCap(keyboard, i), clear = keyClear(keyboard, i);
         keys &= row.bottom() <= keyboardFooter(keyboard).y && cap.right() <= clear.x && clear.right() <= row.right() && cap.y >= row.y && cap.bottom() <= row.bottom();
     }
-    passOrFail("all 37 shortcut rows fit the keyboard card with key box and clear button side by side", keys);
+    passOrFail("every shortcut row fits the keyboard card with key box and clear button side by side", keys);
     const auto association = blockRect(Block::Association);
     bool tags = associationTag(association, 82).bottom() + 12 <= associationButton(association, 0).y;
     for (int i = 0; i < 4; ++i) tags &= associationButton(association, i).bottom() <= association.bottom();
@@ -2630,37 +2630,54 @@ void expectHomeScreenLayout() {
         HomeScreenLayout::GUIDE_CARDS.front().y +
             HomeScreenLayout::GUIDE_CARDS.front().height < HomeScreenLayout::SETTINGS_BUTTON.y &&
         HomeScreenLayout::SETTINGS_BUTTON.x * 2 + HomeScreenLayout::SETTINGS_BUTTON.width == HomeScreenLayout::WIDTH);
+    // 内容区设计坐标 → 整张首页按 rendered 画出来时的客户区坐标
+    const auto toClient = [](const HomeScreenLayout::Rect& rendered, double ux, double uy) {
+        const double cx = HomeScreenLayout::CONTENT_X + ux * HomeScreenLayout::CONTENT_SCALE_NUM / HomeScreenLayout::CONTENT_SCALE_DEN;
+        const double cy = HomeScreenLayout::CONTENT_Y + uy * HomeScreenLayout::CONTENT_SCALE_NUM / HomeScreenLayout::CONTENT_SCALE_DEN;
+        return std::pair<int, int>{ rendered.x + int(cx * rendered.width / HomeScreenLayout::CANVAS_WIDTH),
+                                    rendered.y + int(cy * rendered.height / HomeScreenLayout::CANVAS_HEIGHT) };
+    };
     {
         // 维护者 2026-12-01：首页加能直接点的「设置」。按渲染后的矩形（DPI/窗口缩放后）点它的中心要命中，
         // 点打开按钮的中心不能误命中设置。
-        const HomeScreenLayout::Rect rendered{ 100, 50, 750, 525 };
+        const HomeScreenLayout::Rect rendered{ 100, 50, 1350, 960 };
         const auto& b = HomeScreenLayout::SETTINGS_BUTTON;
         const auto& o = HomeScreenLayout::OPEN_BUTTON;
-        const int sx = rendered.x + (b.x + b.width / 2) * 3 / 2, sy = rendered.y + (b.y + b.height / 2) * 3 / 2;
-        const int ox = rendered.x + (o.x + o.width / 2) * 3 / 2, oy = rendered.y + (o.y + o.height / 2) * 3 / 2;
+        const auto [sx, sy] = toClient(rendered, b.x + b.width / 2.0, b.y + b.height / 2.0);
+        const auto [ox, oy] = toClient(rendered, o.x + o.width / 2.0, o.y + o.height / 2.0);
         passOrFail("the home settings button is hit through a scaled render and does not steal the open button",
             HomeScreenLayout::hitSettingsButton(rendered, sx, sy) && !HomeScreenLayout::hitOpenButton(rendered, sx, sy) &&
             HomeScreenLayout::hitOpenButton(rendered, ox, oy) && !HomeScreenLayout::hitSettingsButton(rendered, ox, oy));
     }
+    // 维护者 2026-12-01：首页「设置」被底部浮动工具栏压住点不到。首页做成和设置窗口差不多大，
+    // 任何 DPI 下设置按钮（整个内容区）都在工具栏和它的悬停显现区上方。
+    bool clearOfToolbar = HomeScreenLayout::CANVAS_WIDTH == 900 && HomeScreenLayout::CANVAS_HEIGHT == 640;
+    for (int dpi : { 96, 120, 144, 192 }) {
+        const auto canvas = HomeScreenLayout::nativeCanvas(dpi);
+        const auto place = HomeScreenLayout::contentPlacement(dpi);
+        const auto bar = OverlayLayout::toolbarRect(canvas.width, canvas.height, dpi);
+        const int settingsBottom = place.y + HomeScreenLayout::scaleForDpi(
+            HomeScreenLayout::SETTINGS_BUTTON.y + HomeScreenLayout::SETTINGS_BUTTON.height, HomeScreenLayout::contentDpi(dpi));
+        clearOfToolbar &= settingsBottom <= bar.y - HomeScreenLayout::scaleForDpi(12, dpi) &&
+            place.x >= 0 && place.x + place.width <= canvas.width;
+    }
+    passOrFail("the home page is settings-sized and the toolbar never covers the settings button", clearOfToolbar);
     passOrFail("startup text is generated at native monitor DPI without post-raster enlargement",
-        HomeScreenLayout::nativeCanvas(96).width == 500 &&
-        HomeScreenLayout::nativeCanvas(96).height == 350 &&
-        HomeScreenLayout::nativeCanvas(144).width == 750 &&
-        HomeScreenLayout::nativeCanvas(144).height == 525);
-    const int buttonCenterX = HomeScreenLayout::OPEN_BUTTON.x +
-        HomeScreenLayout::OPEN_BUTTON.width / 2;
-    const int buttonCenterY = HomeScreenLayout::OPEN_BUTTON.y +
-        HomeScreenLayout::OPEN_BUTTON.height / 2;
-    passOrFail("startup open button hit target follows native and DPI-scaled rendering",
-        HomeScreenLayout::hitOpenButton(
-            { 0, 0, HomeScreenLayout::WIDTH, HomeScreenLayout::HEIGHT },
-            buttonCenterX, buttonCenterY) &&
-        HomeScreenLayout::hitOpenButton(
-            { 50, 75, HomeScreenLayout::WIDTH * 2, HomeScreenLayout::HEIGHT * 2 },
-            50 + buttonCenterX * 2, 75 + buttonCenterY * 2) &&
-        !HomeScreenLayout::hitOpenButton(
-            { 50, 75, HomeScreenLayout::WIDTH * 2, HomeScreenLayout::HEIGHT * 2 },
-            50 + 8, 75 + 8));
+        HomeScreenLayout::nativeCanvas(96).width == 900 &&
+        HomeScreenLayout::nativeCanvas(96).height == 640 &&
+        HomeScreenLayout::nativeCanvas(144).width == 1350 &&
+        HomeScreenLayout::nativeCanvas(144).height == 960 &&
+        HomeScreenLayout::contentDpi(96) == 124 && HomeScreenLayout::contentDpi(144) == 187);
+    {
+        const auto& o = HomeScreenLayout::OPEN_BUTTON;
+        const HomeScreenLayout::Rect native{ 0, 0, HomeScreenLayout::CANVAS_WIDTH, HomeScreenLayout::CANVAS_HEIGHT };
+        const HomeScreenLayout::Rect doubled{ 50, 75, HomeScreenLayout::CANVAS_WIDTH * 2, HomeScreenLayout::CANVAS_HEIGHT * 2 };
+        const auto [nx, ny] = toClient(native, o.x + o.width / 2.0, o.y + o.height / 2.0);
+        const auto [dx, dy] = toClient(doubled, o.x + o.width / 2.0, o.y + o.height / 2.0);
+        passOrFail("startup open button hit target follows native and DPI-scaled rendering",
+            HomeScreenLayout::hitOpenButton(native, nx, ny) && HomeScreenLayout::hitOpenButton(doubled, dx, dy) &&
+            !HomeScreenLayout::hitOpenButton(doubled, 50 + 8, 75 + 8));
+    }
 }
 
 void expectTextRendering() {
@@ -3089,8 +3106,11 @@ void expectShortcutConfig() {
         ShortcutConfig::getWheelAction(storage.data(),3)==ShortcutConfig::WheelAction::SwitchImage &&
         ShortcutConfig::getReaderWheelAction(storage.data(),3)==ShortcutConfig::WheelAction::SwitchImage);
     passOrFail("Continuous reader appends a configurable Ctrl R action",
-        static_cast<int>(ShortcutConfig::Action::Count)==37 &&
         storage[ShortcutConfig::BINDING_BASE_INDEX+36]==ShortcutConfig::binding('R',ShortcutConfig::MODIFIER_CONTROL));
+    passOrFail("copy file is appended last with Ctrl Shift C",
+        static_cast<int>(ShortcutConfig::Action::Count)==38 &&
+        ShortcutConfig::actionIndex(ShortcutConfig::Action::CopyFile)==37 &&
+        storage[ShortcutConfig::BINDING_BASE_INDEX+37]==ShortcutConfig::binding('C',ShortcutConfig::MODIFIER_CONTROL|ShortcutConfig::MODIFIER_SHIFT));
     passOrFail("Ctrl right-click always opens the menu without changing plain right-click",
         ContextMenuPolicy::rightClickOpensMenu(0, false) &&
         ContextMenuPolicy::rightClickOpensMenu(0, true) &&
@@ -3159,9 +3179,26 @@ void expectShortcutConfig() {
         if(version>=5)preserved&=std::equal(before.begin()+5,before.begin()+8,old.begin()+5);
         for(std::size_t n=0;n<ShortcutConfig::bindingCountForVersion(version);++n)preserved&=old[16+n]==before[16+n];
         passOrFail("v1-v7升级保留既有滚轮和按键，Alt独立初始化，Ctrl R冲突不抢占",
-            preserved&&old[8]==3&&old[9]==3&&old[52]==(conflict?0:key));
+            preserved&&old[8]==3&&old[9]==3&&old[52]==(conflict?0:key)&&
+            old[53]==ShortcutConfig::binding('C',ShortcutConfig::MODIFIER_CONTROL|ShortcutConfig::MODIFIER_SHIFT));
         const auto once=old;ShortcutConfig::initialize(old.data(),old.size());
         passOrFail("第二次读取不重复迁移",old==once);
+    }
+    {
+        // v8 → v9：只给新增的「复制文件」补 Ctrl+Shift+C；用户已把这组键派给别的动作时留空、原绑定不动
+        const auto copyFileKey = ShortcutConfig::binding('C', ShortcutConfig::MODIFIER_CONTROL | ShortcutConfig::MODIFIER_SHIFT);
+        for (bool conflict : { false, true }) {
+            std::array<uint32_t, 777> v8{}; ShortcutConfig::reset(v8.data(), v8.size());
+            v8[1] = 8; v8[16 + 37] = 0xDEADu;   // v8 还没有第 38 个动作，这一格是垃圾值
+            if (conflict) v8[16 + ShortcutConfig::actionIndex(ShortcutConfig::Action::OpenFile)] = copyFileKey;
+            const auto before = v8;
+            ShortcutConfig::initialize(v8.data(), v8.size());
+            bool kept = true;
+            for (std::size_t n = 0; n < 37; ++n) kept &= v8[16 + n] == before[16 + n];
+            passOrFail(conflict ? "v8 upgrade leaves copy file unbound when Ctrl Shift C is already taken"
+                                : "v8 upgrade gives copy file Ctrl Shift C and keeps every other binding",
+                kept && v8[1] == ShortcutConfig::STORAGE_VERSION && v8[16 + 37] == (conflict ? 0u : copyFileKey));
+        }
     }
     {
         auto custom=storage;ShortcutConfig::setWheelAction(custom.data(),3,ShortcutConfig::WheelAction::PanHorizontal);

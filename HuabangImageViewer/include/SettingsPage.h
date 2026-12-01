@@ -117,7 +117,7 @@ namespace SettingsPage {
     enum class Block : uint8_t { Option, Editors, Targets, Association, Wheel, Keyboard, About };
 
     inline constexpr int MAX_EDITORS = 10;
-    inline constexpr int KEYBOARD_ROWS = 37;
+    inline constexpr int KEYBOARD_ROWS = 38;
     inline constexpr int ASSOC_COLUMNS = 8, ASSOC_TAG_H = 30, ASSOC_GAP = 6;
     inline constexpr int ASSOC_TAG_W = (CARD_W - ROW_PAD * 2 - ASSOC_GAP * (ASSOC_COLUMNS - 1)) / ASSOC_COLUMNS;
     inline constexpr int ABOUT_H = 452;
