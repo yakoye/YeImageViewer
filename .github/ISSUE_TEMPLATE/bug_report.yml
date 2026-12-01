@@ -9,9 +9,9 @@ body:
       options:
         - 不确定
         # BEGIN RELEASE OPTIONS
+        - v1.41.0
         - v1.39.1
         - v1.39.0
-        - v1.38.2
         # END RELEASE OPTIONS
         - 旧版或其他版本
       default: 0
