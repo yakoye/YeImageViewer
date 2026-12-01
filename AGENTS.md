@@ -4,7 +4,19 @@ This file provides guidance to Codex and other coding agents when working with c
 
 ## 项目概览
 
-YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查看器，使用 C++23、Win32、Direct3D 11 和 OpenCV 构建。它重点支持大量静态图、动图、RAW、LivePhoto/MotionPhoto、EXIF 信息显示、打印/简单编辑和文件关联。
+Huabang ImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查看器，使用 C++23、Win32、Direct3D 11 和 OpenCV 构建。它重点支持大量静态图、动图、RAW、LivePhoto/MotionPhoto、EXIF 信息显示、打印/简单编辑和文件关联。
+
+## 工程规范（必读，优先于下文的一切习惯做法）
+
+`docs/规范/` 是整个工程的规矩，开工前读 `docs/规范/README.md`：
+
+- **维护者是唯一的产品决策人。** 用户/论坛/Issue 的需求和维护者取向冲突时以维护者为准，**先问再做**；
+  加工具栏按钮、加顶层菜单项、加设置、改默认值一律视为可能冲突。裁决记在 `docs/规范/反馈跟踪.md`。
+- 硬约束清单（H1～H13）和「谁来拦」在 `docs/规范/README.md`；界面统一规则在 `docs/规范/界面规范.md`；
+  犯过的错在 `docs/规范/错误复盘.md`，同类错误不许再犯。
+- 每轮开工先读问题箱：`./scripts/read-inbox.ps1`（文件在 `\\192.168.7.100\Downloads\yakoye-release\Huabang-ImageViewer\问题箱.md`），
+  再看 GitHub Issues 和小众软件发布帖（地址在反馈跟踪.md）。
+- 发布到 GitHub 只用 `./scripts/publish-github-release.ps1`（默认演练，`-Publish` 需维护者同意），不手敲 git 打标签。
 
 ## 常用命令
 
@@ -21,8 +33,8 @@ YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查�
 ./runTests.ps1
 
 # 运行已构建程序
-./x64/Release/YeImageViewer.exe
-./x64/Release/YeImageViewer.exe "D:/path/to/image.png"
+./x64/Release/huabang-imageviewer.exe
+./x64/Release/huabang-imageviewer.exe "D:/path/to/image.png"
 ```
 
 每次修改后必须运行 `runTests.ps1`，保证 Release x64 编译和全部已登记回归用例通过；行为变更还需手动冒烟验证受影响流程。每个已修复缺陷都必须新增能在修复前失败、修复后通过的自动化测试，并把真实复现素材保存在 `test/`（素材过大或涉及隐私时需改为最小化夹具）。
@@ -43,33 +55,33 @@ YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查�
   2. `./buildRelease.ps1`，输出的 `Build stamp` 里的提交号应是刚才那次提交。
   3. `./packageRelease.ps1` 打包并自动归档到本地和 NAS 两处（`scripts/archive-release.ps1`），
      每次构建一个目录，逐文件核对大小和 SHA-256；工作区不干净或构建的提交号不是 HEAD 时拒绝打包归档：
-     - 本地 `C:\Users\color\Downloads\yakoye-release\YeImageViewer\v<版本>\v<版本>_<提交号>_<yyyyMMdd-HHmm>\`
-     - NAS `\\192.168.7.100\Downloads\yakoye-release\YeImageViewer\v<版本>\v<版本>_<提交号>_<yyyyMMdd-HHmm>\`
+     - 本地 `C:\Users\color\Downloads\yakoye-release\Huabang-ImageViewer\v<版本>\v<版本>_<提交号>_<yyyyMMdd-HHmm>\`
+     - NAS `\\192.168.7.100\Downloads\yakoye-release\Huabang-ImageViewer\v<版本>\v<版本>_<提交号>_<yyyyMMdd-HHmm>\`
   4. 归档后维护者先手动测试那份包；同时继续跑 `./run-release-tests.ps1` 等自动测试。
   5. 每轮交付时告诉维护者：归档目录、本轮新功能该怎么手动试、测试素材放在哪里。
 - 推送到 GitHub、建 Release、回复论坛仍然要维护者明确同意后才做。
-- 真窗口测试开始前和发真实键鼠前都调 `Wait-YeViewerDesktopTestSlot`（`scripts/Wait-DesktopTestSlot.ps1`）：
+- 真窗口测试开始前和发真实键鼠前都调 `Wait-HuabangViewerDesktopTestSlot`（`scripts/Wait-DesktopTestSlot.ps1`）：
   发现别的项目的自动化测试进程，或检查那 2 秒里还有键鼠输入（有人在手测），就暂停，每 60 秒再查一次，
   一直等到空闲再继续，不关闭也不干扰别的进程。新增会发真实输入的测试脚本也要先调它。
 
 ## 构建前提
 
-- 项目文件是 `YeImageViewer/YeImageViewer.vcxproj`，工具集为 `v145`，语言标准为 C++23，目标平台为 x64；需要安装支持 v145 工具集的 Visual Studio/Build Tools。
-- `YeImageViewer.vcxproj` 中 `VcpkgEnabled=false`，默认使用仓库内的静态库目录：`YeImageViewer/lib*`、`YeImageViewer/libffmpeg`、`YeImageViewer/include`。
+- 项目文件是 `HuabangImageViewer/HuabangImageViewer.vcxproj`，工具集为 `v145`，语言标准为 C++23，目标平台为 x64；需要安装支持 v145 工具集的 Visual Studio/Build Tools。
+- `HuabangImageViewer.vcxproj` 中 `VcpkgEnabled=false`，默认使用仓库内的静态库目录：`HuabangImageViewer/lib*`、`HuabangImageViewer/libffmpeg`、`HuabangImageViewer/include`。
 - README 说明第三方静态库需从 release 的 `static_lib` 包准备；如果改为 vcpkg，需要在项目属性中启用并补齐依赖。
 - `avif.lib` 与 `heif.lib` 不能直接用上游 `static_lib` 包里的：本仓库去掉了它们携带的 aom / x265 编码器（看图软件只解码），主程序也不再链接 `x265-static.lib`。新环境先跑 `./scripts/build-thirdparty-slim.ps1 -Install` 重建，否则链接失败。
 - `lib/libdeflate.lib` 由 `./scripts/build-libdeflate.ps1 -Install` 生成，大 PNG 的快路径要用它整块解压。缺了会链接失败。
 - `libopencv/zlib.lib` 换成了 zlib-ng 的 compat 构建（`./scripts/build-zlib-ng.ps1 -Install`）。不换也能链接能跑，只是 PNG 解压慢约 1.4 倍——一张 291 MB 的 16 位 PNG 差 0.45 秒。`include/` 下的 zlib 头文件已经是 zlib-ng 的，compat 模式不改符号名（`zlib_name_mangling.h` 是空的），和原版 zlib.lib 混用也不会出问题。
-- Release 输出程序位于 `x64/Release/YeImageViewer.exe`，中间文件位于 `YeImageViewer/x64/<Configuration>/YeImageViewer`。
+- Release 输出程序位于 `x64/Release/huabang-imageviewer.exe`，中间文件位于 `HuabangImageViewer/x64/<Configuration>/HuabangImageViewer`。
 
 ## 高层架构
 
-- `YeImageViewer/src/main.cpp` 定义 `YeImageViewerApp` 和 `wWinMain`。入口初始化 Exiv2 BMFF、禁用 IME、初始化 COM，然后创建窗口、解析命令行图片路径并进入主循环。
-- `YeImageViewer/include/D3D11App.h` 与 `YeImageViewer/src/D3D11App.cpp` 提供 Win32 窗口、消息分发、Direct3D 11 设备/交换链和 `PresentCanvas()`。业务层通过继承并实现鼠标、键盘、拖放、右键菜单和绘制回调。
-- `YeImageViewer/include/ImageDatabase.h` 与 `YeImageViewer/src/ImageDatabase.cpp` 负责图片加载、格式分派、EXIF 处理和 LRU 缓存。核心路径是 `ImageDatabase::loader()` → `myLoader()` → 按扩展名调用 JXL/WP2/AVIF/HEIF/RAW/SVG/PSD/OpenCV/WIC/FFmpeg 等解码器 → 统一转为 OpenCV `cv::Mat`。
-- `YeImageViewer/include/jarkUtils.h` 与 `YeImageViewer/src/jarkUtils.cpp` 集中放置 Win32/OpenCV 工具、主题/设置全局状态、剪贴板、全屏、资源读取、文件操作和日志。
-- `YeImageViewer/include/Printer.h` 和 `YeImageViewer/include/Setting.h` 是打印与设置界面，均继承自轻量基类 `YeImageViewer/include/MatWindow.h`。`MatWindow` 用纯 Win32 API（`RegisterClassExW` + `CreateWindowExW` + 自己的 `wndProc` 与消息循环）创建独立窗口，子类把 UI 绘制到 `cv::Mat m_uiCanvas` 上，最后通过 GDI `StretchDIBits` 把 BGRA Mat 贴到窗口 DC，这里 OpenCV 只用作画布像素操作（`cv::rectangle`、`cv::cvtColor` 等）。
-- `YeImageViewer/src/TextDrawer.cpp`、`stringRes.cpp`、`exifParse.cpp`、`videoDecoder.cpp`、`blpDecoder.cpp` 分别支撑文字绘制、多语言字符串、元数据解析、视频帧解码和 BLP 解码。
+- `HuabangImageViewer/src/main.cpp` 定义 `HuabangImageViewerApp` 和 `wWinMain`。入口初始化 Exiv2 BMFF、禁用 IME、初始化 COM，然后创建窗口、解析命令行图片路径并进入主循环。
+- `HuabangImageViewer/include/D3D11App.h` 与 `HuabangImageViewer/src/D3D11App.cpp` 提供 Win32 窗口、消息分发、Direct3D 11 设备/交换链和 `PresentCanvas()`。业务层通过继承并实现鼠标、键盘、拖放、右键菜单和绘制回调。
+- `HuabangImageViewer/include/ImageDatabase.h` 与 `HuabangImageViewer/src/ImageDatabase.cpp` 负责图片加载、格式分派、EXIF 处理和 LRU 缓存。核心路径是 `ImageDatabase::loader()` → `myLoader()` → 按扩展名调用 JXL/WP2/AVIF/HEIF/RAW/SVG/PSD/OpenCV/WIC/FFmpeg 等解码器 → 统一转为 OpenCV `cv::Mat`。
+- `HuabangImageViewer/include/jarkUtils.h` 与 `HuabangImageViewer/src/jarkUtils.cpp` 集中放置 Win32/OpenCV 工具、主题/设置全局状态、剪贴板、全屏、资源读取、文件操作和日志。
+- `HuabangImageViewer/include/Printer.h` 和 `HuabangImageViewer/include/Setting.h` 是打印与设置界面，均继承自轻量基类 `HuabangImageViewer/include/MatWindow.h`。`MatWindow` 用纯 Win32 API（`RegisterClassExW` + `CreateWindowExW` + 自己的 `wndProc` 与消息循环）创建独立窗口，子类把 UI 绘制到 `cv::Mat m_uiCanvas` 上，最后通过 GDI `StretchDIBits` 把 BGRA Mat 贴到窗口 DC，这里 OpenCV 只用作画布像素操作（`cv::rectangle`、`cv::cvtColor` 等）。
+- `HuabangImageViewer/src/TextDrawer.cpp`、`stringRes.cpp`、`exifParse.cpp`、`videoDecoder.cpp`、`blpDecoder.cpp` 分别支撑文字绘制、多语言字符串、元数据解析、视频帧解码和 BLP 解码。
 
 ## 代码约定
 
@@ -79,11 +91,11 @@ YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查�
 
 ## 运行时数据流
 
-1. `wWinMain` 读取命令行路径并调用 `YeImageViewerApp::initOpenFile()`。
+1. `wWinMain` 读取命令行路径并调用 `HuabangImageViewerApp::initOpenFile()`。
 2. `initOpenFile()` 扫描同目录下所有受支持图片扩展，按 Windows 自然排序建立 `imgFileList`。
 3. 当前图片通过 `ImageDatabase::getSafePtr()` 进入缓存；切换图片时会预取相邻图片。
 4. 鼠标、键盘、滚轮、拖放和菜单事件转成 `ActionENUM` 放入 `OperateQueue`。
-5. `YeImageViewerApp::DrawScene()` 消费操作队列，更新缩放、平移、旋转、帧索引、EXIF 显示、打印/设置窗口等状态。
+5. `HuabangImageViewerApp::DrawScene()` 消费操作队列，更新缩放、平移、旋转、帧索引、EXIF 显示、打印/设置窗口等状态。
 6. 当前帧绘制到 CPU 端 `cv::Mat mainCanvas`，最后通过 `D3D11App::PresentCanvas()` 上传到 D3D11 纹理并显示。
 
 ## 修改注意事项
@@ -94,7 +106,7 @@ YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查�
   未经本轮明确授权不要公开发布；候选包不能覆盖正式版或既有候选包。
   NAS 不可用时仍交付本地包并明确说明。不能只交付源码和报告让用户无法试用。
 
-- `SettingParameter` 按固定 4096 字节持久化在 `YeImageViewer.db` 开头；不要随意调整成员顺序、大小或删除保留字段，否则会破坏旧设置兼容性。
+- `SettingParameter` 按固定 4096 字节持久化在 `huabang-imageviewer.db` 开头；不要随意调整成员顺序、大小或删除保留字段，否则会破坏旧设置兼容性。
 - 那 4096 字节之后是 UTF-8 文本区（`ConfigFile.h`），外部编辑器、复制/移动目标、图片旋转记录都写在那里，落地文件只有本体、缩略图 DLL 和这一个配置。写设置必须用 `r+b` 就地改写，用 `wb` 会截断文件、把文本区连同三样配置一起抹掉。三块数据各认自己的键前缀，保存时要把别人的行原样带回去（`ConfigFile::foreignLines`）。
 - 新增图片格式时，同时检查 `ImageDatabase::supportExt` / `supportRaw`、加载分派逻辑、EXIF/方向处理、设置页文件关联列表和 README 格式列表。
 - UI 文本来自 `stringRes`（三列：0 简体中文 / 1 English / 2 繁體中文，表在 `stringRes.cpp`，三选一工具在 `UiLanguage.h`）。加语言要同时改两张表、`Setting.h` 的语言单选和 `ShortcutItem` 的名字列。
@@ -141,7 +153,7 @@ YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查�
   系数、不看算出来的边长，一张 10000x1 的图缩到 800 宽，高就成了 `round(1 * 0.08) = 0`，
   预览窗口建不起来——点「打印」什么都不发生，也没有任何提示。`limitSizeTo16K` 是同一个毛病。
   打印线程是 detach 的且没有 try/catch，这类退化尺寸一旦让 OpenCV 抛出来就是整个进程没了。
-- 缩略图组件（`YeThumbnailProvider.dll`）的用例在单元测试程序里：它直接 `LoadLibrary`
+- 缩略图组件（`HuabangThumbnailProvider.dll`）的用例在单元测试程序里：它直接 `LoadLibrary`
   构建产物那份 DLL，走 `DllGetClassObject` → `IInitializeWithStream` →
   `IThumbnailProvider::GetThumbnail`，和资源管理器调它的路子一样，但不依赖注册表、
   不受 shell 缩略图缓存干扰。注册了哪些扩展看 `ThumbnailRegistrar.h` 的
@@ -187,7 +199,7 @@ YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查�
   `data()` 不保证有结尾零——现在的调用方都传 `wstring` 所以一直没出事，
   传 `substr` 的视图就会读过界。
 - 发布就是绿色版，**不做安装程序**。`packageRelease.ps1` 出三样：裸的
-  `YeImageViewer.exe`、`...-portable.zip`（Windows 自带能解压）、`...-portable.7z`
+  `huabang-imageviewer.exe`、`...-portable.zip`（Windows 自带能解压）、`...-portable.7z`
   （最小）。压缩包里 exe 躺在根目录，不要再埋进 `x64\Release\`。
   曾经有个 7z SFX 一键安装器，已经删掉：SFX 的版本信息写着 `7z Setup SFX small`，
   Windows 的「程序兼容性助手」据此判定它是安装程序，而它退出时又不写卸载注册项，
@@ -195,7 +207,7 @@ YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查�
   装不装都一样。打包契约测试现在反过来禁止 SFX 回来。
   `installLocal.ps1` 保留——它是 PowerShell 脚本，不触发兼容性助手。
 - 真窗口测试要在临时目录里跑自己那份 exe 和素材，**别直接用仓库里的**。
-  旋转角度和每图缩放是持久化的（存在 exe 旁边的 `YeImageViewer.db` 里），直接跑的话
+  旋转角度和每图缩放是持久化的（存在 exe 旁边的 `huabang-imageviewer.db` 里），直接跑的话
   每次起始状态都不一样：实测连跑六轮，起始缩放 17%/46%/9%，旋转顺时针90°/180°/
   逆时针90°/无。结果不可重现的测试没法用来判断「是不是真的坏了」，而且还会把旋转
   记录写进开发目录的配置、影响别的环节。
@@ -221,7 +233,7 @@ YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查�
   两段颜色在 `SettingLayout.h`，各自压在卡片底色上的对比度由 `ContrastRatio.h`
   按 WCAG 公式算、单元测试盯着（正文 4.5:1，红心按图形算 3:1）。别直接套信息面板
   那套强调蓝——设置页的卡片底比面板底亮一截，同一个蓝摆过来只剩 4.48:1。
-  收款码是 `YeImageViewer/file/donate-{alipay,wechat}.png`，从原始收款海报里裁出码本体
+  收款码是 `HuabangImageViewer/file/donate-{alipay,wechat}.png`，从原始收款海报里裁出码本体
   再补静区做成的。**换图或改显示尺寸之后必须跑 `runTests.ps1` 的「赞赏收款码」一环**：
   它逐像素量静区够不够四个模块、显示尺寸下每个模块够不够四个像素。踩过一次——
   按 184 逻辑像素画时支付宝那个码（41 模块）每模块不到四个像素，边界糊成灰的，
@@ -239,11 +251,16 @@ YeImageViewer 是基于 JarkViewer 开发的 Windows 10/11 x64 原生图片查�
   别用「数一数 Z 序上面有几个窗口和它相交」来判遮挡：那个窗口多数时候并没有真画出来，
   读数照样平稳，照这个判定会把本来能跑的环节变成永远 SKIPPED，比假失败还糟。
   置顶只改 Z 序，解码时序和渲染路径都不受影响；置顶之后仍被盖才是真环境问题，记 SKIPPED。
-- 查「打开一张图为什么慢」用 `YEIMAGEVIEWER_STARTUP_TRACE=<文件路径>` 环境变量（见 `StartupTrace.h`），会记下 CRT 静态初始化、建窗口、建 D3D 设备、解码、格式转换、色彩管理、首帧绘制各段的时刻。没设环境变量时一个字节都不写。
+- 查「打开一张图为什么慢」用 `HUABANG_IMAGEVIEWER_STARTUP_TRACE=<文件路径>` 环境变量（见 `StartupTrace.h`），会记下 CRT 静态初始化、建窗口、建 D3D 设备、解码、格式转换、色彩管理、首帧绘制各段的时刻。没设环境变量时一个字节都不写。
 - 建 D3D 设备要七十多毫秒，建窗口只要五毫秒。图片解码在 `onWindowCreated()` 里就派出去了，和建设备并行跑；启动那一次的 `initOpenFile` 要传 `keepWarmCache = true`，否则 `imgDB.clear()` 会把在途的解码作废。
 - 别再去给 libpng 的去滤波写 SIMD。做过一轮完整的：libpng 自带的 SSE2 只覆盖 3 和 4 字节像素（`intel/intel_init.c` 里 `if (bpp == 3) ... else if (bpp == 4)`），16 位图是 6 或 8 字节像素，确实掉回标量。补齐 6/8 字节的 SSE2 实现之后，自检确认结果与规范逐字节一致，解码耗时却一点没变——A/B 各跑四轮：原版 1506/1513/1513/1523 ms，SIMD 版 1512/1524/1594/1608 ms。
   原因是这一步受内存带宽限制，不受计算限制：SIMD 版每行（9000 像素 × 6 字节）25.4 µs，期间读 row、读 prev、写 row 共 162 KB，折合 6.4 GB/s，正好顶在单线程内存带宽上。libpng 原本的标量实现早就撞在同一堵墙上了。
   顺带记两件事：量性能必须多跑几轮取中位数，这次先后被两个单次测量（1733、1646）误导过；另外别拿「按规范直写的参考实现」当标量基线去算加速比，libpng 自己那份优化过的 C 比参考实现快十倍。
-- 色彩管理排在解码之后，直接顶在出图时间上：源和目标同色彩空间时整步跳过（绝大多数图都是这种情况），大图按行分块并行。改 `ColorManager::applyToMat` 之后要跑 `./x64/Release/YeImageViewer.exe --color-selftest <文件>`，它用生产代码验证恒等真被跳过、并行结果和串行逐字节相同。
+- 色彩管理排在解码之后，直接顶在出图时间上：源和目标同色彩空间时整步跳过（绝大多数图都是这种情况），大图按行分块并行。改 `ColorManager::applyToMat` 之后要跑 `./x64/Release/huabang-imageviewer.exe --color-selftest <文件>`，它用生产代码验证恒等真被跳过、并行结果和串行逐字节相同。
+- 工程 2026-11-30 由 YeImageViewer 改名为 **Huabang ImageViewer**（程序 `huabang-imageviewer.exe`、设置 `huabang-imageviewer.db`）。
+  **写进用户文件里的格式标记不跟着改名**：设置文件头 `"YeImageViewerSetting"`、取色偏好 magic `"YeImageViewer.ColorPicker"`、
+  旧配置文件名 `YeImageViewer.editors.ini` / `YeImageViewer.rotations.db`——改了老用户的设置会整份作废且不报错（源码检查盯着）。
+  旧名字的设置文件、颜色数据目录、文件关联都在第一次启动时迁移，见 `LegacyRegistration.h` 和 `ColorLibrary::defaultPath`；
+  注册表迁移只在新 exe 放在旧 exe 原目录时做，测试在临时目录跑的副本不会碰用户的关联。
 - 主窗口渲染路径以 OpenCV `cv::Mat` 作为 CPU 画布，再交给 Direct3D 显示；避免在高频绘制路径中引入阻塞 I/O 或昂贵同步操作。
 - Debug 构建会分配控制台并启用 `JARK_LOG`；Release 下日志宏为空。

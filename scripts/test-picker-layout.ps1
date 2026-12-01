@@ -1,8 +1,8 @@
-param([string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/YeImageViewer.exe'),[string]$OutputDirectory)
+param([string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/huabang-imageviewer.exe'),[string]$OutputDirectory)
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $viewerPath=(Resolve-Path -LiteralPath $Viewer).Path
-if(-not $OutputDirectory){$OutputDirectory=Join-Path ([IO.Path]::GetTempPath()) ('YePickerLayout-'+[guid]::NewGuid().ToString('N'))}
+if(-not $OutputDirectory){$OutputDirectory=Join-Path ([IO.Path]::GetTempPath()) ('HuabangPickerLayout-'+[guid]::NewGuid().ToString('N'))}
 if(Test-Path -LiteralPath $OutputDirectory){throw '拒绝覆盖既有离屏证据目录'}
 [void](New-Item -ItemType Directory -Path $OutputDirectory)
 $report=Join-Path ([IO.Path]::GetFullPath($OutputDirectory)) 'layout.txt'

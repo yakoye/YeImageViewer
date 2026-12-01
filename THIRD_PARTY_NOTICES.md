@@ -2,7 +2,7 @@
 
 ## Phosphor eyedropper / palette
 
-`YeImageViewer/file/icons/color-picker.svg`、`color-palette.svg`采用Phosphor Icons regular eyedropper / palette路径，仅将currentColor固定为本项目图标色。palette来源：https://github.com/phosphor-icons/core/blob/main/assets/regular/palette.svg 。
+`HuabangImageViewer/file/icons/color-picker.svg`、`color-palette.svg`采用Phosphor Icons regular eyedropper / palette路径，仅将currentColor固定为本项目图标色。palette来源：https://github.com/phosphor-icons/core/blob/main/assets/regular/palette.svg 。
 来源：https://github.com/phosphor-icons/core/blob/main/assets/regular/eyedropper.svg
 
 MIT License
@@ -29,7 +29,7 @@ SOFTWARE.
 
 ## IconPark
 
-The five overlay toolbar icons in `YeImageViewer/file/icons` adapt path geometry
+The five overlay toolbar icons in `HuabangImageViewer/file/icons` adapt path geometry
 from ByteDance IconPark. They have been restyled and embedded as local SVG
 resources.
 
@@ -144,7 +144,7 @@ SOFTWARE.
 本次用户明确同意提取参考数据库。仅提取静态色名/色值/分类/渐变端点，不执行脚本、不复制应用代码、图像或品牌。来源uTools团队颜色助手5.0.1，参考脚本SHA-256：BD2C89EEFB0115498DBF6912F641D6F7D818446DDE04D30F478116F8842A118A。此部分不宣称属于上述MIT授权，不据此声称第三方已授予公开再分发权；v1.39.0按用户明确要求保留当前数据；本记录不构成对第三方授权范围的独立确认。渐变仅导入2～4色标数据，其他复杂条目不截断。
 # PhotoCraft 图层与通道后端
 
-`YeLayerBackend.dll` 直接使用 [PhotoCraft](https://github.com/storytold/photocraft) 的 PSD 解析、文档模型、CPU 合成及其依赖模块；固定源码版本为 `9b18f57344ff70d6f5aa640a0db7bc55596d5324`。本项目新增的 C ABI 适配层位于 `tools/layer-backend`，Win32 停靠界面保留本项目实现。`PsdBlendModes.h` 的混合菜单键及顺序改编自 `crates/color/src/blend.rs`。未复制品牌资源。
+`HuabangLayerBackend.dll` 直接使用 [PhotoCraft](https://github.com/storytold/photocraft) 的 PSD 解析、文档模型、CPU 合成及其依赖模块；固定源码版本为 `9b18f57344ff70d6f5aa640a0db7bc55596d5324`。本项目新增的 C ABI 适配层位于 `tools/layer-backend`，Win32 停靠界面保留本项目实现。`PsdBlendModes.h` 的混合菜单键及顺序改编自 `crates/color/src/blend.rs`。未复制品牌资源。
 
 PhotoCraft 代码按 MIT 许可使用。完整上游 NOTICE、许可与实际依赖归属由构建脚本生成到 `LAYER_BACKEND_NOTICES.txt`，必须随 DLL 一起分发。这里只说明来源，不将上游自述的兼容率当成本项目验收结果。
 

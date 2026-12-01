@@ -1,5 +1,5 @@
 param(
-    [string]$Viewer = (Join-Path $PSScriptRoot '../x64/Release/YeImageViewer.exe'),
+    [string]$Viewer = (Join-Path $PSScriptRoot '../x64/Release/huabang-imageviewer.exe'),
     [string]$Fixture = (Join-Path $PSScriptRoot '../test/format corpus/files/common.png'),
     [ValidateSet('All', 'Menu', 'Monitor')][string]$Mode = 'All'
 )
@@ -7,7 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'Wait-DesktopTestSlot.ps1')
-Wait-YeViewerDesktopTestSlot
+. (Join-Path $PSScriptRoot 'SettingsLocate.ps1')
+Wait-HuabangViewerDesktopTestSlot
 
 # 真窗口回归：每轮用独立 exe、配置和最小图片夹具，不能污染开发目录的设置。
 if (-not ('MenuMonitorRegressionNative' -as [type])) {
@@ -109,26 +110,24 @@ function Send-WindowMessage([IntPtr]$Window, [uint32]$Message, [uint32]$Value = 
     [void][MenuMonitorRegressionNative]::PostMessage($Window, $Message, [UIntPtr]$Value, [IntPtr]$Data)
 }
 
-function Click-Setting([IntPtr]$Window, [int]$X, [int]$Y) {
-    $scale = [MenuMonitorRegressionNative]::GetDpiForWindow($Window) / 96.0
-    $point = ([int][Math]::Round($X * $scale) -band 65535) -bor
-        (([int][Math]::Round($Y * $scale) -band 65535) -shl 16)
-    Send-WindowMessage $Window 0x0201 1 $point
-    Send-WindowMessage $Window 0x0202 0 $point
+# 设置窗口控件不写死坐标：按定位消息找到控件并点击（scripts/SettingsLocate.ps1）。
+function Click-Setting([IntPtr]$Window, [string]$Kind, [int]$Index, [int]$Option) {
+    Wait-HuabangSettingsReady $Window
+    [void](Invoke-HuabangSettingsClick $Window $Kind $Index $Option)
     Start-Sleep -Milliseconds 150
 }
 
 $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-$tempRoot = Join-Path $tempBase ('YeImageViewer-MenuMonitor-' + [guid]::NewGuid().ToString('N'))
-$originalMonitorOverride = $env:YEIMAGEVIEWER_TEST_PRIMARY_MONITOR
+$tempRoot = Join-Path $tempBase ('HuabangImageViewer-MenuMonitor-' + [guid]::NewGuid().ToString('N'))
+$originalMonitorOverride = $env:HUABANG_IMAGEVIEWER_TEST_PRIMARY_MONITOR
 $originalDpi = [MenuMonitorRegressionNative]::SetThreadDpiAwarenessContext([IntPtr](-4))
 $originalCursor = New-Object MenuMonitorRegressionNative+POINT
 [void][MenuMonitorRegressionNative]::GetCursorPos([ref]$originalCursor)
 $process = $null
 try {
-    $env:YEIMAGEVIEWER_TEST_PRIMARY_MONITOR = $null
+    $env:HUABANG_IMAGEVIEWER_TEST_PRIMARY_MONITOR = $null
     [void](New-Item -ItemType Directory -Path $tempRoot)
-    $testViewer = Join-Path $tempRoot 'YeImageViewer.exe'
+    $testViewer = Join-Path $tempRoot 'huabang-imageviewer.exe'
     $image = Join-Path $tempRoot 'common.png'
     Copy-Item -LiteralPath $Viewer -Destination $testViewer
     Copy-Item -LiteralPath $Fixture -Destination $image
@@ -159,20 +158,20 @@ try {
     }
     function Open-Settings([IntPtr]$Window) {
         Send-WindowMessage $Window 0x0100 0x70
-        Wait-Condition { [MenuMonitorRegressionNative]::FindWindow($process.Id, 'YeImageViewerSettingWnd') -ne [IntPtr]::Zero } '设置窗口未打开'
-        return [MenuMonitorRegressionNative]::FindWindow($process.Id, 'YeImageViewerSettingWnd')
+        Wait-Condition { [MenuMonitorRegressionNative]::FindWindow($process.Id, 'HuabangImageViewerSettingWnd') -ne [IntPtr]::Zero } '设置窗口未打开'
+        return [MenuMonitorRegressionNative]::FindWindow($process.Id, 'HuabangImageViewerSettingWnd')
     }
     function Close-Settings([IntPtr]$Window) {
         Send-WindowMessage $Window 0x0010
-        Wait-Condition { [MenuMonitorRegressionNative]::FindWindow($process.Id, 'YeImageViewerSettingWnd') -eq [IntPtr]::Zero } '设置窗口未关闭'
+        Wait-Condition { [MenuMonitorRegressionNative]::FindWindow($process.Id, 'HuabangImageViewerSettingWnd') -eq [IntPtr]::Zero } '设置窗口未关闭'
         Start-Sleep -Milliseconds 200
     }
 
     if ($Mode -ne 'Monitor') {
         $window = Start-TestViewer
         $settings = Open-Settings $window
-        # 常规第 4 组的第 2 项：右键退出。几何对应 SettingLayout / SettingCommand。
-        Click-Setting $settings 480 431
+        # 旧「显示与交互」第 4 行（下标 3）的第 2 项：右键退出。
+        Click-Setting $settings LegacyRadio 3 1
         Close-Settings $settings
         $point = 200 -bor (150 -shl 16)
         foreach ($releaseControlFirst in @($false, $true)) {
@@ -199,7 +198,7 @@ try {
             Wait-Condition { -not [MenuMonitorRegressionNative]::MenuOpen($window) } 'Ctrl 菜单未取消'
             Send-WindowMessage $window 0x0100 0x51
             Wait-Condition { [MenuMonitorRegressionNative]::Title($window).Contains('90') } '取消菜单后 Ctrl 状态卡住，普通 Q 旋转快捷键失效'
-            Wait-YeViewerDesktopTestSlot
+            Wait-HuabangViewerDesktopTestSlot
             [MenuMonitorRegressionNative]::Activate($window)
             Wait-Condition { [MenuMonitorRegressionNative]::GetForegroundWindow() -eq $window } '键盘菜单测试前，窗口未获得前台'
             [MenuMonitorRegressionNative]::keybd_event(0x10, 0, 0, [UIntPtr]::Zero)
@@ -222,8 +221,8 @@ try {
         Send-WindowMessage $window 0x0100 0x23
         1..3 | ForEach-Object { Send-WindowMessage $window 0x0100 0x26 }
         Send-WindowMessage $window 0x0100 0x0D
-        Wait-Condition { [MenuMonitorRegressionNative]::FindWindow($process.Id, 'YeImageViewerSettingWnd') -ne [IntPtr]::Zero } '固定菜单入口中的设置命令未执行'
-        Close-Settings ([MenuMonitorRegressionNative]::FindWindow($process.Id, 'YeImageViewerSettingWnd'))
+        Wait-Condition { [MenuMonitorRegressionNative]::FindWindow($process.Id, 'HuabangImageViewerSettingWnd') -ne [IntPtr]::Zero } '固定菜单入口中的设置命令未执行'
+        Close-Settings ([MenuMonitorRegressionNative]::FindWindow($process.Id, 'HuabangImageViewerSettingWnd'))
         Send-WindowMessage $window 0x0204 2 $point
         Send-WindowMessage $window 0x0205 0 $point
         if (-not $process.WaitForExit(6000)) { throw '未修饰右键没有保留退出行为' }
@@ -258,8 +257,8 @@ try {
             $window = Start-TestViewer $false
             if ([MenuMonitorRegressionNative]::WindowMonitor($window) -ne $secondary.Device) { throw '无图片启动未记住最后显示器' }
             $settings = Open-Settings $window
-            # 常规第 6 个复选框：记住最后使用显示器。默认选中，这里关闭。
-            Click-Setting $settings 420 194
+            # 旧第 6 个复选框（下标 5）：记住最后使用显示器。默认选中，这里关闭。
+            Click-Setting $settings LegacyCheckbox 5 0
             Close-Settings $settings
             Close-TestViewer $window
             $window = Start-TestViewer
@@ -276,10 +275,10 @@ finally {
     }
     [void][MenuMonitorRegressionNative]::SetCursorPos($originalCursor.X, $originalCursor.Y)
     [void][MenuMonitorRegressionNative]::SetThreadDpiAwarenessContext($originalDpi)
-    $env:YEIMAGEVIEWER_TEST_PRIMARY_MONITOR = $originalMonitorOverride
+    $env:HUABANG_IMAGEVIEWER_TEST_PRIMARY_MONITOR = $originalMonitorOverride
     $resolvedRoot = [IO.Path]::GetFullPath($tempRoot)
     if ($resolvedRoot.StartsWith($tempBase, [StringComparison]::OrdinalIgnoreCase) -and
-        (Split-Path -Leaf $resolvedRoot).StartsWith('YeImageViewer-MenuMonitor-')) {
+        (Split-Path -Leaf $resolvedRoot).StartsWith('HuabangImageViewer-MenuMonitor-')) {
         Remove-Item -LiteralPath $resolvedRoot -Recurse -Force
     }
 }

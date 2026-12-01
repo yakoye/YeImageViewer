@@ -14,7 +14,7 @@
 ./runTests.ps1
 ```
 
-首次准备可下载固定 SHA-256 的 Rust 1.95 Windows MSVC 便携工具链，只放在项目 `artifacts/rust-toolchain`；不修改用户或系统 PATH。正常构建使用 Cargo.lock 和固定源码。输出 `x64/Release/YeLayerBackend.dll` 及完整许可文本，打包时两者必须一起保留。主程序仍由原有 v145/C++23 构建。
+首次准备可下载固定 SHA-256 的 Rust 1.95 Windows MSVC 便携工具链，只放在项目 `artifacts/rust-toolchain`；不修改用户或系统 PATH。正常构建使用 Cargo.lock 和固定源码。输出 `x64/Release/HuabangLayerBackend.dll` 及完整许可文本，打包时两者必须一起保留。主程序仍由原有 v145/C++23 构建。
 
 ## C ABI v1
 
@@ -32,8 +32,8 @@
 ## 验证及边界
 
 ```powershell
-./x64/Release/YeImageViewerTests.exe --photocraft-selftest
-./x64/Release/YeImageViewer.exe --psd-layer-audit <文件> <诊断目录>
+./x64/Release/HuabangImageViewerTests.exe --photocraft-selftest
+./x64/Release/huabang-imageviewer.exe --psd-layer-audit <文件> <诊断目录>
 ```
 
 独立给定RGB/蒙版像素、CMYK旧路径失败对照、PSD/PSB 8/16/32位四压缩、取消/无效值恢复以及29个公开Photoshop合成参考已登记进核心回归。溶解只检查上游同样的随机密度标准，不能声称随机纹理逐像素一样。完整窗口回归仍是单独的发布闸门。

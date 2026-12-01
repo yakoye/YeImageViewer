@@ -11,6 +11,7 @@
       3. 语料测试 run-tests.ps1 -All                     阻断
       4. 大图渐进加载探针                                 阻断
       5. 翻页响应性探针                                   阻断
+      5b. 缩放动画探针（滚轮 ×1.15、锚点钉住、吸附）         阻断
       6. 实况照片声音探针（没有音频设备时记为跳过）          阻断
       7. 极端 PNG 测试集（素材不在本地时记为跳过）           阻断
       8. 性能压测 run-performance.ps1                    阻断
@@ -47,12 +48,12 @@ if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot "artifacts\release-gate"
 $stageDir = Join-Path $OutputDir "stages"
 New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
-$viewer = Join-Path $repoRoot "x64\Release\YeImageViewer.exe"
+$viewer = Join-Path $repoRoot "x64\Release\huabang-imageviewer.exe"
 $corpusReportDir = Join-Path $OutputDir "corpus"
 
 # 残留进程会让后续环节的构建和测量全部失真，每个环节前后都清一遍
 function Stop-ViewerProcesses {
-    Get-Process YeImageViewer -ErrorAction SilentlyContinue | ForEach-Object {
+    Get-Process huabang-imageviewer -ErrorAction SilentlyContinue | ForEach-Object {
         try { $_.Kill(); [void]$_.WaitForExit(3000) } catch {}
     }
 }
@@ -135,7 +136,7 @@ function Invoke-Stage {
 }
 
 $gateStart = Get-Date
-Write-Host "YeImageViewer 发布闸门"
+Write-Host "Huabang ImageViewer 发布闸门"
 Write-Host ("仓库：{0}" -f $repoRoot)
 Write-Host ("产出：{0}" -f $OutputDir)
 Write-Host ""
@@ -172,6 +173,14 @@ Invoke-Stage -Name "大图渐进加载探针" -LogName "04-progressive.log" -Blo
 
 Invoke-Stage -Name "翻页响应性探针" -LogName "05-paging.log" -Blocking $true `
     -Body { & (Join-Path $repoRoot "tools\image-test-runner\probe-paging-responsiveness.ps1") }
+
+# 发窗口消息、读状态探针，不发真实键鼠：滚轮倍率、锚点漂移、动画时长、「适合窗口 / 100%」吸附
+Invoke-Stage -Name "缩放动画探针" -LogName "05b-zoom-animation.log" -Blocking $true `
+    -Body { & (Join-Path $repoRoot "scripts\probe-zoom-animation.ps1") }
+
+# 图片信息浮动面板：独立窗口、整行复制（文件名行 = 完整路径）、复制全部、位置记住、关闭同步；发窗口消息，不发真实键鼠
+Invoke-Stage -Name "图片信息面板探针" -LogName "05c-info-panel.log" -Blocking $true `
+    -Body { & (Join-Path $repoRoot "scripts\probe-info-panel.ps1") }
 
 # 读音频会话电平判定：自动播放默认静音，空格重播与悬停「实况」标记出声
 Invoke-Stage -Name "实况照片声音探针" -LogName "06-live-audio.log" -Blocking $true `
@@ -224,7 +233,7 @@ $resultsPath = Join-Path $OutputDir "results.json"
     (New-Object Text.UTF8Encoding $false))
 
 $md = @()
-$md += "# YeImageViewer 发布闸门报告"
+$md += "# Huabang ImageViewer 发布闸门报告"
 $md += ""
 $md += ("- 结论：**{0}**" -f $(if ($gatePassed) { 'PASS' } else { 'FAIL' }))
 $md += ("- 生成时间：{0}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))
@@ -281,6 +290,13 @@ if ($skipped.Count -gt 0) {
     $md += "下列环节本次没跑，**不代表它们通过**："
     foreach ($s in $skipped) { $md += ("- {0}：{1}" -f $s.name, $s.detail) }
 }
+
+# 全量测试占着桌面时维护者会往问题箱里写问题，跑完一定要看到（docs/规范/README.md 硬约束 H12）。
+$md += ""
+$md += "## 问题箱"
+$md += ""
+try { $md += @(& (Join-Path $PSScriptRoot 'scripts/read-inbox.ps1') -AsMarkdown) }
+catch { $md += "问题箱读取失败：$($_.Exception.Message)" }
 
 $summaryPath = Join-Path $OutputDir "summary.md"
 ($md -join "`n") | Set-Content -LiteralPath $summaryPath -Encoding UTF8

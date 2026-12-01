@@ -4,11 +4,11 @@ Set-StrictMode -Version Latest
 & (Join-Path $PSScriptRoot 'test-color-candidate-package.ps1') -PackageDirectory $PackageDirectory -IntegrityOnly
 if($LASTEXITCODE -ne 0){throw '候选包完整性失败'}
 $package=(Resolve-Path -LiteralPath $PackageDirectory).Path
-$version=(Get-Item -LiteralPath (Join-Path $package 'YeImageViewer.exe')).VersionInfo.ProductVersion
-$root=Join-Path ([IO.Path]::GetTempPath()) ('YeImageViewer-CandidateOffscreen-'+[Guid]::NewGuid().ToString('N'))
-Expand-Archive -LiteralPath (Join-Path $package "YeImageViewer-v$version-win-x64-portable.zip") -DestinationPath $root
-$viewer=Join-Path $root 'YeImageViewer.exe'
-$env:YEIMAGEVIEWER_COLOR_DATA_DIR=Join-Path $root 'color-data'
+$version=(Get-Item -LiteralPath (Join-Path $package 'huabang-imageviewer.exe')).VersionInfo.ProductVersion
+$root=Join-Path ([IO.Path]::GetTempPath()) ('HuabangImageViewer-CandidateOffscreen-'+[Guid]::NewGuid().ToString('N'))
+Expand-Archive -LiteralPath (Join-Path $package "Huabang-ImageViewer-v$version-win-x64-portable.zip") -DestinationPath $root
+$viewer=Join-Path $root 'huabang-imageviewer.exe'
+$env:HUABANG_IMAGEVIEWER_COLOR_DATA_DIR=Join-Path $root 'color-data'
 function Invoke-Offscreen([string[]]$Arguments) {
     $start=[Diagnostics.ProcessStartInfo]::new($viewer);$start.UseShellExecute=$false
     foreach($argument in $Arguments){[void]$start.ArgumentList.Add($argument)}

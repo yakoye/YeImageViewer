@@ -25,7 +25,7 @@ Set-StrictMode -Version Latest
 $repoRoot = $RepoRoot
 
 # 默认关联的格式清单直接从程序的常量里读，避免脚本另抄一份、两边走偏
-$defaultExtSource = [IO.File]::ReadAllText((Join-Path $repoRoot "YeImageViewer\include\jarkUtils.h"))
+$defaultExtSource = [IO.File]::ReadAllText((Join-Path $repoRoot "HuabangImageViewer\include\jarkUtils.h"))
 if ($defaultExtSource -notmatch 'defaultExtList\{\s*\r?\n?\s*"([^"]+)"') {
     throw "Could not read SettingParameter::defaultExtList from jarkUtils.h."
 }
@@ -34,7 +34,7 @@ $expectedOpenWithExt = $Matches[1] -split ","
 Write-Host "Checking source-level invariants that no runtime test can catch..."
 
 # 停止标志与 wait 的谓词必须使用同一个互斥量，否则通知可落在检查与睡眠之间。
-$lruSource = [IO.File]::ReadAllText((Join-Path $repoRoot "YeImageViewer\include\LRU.h"))
+$lruSource = [IO.File]::ReadAllText((Join-Path $repoRoot "HuabangImageViewer\include\LRU.h"))
 $stopMethod = [regex]::Match($lruSource,
     '(?s)void stopPreloadWorker\(\)\s*\{(?<body>.*?)preload_cv\.notify_all\(\)')
 if (-not $stopMethod.Success -or $stopMethod.Groups['body'].Value -notmatch
@@ -53,7 +53,7 @@ Write-Host "PASS the progressive probe identifies the tested process window with
 # 一、三语字符串表。
 # 这两张表的索引是硬编码的，中间插一条就把后面全错位；而漏填一列会让界面
 # 当场显示空白。两样都不会让程序崩，所以只能在源码上盯。
-$stringResPath = Join-Path $repoRoot "YeImageViewer\src\stringRes.cpp"
+$stringResPath = Join-Path $repoRoot "HuabangImageViewer\src\stringRes.cpp"
 $stringResLines = Get-Content -LiteralPath $stringResPath -Encoding UTF8
 $stringLiteral = [regex]'"(?:[^"\\]|\\.)*"'
 $indexMarker = [regex]'//\s*(\d+)\s*$'
@@ -110,7 +110,7 @@ for ($lineNo = 0; $lineNo -lt $stringResLines.Count; $lineNo++) {
     }
 
     # 繁體列照抄英文是最常见的漏填方式：界面不空、不崩，但繁體用户看到英文。
-    # 三列全同是正常的（YeImageViewer、English 这类专有名词），所以只在
+    # 三列全同是正常的（Huabang ImageViewer、English 这类专有名词），所以只在
     # 简体和英文确实不同时才判。
     if ($texts[0] -ne $texts[1] -and $texts[2] -eq $texts[1]) {
         throw ("String table regression failed: ${currentTable} entry ${entryIndex} " +
@@ -153,7 +153,7 @@ Write-Host ("PASS both string tables are complete in all three languages " +
 # 繁體是 2，写成 == 0 会让繁體界面掉进英文分支。判繁體专属文案用 == 2 是对的，
 # 所以只拦 0。
 $languageOffenders = @()
-foreach ($source in Get-ChildItem -Path (Join-Path $repoRoot "YeImageViewer") -Recurse `
+foreach ($source in Get-ChildItem -Path (Join-Path $repoRoot "HuabangImageViewer") -Recurse `
         -Include *.cpp, *.h -File) {
     # 第三方库的头文件目录不参与
     if ($source.FullName -match '\\include\\(opencv2|exiv2|ffmpeg|libraw|libheif|libwebp2|jxl|aom|dav1d|libde265|libyuv|minizip|psdsdk)\\') {
@@ -180,7 +180,7 @@ Write-Host "PASS no code decides 'is the UI Chinese' by comparing UI_LANG agains
 # 预读线程跑的是派生类的 loader()，用的是派生类的成员。等基类析构才停就晚了：
 # 派生部分已经销毁，在途那次解码正访问已释放的内存。打开大图后立刻退出曾这样崩过。
 $lruDerived = @()
-foreach ($source in Get-ChildItem -Path (Join-Path $repoRoot "YeImageViewer") -Recurse `
+foreach ($source in Get-ChildItem -Path (Join-Path $repoRoot "HuabangImageViewer") -Recurse `
         -Include *.cpp, *.h -File) {
     $text = Get-Content -LiteralPath $source.FullName -Raw -Encoding UTF8
     foreach ($hit in [regex]::Matches($text, 'class\s+(\w+)\s*:\s*(?:public\s+)?LRU\s*<')) {
@@ -214,7 +214,7 @@ Write-Host ("PASS every LRU-derived cache stops its preload worker before its ow
 # 两份 README。少改一处不会报错，只会让某个格式「程序能开但没人告诉用户」或者
 # 「关联了却打不开」。这里从源码读真值，逐项核对。
 $imageDatabaseSource = Get-Content -LiteralPath `
-    (Join-Path $repoRoot "YeImageViewer\include\ImageDatabase.h") -Raw -Encoding UTF8
+    (Join-Path $repoRoot "HuabangImageViewer\include\ImageDatabase.h") -Raw -Encoding UTF8
 
 function Get-WideExtensionSet([string]$Source, [string]$Name) {
     $block = [regex]::Match($Source, "$Name\s*\{(.*?)\};", "Singleline")
@@ -325,7 +325,7 @@ Write-Host ("PASS the format lists agree across ImageDatabase, the default assoc
     "$($supportRawList.Count) RAW).")
 
 # 五、PSD/PSB 必须通过共享合成图解码器；禁止宽松 stb 兜底的假成功。
-$loaderSource = Get-Content -LiteralPath (Join-Path $repoRoot "YeImageViewer/src/ImageDatabase.cpp") -Raw -Encoding UTF8
+$loaderSource = Get-Content -LiteralPath (Join-Path $repoRoot "HuabangImageViewer/src/ImageDatabase.cpp") -Raw -Encoding UTF8
 $psdBranch = [regex]::Match($loaderSource, 'ext\s*==\s*L"psd".*?\r?\n\s*\}', 'Singleline')
 if (-not $psdBranch.Success -or -not $psdBranch.Value.Contains("loadPSD(") -or $psdBranch.Value.Contains("loadSTB(")) {
     throw "PSD loader regression failed: PSD branches must not bypass the shared composite decoder with stb."
@@ -344,7 +344,7 @@ Write-Host "PASS PSD/PSB use the shared composite decoder without permissive stb
 # 之后尺寸那一半只管住了深色那个颜色，任何尺寸的图只要左上角是 lightTheme.BG 就中招。
 # 精确判定是 ImageDatabase::isErrorTipsFrame（比 data 指针，母本就一份）。
 $themeGuessOffenders = @()
-foreach ($source in Get-ChildItem -Path (Join-Path $repoRoot "YeImageViewer") -Recurse `
+foreach ($source in Get-ChildItem -Path (Join-Path $repoRoot "HuabangImageViewer") -Recurse `
         -Include *.cpp, *.h -File) {
     if ($source.FullName -match '\\include\\(opencv2|exiv2|ffmpeg|libraw|libheif|libwebp2|jxl|aom|dav1d|libde265|libyuv|minizip|psdsdk)\\') {
         continue
@@ -375,7 +375,7 @@ if ($themeGuessOffenders.Count -gt 0) {
 Write-Host "PASS the built-in tips image is identified exactly, not guessed from a corner pixel."
 
 # 双向切换只改窗口；同步 WM_SIZE 不能把当前倍率替换成默认策略。
-$transitionSource=[IO.File]::ReadAllText((Join-Path $repoRoot 'YeImageViewer/src/main.cpp'))
+$transitionSource=[IO.File]::ReadAllText((Join-Path $repoRoot 'HuabangImageViewer/src/main.cpp'))
 $exitTransition=[regex]::Match($transitionSource,'(?s)void exitPresentationMode\(\).*?\n    // 命令行')
 if(-not $exitTransition.Success -or
     -not $exitTransition.Value.Contains('PresentationLayout::calculateWindowedAtScale') -or
@@ -394,8 +394,8 @@ Write-Host 'PASS 恢复边框保留实际显示倍率；窗口变化不重套图
 # 发 v1.37.4 时只改了 .rc，main.cpp 里的 appVersion 还停在 v1.37.3，于是关于页
 # 写着 v1.37.3、资源管理器属性页写着 1.37.4。两边都不报错，而原有的测试只校验
 # .rc 那两条，少改一处没有任何征兆。
-$versionSourcePath = Join-Path $repoRoot "YeImageViewer/src/main.cpp"
-$versionResourcePath = Join-Path $repoRoot "YeImageViewer/YeImageViewer.rc"
+$versionSourcePath = Join-Path $repoRoot "HuabangImageViewer/src/main.cpp"
+$versionResourcePath = Join-Path $repoRoot "HuabangImageViewer/HuabangImageViewer.rc"
 $appVersionMatch = [regex]::Match(
     (Get-Content -LiteralPath $versionSourcePath -Raw),
     'appVersion\s*=\s*L"v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)"')
@@ -409,7 +409,7 @@ $productVersionMatch = [regex]::Match($resourceText,
 $fileVersionMatch = [regex]::Match($resourceText,
     'VALUE\s+"FileVersion",\s*"([0-9]+(?:\.[0-9]+)*)"')
 if (-not $productVersionMatch.Success -or -not $fileVersionMatch.Success) {
-    throw "Version invariant failed: YeImageViewer.rc no longer carries both version strings."
+    throw "Version invariant failed: HuabangImageViewer.rc no longer carries both version strings."
 }
 $appVersion = $appVersionMatch.Groups[1].Value
 $productVersion = $productVersionMatch.Groups[1].Value
@@ -422,7 +422,7 @@ if ($appVersion -ne $productVersion) {
 $numericProductVersion = ($productVersion -split '-', 2)[0]
 if ($fileVersion -ne "$numericProductVersion.0") {
     throw ("Version invariant failed: FileVersion $fileVersion and ProductVersion " +
-        "$productVersion disagree in YeImageViewer.rc.")
+        "$productVersion disagree in HuabangImageViewer.rc.")
 }
 # 两份 README 开头那句「当前版本」也算一处，而且最容易漏：它离代码最远，
 # 发版时谁都想不起来。实测它一度停在 v1.37.2-rc1，而程序已经是 1.37.4 了。
@@ -459,3 +459,41 @@ if ($testReadmeMatch.Groups[1].Value -ne $fileVersion -or
 
 Write-Host ("PASS the About page, both READMEs, the test README, FileVersion, and " +
     "ProductVersion all say v$appVersion ($fileVersion).")
+
+# 右键菜单（docs/规范/界面规范.md 第 2 节）：顶层项数有上限，菜单文字必须三语。
+# 违反了照样编译运行——多一项只是菜单越来越长，写死 L"中文" 只是英文/繁體界面里冒出一行中文。
+$menuSource = [IO.File]::ReadAllText((Join-Path $repoRoot "HuabangImageViewer/src/D3D11App.cpp"))
+$menuBody = [regex]::Match($menuSource, '(?s)HMENU D3D11App::CreateContextMenu\(HWND hwnd\) \{(?<body>.*?)?
+    return hMenu;')
+if (-not $menuBody.Success) {
+    throw "Context menu invariant failed: D3D11App::CreateContextMenu could not be located, so the menu rules can no longer be checked."
+}
+$MaxTopLevelMenuItems = 24
+$topLevel = [regex]::Matches($menuBody.Groups['body'].Value, 'AppendMenuW\(\s*hMenu\s*,(?!\s*MF_SEPARATOR)').Count
+if ($topLevel -gt $MaxTopLevelMenuItems) {
+    throw ("Context menu invariant failed: the right-click menu has $topLevel top-level items (limit " +
+        "$MaxTopLevelMenuItems). Group related items into a submenu instead of adding another top-level entry.")
+}
+$rawLabels = [regex]::Matches($menuBody.Groups['body'].Value, 'AppendMenuW\(\s*\w+\s*,[^,;]*,[^,;]*,\s*L"')
+if ($rawLabels.Count -gt 0) {
+    throw ("Context menu invariant failed: $($rawLabels.Count) menu label(s) are raw L-string literals; " +
+        "use trW(简, English, 繁) or getUIStringW so all three UI languages get their own text.")
+}
+Write-Host "PASS the right-click menu has $topLevel top-level items (limit $MaxTopLevelMenuItems) and every label goes through trW/getUIStringW."
+
+# 改名（YeImageViewer → Huabang ImageViewer，2026-11-30）时整仓替换差点把这几个「写进用户文件里的格式标记」也换掉：
+# 设置文件头一换，老用户的设置整份作废、取色偏好读不出来，程序照常启动、不报任何错。
+# 它们是文件格式的一部分，不是产品名，永远不跟着改名。
+$legacyMarkers = @(
+    @{ File = "HuabangImageViewer/include/jarkUtils.h"; Text = 'settingHeader{ "YeImageViewerSetting" }'; What = "the settings file header" },
+    @{ File = "HuabangImageViewer/include/PickerPreferences.h"; Text = 'magic != "YeImageViewer.ColorPicker"'; What = "the picker preferences magic" },
+    @{ File = "HuabangImageViewer/include/ExternalEditorConfig.h"; Text = 'LEGACY_FILE_NAME[] = L"YeImageViewer.editors.ini"'; What = "the legacy editors file name" }
+)
+foreach ($marker in $legacyMarkers) {
+    $text = [IO.File]::ReadAllText((Join-Path $repoRoot $marker.File))
+    if (-not $text.Contains($marker.Text)) {
+        throw ("Legacy format invariant failed: $($marker.What) in $($marker.File) no longer reads " +
+            "$($marker.Text). It is stored inside users' files, so renaming it silently discards their data.")
+    }
+}
+Write-Host "PASS the settings header, picker magic and legacy file names still match what existing users' files contain."

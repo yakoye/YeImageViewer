@@ -22,7 +22,7 @@
 #   ./probe-progressive-load.ps1 -Image D:\path\to\huge.png
 
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot "..\..\x64\Release\YeImageViewer.exe"),
+    [string]$Exe = (Join-Path $PSScriptRoot "..\..\x64\Release\huabang-imageviewer.exe"),
     [string]$Image = (Join-Path $PSScriptRoot "..\..\test\bigimage\moon_81M.png"),
     [double]$Duration = 8.0,
     # 判定阈值
@@ -153,10 +153,15 @@ Write-Output ("图片: {0}  ({1:F1} MB)" -f $Image, ((Get-Item -LiteralPath $Ima
 Write-Output ""
 
 $temporaryBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-$runtimeRoot = Join-Path $temporaryBase ("YeImageViewer-Progressive-" + [Guid]::NewGuid().ToString("N"))
+$runtimeRoot = Join-Path $temporaryBase ("HuabangImageViewer-Progressive-" + [Guid]::NewGuid().ToString("N"))
 [void](New-Item -ItemType Directory -Path $runtimeRoot)
-$isolatedExe = Join-Path $runtimeRoot "YeImageViewer.exe"
+$isolatedExe = Join-Path $runtimeRoot "huabang-imageviewer.exe"
 Copy-Item -LiteralPath $Exe -Destination $isolatedExe
+# 这个探针逐帧读屏幕像素：有人在用桌面、或别的项目的自动化窗口在动，读数就会被搅乱
+# （2026-11-30 闸门里出过一次「预览与原图取景不一致」，同一时段桌面正被使用）。开窗前先等空闲。
+. (Join-Path $PSScriptRoot '../../scripts/Wait-DesktopTestSlot.ps1')
+Wait-HuabangViewerDesktopTestSlot
+# 计时必须在等空闲之后才开始：等桌面可能要好几分钟，先开表的话还没开窗就超时，报「窗口始终未出现」（2026-12-01 闸门）
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $proc = Start-Process -FilePath $isolatedExe -ArgumentList "`"$Image`"" -PassThru
 $hwnd = [IntPtr]::Zero
@@ -217,7 +222,7 @@ finally {
     }
     $resolvedRoot = [IO.Path]::GetFullPath($runtimeRoot)
     if ($resolvedRoot.StartsWith($temporaryBase, [StringComparison]::OrdinalIgnoreCase) -and
-        (Split-Path -Leaf $resolvedRoot).StartsWith("YeImageViewer-Progressive-", [StringComparison]::Ordinal)) {
+        (Split-Path -Leaf $resolvedRoot).StartsWith("HuabangImageViewer-Progressive-", [StringComparison]::Ordinal)) {
         Remove-Item -LiteralPath $resolvedRoot -Recurse -Force
     }
 }

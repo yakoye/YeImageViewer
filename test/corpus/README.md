@@ -1,4 +1,4 @@
-# YeImageViewer 图片语料测试集
+# Huabang ImageViewer 图片语料测试集
 
 这套语料回答的不是「某个扩展名能不能打开」，而是：解码结果对不对、异常文件会不会
 把程序搞死、极端尺寸和奇怪路径能不能扛住。它与既有的 `test/format corpus`（按扩展
@@ -190,7 +190,7 @@ alpha 读到的是别的通道的尾巴，整层为零。
 - 多解码器按顺序兜底的结构里，**前一个解码器「返回成功但结果是错的」比它直接失败
   危险得多**——兜底永远不会触发，而且不会有任何报错。
 
-缩略图组件（`YeThumbnailProvider.dll`）原先走 WIC → stb，踩的是同一个坑，
+缩略图组件（`HuabangThumbnailProvider.dll`）原先走 WIC → stb，踩的是同一个坑，
 所以也给它接了 psd_sdk（`ThumbPsd.cpp`，用内存版的 `psd::File`）。
 那个文件必须单独一个编译单元：psd_sdk 的 `PsdPlatform.h` 会 `#define NOMSG`
 `NOUSER` `NOGDI` 一整串把 windows.h 砍瘦，只要它排在 COM 头之前，后面的

@@ -2,9 +2,9 @@
 function New-SourceInvariantSnapshot {
     param([Parameter(Mandatory)][string]$RepoRoot)
     $sourceRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
-    $snapshot = Join-Path ([IO.Path]::GetTempPath()) ('YeImageViewer-Invariants-' + [Guid]::NewGuid().ToString('N'))
+    $snapshot = Join-Path ([IO.Path]::GetTempPath()) ('HuabangImageViewer-Invariants-' + [Guid]::NewGuid().ToString('N'))
     [void](New-Item -ItemType Directory -Path $snapshot)
-    $sources = @(Get-ChildItem -Path (Join-Path $sourceRoot 'YeImageViewer') -Recurse -File -Include *.cpp,*.h,*.rc)
+    $sources = @(Get-ChildItem -Path (Join-Path $sourceRoot 'HuabangImageViewer') -Recurse -File -Include *.cpp,*.h,*.rc)
     foreach ($relative in @('README.md','README_EN.md','test/README.md','tools/image-test-runner/probe-progressive-load.ps1')) {
         $sources += Get-Item -LiteralPath (Join-Path $sourceRoot $relative)
     }

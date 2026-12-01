@@ -32,14 +32,14 @@
     .\build-opencv-slim.ps1 -Install        # 构建完成后替换仓库里的库（原件自动备份）
 #>
 param(
-    [string]$WorkDir = (Join-Path $env:TEMP "yeimageviewer-slim-opencv"),
+    [string]$WorkDir = (Join-Path $env:TEMP "huabang-imageviewer-slim-opencv"),
     [switch]$Install
 )
 
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$libRoot = Join-Path $repoRoot "YeImageViewer"
+$libRoot = Join-Path $repoRoot "HuabangImageViewer"
 $version = "4.13.0"
 $archiveUrl = "https://github.com/opencv/opencv/archive/refs/tags/$version.tar.gz"
 $archiveSha256 = "1D40CA017EA51C533CF9FD5CBDE5B5FE7AE248291DDF2AF99D4C17CF8E13017D"

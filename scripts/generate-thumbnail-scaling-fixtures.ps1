@@ -18,7 +18,7 @@ foreach ($name in @('large-rgb', 'large-cmyk')) {
 
 $profile = Join-Path $destination 'synthetic-cmyk.icc'
 $rgbProfile = Join-Path $destination 'synthetic-srgb.icc'
-& (Join-Path $PSScriptRoot '../x64/Release/YeImageViewerTests.exe') --generate-thumbnail-profile $profile $rgbProfile
+& (Join-Path $PSScriptRoot '../x64/Release/HuabangImageViewerTests.exe') --generate-thumbnail-profile $profile $rgbProfile
 if ($LASTEXITCODE -ne 0) { throw '合成 ICC 生成失败' }
 & magick (Join-Path $destination 'large-cmyk.jpg') -profile $profile -sampling-factor 1x1 -quality 95 (Join-Path $destination 'cmyk-icc.jpg')
 if ($LASTEXITCODE -ne 0) { throw '带 ICC 的 CMYK JPEG 生成失败' }

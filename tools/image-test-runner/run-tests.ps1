@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    YeImageViewer 图片语料测试执行器。
+    Huabang ImageViewer 图片语料测试执行器。
 
 .DESCRIPTION
     读取 test/corpus/manifest.json，按 suite 逐条执行并生成 Markdown + JSON 报告。
@@ -40,9 +40,9 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $corpusRoot = Join-Path $repoRoot "test\corpus"
 $manifestPath = Join-Path $corpusRoot "manifest.json"
 
-if (-not $Viewer) { $Viewer = Join-Path $repoRoot "x64\Release\YeImageViewer.exe" }
+if (-not $Viewer) { $Viewer = Join-Path $repoRoot "x64\Release\huabang-imageviewer.exe" }
 if (-not $OutputDir) { $OutputDir = Join-Path $repoRoot "artifacts\test-report" }
-if (-not (Test-Path -LiteralPath $Viewer)) { throw "找不到 YeImageViewer.exe：$Viewer" }
+if (-not (Test-Path -LiteralPath $Viewer)) { throw "找不到 huabang-imageviewer.exe：$Viewer" }
 if (-not (Test-Path -LiteralPath $manifestPath)) {
     throw "找不到 manifest：$manifestPath，请先运行 scripts/build-corpus-manifest.ps1。"
 }
@@ -272,7 +272,7 @@ foreach ($case in $cases) {
                     # 只比尺寸的话，解码器丢掉 alpha 或把整层填成 255 都能蒙过去。
                     if ($case.expected.PSObject.Properties['channels']) {
                         if ($null -eq $probe.Channels) {
-                            $failures += '程序未输出通道数：请用当前版本重新构建 YeImageViewer.exe'
+                            $failures += '程序未输出通道数：请用当前版本重新构建 huabang-imageviewer.exe'
                         }
                         elseif ([int]$case.expected.channels -ne $probe.Channels) {
                             $failures += "通道数期望 $([int]$case.expected.channels)，实际 $($probe.Channels)"
@@ -292,7 +292,7 @@ foreach ($case in $cases) {
                     if ($case.expected.PSObject.Properties['minMinAlpha']) {
                         $floor = [int]$case.expected.minMinAlpha
                         if ($null -eq $probe.MinAlpha) {
-                            $failures += '程序未输出 alpha 信息：请用当前版本重新构建 YeImageViewer.exe'
+                            $failures += '程序未输出 alpha 信息：请用当前版本重新构建 huabang-imageviewer.exe'
                         }
                         elseif ($probe.MinAlpha -lt $floor) {
                             $failures += ("素材不透明，解码后最小 alpha 却是 $($probe.MinAlpha)" +
@@ -303,7 +303,7 @@ foreach ($case in $cases) {
                     if ($case.expected.PSObject.Properties['maxMinAlpha']) {
                         $bound = [int]$case.expected.maxMinAlpha
                         if ($null -eq $probe.MinAlpha) {
-                            $failures += '程序未输出 alpha 信息：请用当前版本重新构建 YeImageViewer.exe'
+                            $failures += '程序未输出 alpha 信息：请用当前版本重新构建 huabang-imageviewer.exe'
                         }
                         elseif ($probe.MinAlpha -gt $bound) {
                             $failures += ("素材最小 alpha 为 $($case.expected.sourceMinAlpha)，" +
@@ -368,7 +368,7 @@ $resultsPath = Join-Path $OutputDir "results.json"
 } | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $resultsPath -Encoding UTF8
 
 $summary = @()
-$summary += "# YeImageViewer 语料测试报告"
+$summary += "# Huabang ImageViewer 语料测试报告"
 $summary += ""
 $summary += "- 生成时间：$((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))"
 $summary += "- Suite：$(if ($All) { 'all' } else { $Suite })"

@@ -1,8 +1,8 @@
-# 看图器行为采样（Picasa 与 YeImageViewer 对照用）：连续截屏，逐帧记录标记图片的外接框和背景亮度，
+# 看图器行为采样（Picasa 与 Huabang ImageViewer 对照用）：连续截屏，逐帧记录标记图片的外接框和背景亮度，
 # 还原打开、切换下一张、关闭时的动画曲线与最终摆放位置。只读屏幕、只发方向键和 Esc，不改任何配置。
 # 外接框取「左上蓝角 → 同一高度的右上绿角」：只量上沿（左、上、宽），高度按原图长宽比推。素材要用带标记角的图（tools/viewer-study/make-study-corpus.ps1 生成）。
 param(
-    [ValidateSet('Picasa','YeImageViewer')][string]$Target = 'Picasa',
+    [ValidateSet('Picasa','HuabangImageViewer')][string]$Target = 'Picasa',
     [string]$Viewer = '',
     [Parameter(Mandatory)][string[]]$Images,
     [string]$Out = (Join-Path ([IO.Path]::GetTempPath()) 'viewer-study'),
@@ -81,13 +81,13 @@ function Record([string]$Phase, [scriptblock]$Action) {
     }
 }
 
-Wait-YeViewerDesktopTestSlot
-# 自家程序在临时目录里跑一份副本：旋转、缩放记录会写进 exe 旁的 YeImageViewer.db，别污染开发目录。
+Wait-HuabangViewerDesktopTestSlot
+# 自家程序在临时目录里跑一份副本：旋转、缩放记录会写进 exe 旁的 huabang-imageviewer.db，别污染开发目录。
 $runtime = $null
 if ($Target -eq 'Picasa') { $exe = 'C:\Program Files (x86)\Google\Picasa3\PicasaPhotoViewer.exe' }
 else {
     . (Join-Path $PSScriptRoot '../../scripts/New-RegressionRuntime.ps1')
-    if (-not $Viewer) { $Viewer = Join-Path $PSScriptRoot '../../x64/Release/YeImageViewer.exe' }
+    if (-not $Viewer) { $Viewer = Join-Path $PSScriptRoot '../../x64/Release/huabang-imageviewer.exe' }
     $runtime = New-IsolatedViewerRuntime -SourceViewer $Viewer
     $exe = $runtime.Viewer
 }

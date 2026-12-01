@@ -1,8 +1,8 @@
-<img width="36" height="24" alt="image" src="https://github.com/user-attachments/assets/7c928896-f6dd-426e-9049-0d282729b3b6" /><p align="center">
-  <img src="ico.png" alt="Huabang Image Viewer" width="100">
+<p align="center">
+  <img src="ico.png" alt="Huabang ImageViewer" width="100">
 </p>
 
-<h1 align="center">Huabang Image Viewer 看图</h1>
+<h1 align="center">Huabang ImageViewer 花棒看图</h1>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
@@ -11,9 +11,14 @@
 
 <p align="center">中文 | <a href="README_EN.md">English</a></p>
 
-**Huabang（花棒） Image Viewer** 是一款简约、快速的原生 Windows 图片查看器，支持常见静态图、动图、RAW、iOS Live Photo 和 Android Motion Photo，并提供 EXIF 查看、打印、简单编辑和文件关联功能。
+**Huabang ImageViewer**（花棒看图）是一款简约、快速的原生 Windows 图片查看器，支持常见静态图、动图、RAW、iOS Live Photo 和 Android Motion Photo，并提供 EXIF 查看、打印、简单编辑和文件关联功能。
 
-当前版本：**v1.39.1**（基于 v1.39.0 的反馈修复版） · [修改记录](CHANGELOG.md)
+> **关于名字**：花棒（学名 *Hedysarum scoparium*）是作者家乡的一种沙生植物，耐旱、扎根深，开紫红色的花，本软件以它命名。
+> 花棒在蒙古语里有一个美丽的名字——“达蓝海丽斯”，翻译成汉语是“七十七层皮”的意思：为了抵御沙漠中的紫外线、避免被灼伤，花棒的皮会一层层褪去，寿命可达 70 多年。
+> 本项目**原名 YeImageViewer**，自 v1.41.0 起改名为 Huabang ImageViewer，仓库地址改为 https://github.com/yakoye/Huabang-ImageViewer 。
+> 从旧版升级不用做任何事：把新的 `huabang-imageviewer.exe` 放在原来的目录里运行，旧的 `YeImageViewer.db` 设置、取色历史和文件关联会自动接过来。
+
+当前版本：**v1.41.0**（设置界面重构版） · [修改记录](CHANGELOG.md)
 
 颜色助手提供独立取色和颜色面板。快速取色以色值为主，Shift 切换 HEX/RGB/HSL/HSV/CMYK/HSI/CIE-LAB 七种格式；左键/Enter 复制退出，Esc/右键取消，C 复制保留，P 切坐标，方向键细移，F2 保存偏好；成功取色后两秒内右键可带色进入面板。当前为**快照模式**，空格/F5 重新抓屏，不是实时屏幕采样。见[操作说明](docs/color-picker/QuickStart.md)及[开发台账](docs/color-picker/Audit.md)。
 
@@ -23,9 +28,13 @@ PSD/PSB 图层与通道采用 PhotoCraft 后端，支持临时分组显隐、蒙
 
 本项目基于 [JarkViewer](https://github.com/jark006/JarkViewer) 开发，并遵循 GNU GPL v3 许可证。感谢上游作者 JARK006 与所有贡献者。
 
-![Preview](preview.png)
+![Preview](preview.jpg)
 
 > 图为沉浸显示模式与完整信息面板。示例照片取自 [raw.pixls.us](https://raw.pixls.us/)（CC0 公有领域），相机 Nikon COOLPIX P1000。
+
+<p align="center"><img src="docs/screenshots/settings-about-zh.png" alt="设置 › 关于" width="720"></p>
+
+> 设置窗口（v1.41.0 重做）：左侧分类与搜索，右侧连续滚动；图为「关于」页。
 
 ## 操作方式
 
@@ -35,7 +44,7 @@ PSD/PSB 图层与通道采用 PhotoCraft 后端，支持临时分组显隐、蒙
 4. 平移图片：`Ctrl + 鼠标滚轮`上下移动，`Shift + 鼠标滚轮`左右移动，也可鼠标拖动；默认 `W` 向上、`S` 向下、`A` 向左、`D` 向右（图片按屏幕方向移动）
 5. 图像信息：点击滚轮，或按 `Tab` / `I`
 6. 全屏：双击窗口，或按 `F` / `F11`
-7. 复制图像：`Ctrl + C`
+7. 复制图像：`Ctrl + C`；复制原图文件（可直接粘贴到资源管理器、ChatGPT、微信等）：`Ctrl + Shift + C`，或右键 › 复制 › 复制文件
 8. 打印图像：右键菜单，或按 `Ctrl + P`；可调颜色模式、亮度对比度、旋转、纸张方向和尺寸（适应/铺满/自定义比例）
 9. 设置：右下角工具条，或按 `F1`
 10. 逐帧浏览：顶部控制栏，或按 `J` / `K` / `L`
@@ -86,7 +95,7 @@ PSD/PSB 图层与通道采用 PhotoCraft 后端，支持临时分组显隐、蒙
 
 构建产物位于 `x64/Release`。
 
-**本程序是绿色版，不需要安装**：`YeImageViewer.exe` 一个文件拷到哪双击就能用，普通看图不写注册表、不留后台服务。设置存在旁边的 `YeImageViewer.db` 中：前 4096 字节为兼容设置，后续文本保存外部编辑器、文件目标、旋转及阅读记录。没有就生成，有就直接用；删掉它恢复默认。换机器可复制 EXE 与 DB。`YeThumbnailProvider.dll` 为可选缩略图组件。
+**本程序是绿色版，不需要安装**：`huabang-imageviewer.exe` 一个文件拷到哪双击就能用，普通看图不写注册表、不留后台服务。设置存在旁边的 `huabang-imageviewer.db` 中：前 4096 字节为兼容设置，后续文本保存外部编辑器、文件目标、旋转及阅读记录。没有就生成，有就直接用；删掉它恢复默认。换机器可复制 EXE 与 DB。`HuabangThumbnailProvider.dll` 为可选缩略图组件。
 
 文件关联页的「立即关联」登记打开方式与默认应用能力，Windows 10/11 的受保护默认应用需用户在系统「默认应用」中确认，不覆盖其他程序的用户选择。更换程序路径后请重新登记。使用过关联时，删除程序前先选「全不选」并「立即关联」撤销格式登记；系统默认应用另行改回。使用过 `installLocal.ps1` 时还需移除其快捷方式和缩略图注册，不能只删除文件夹就认为这些系统登记也消失了。
 
@@ -96,13 +105,13 @@ PSD/PSB 图层与通道采用 PhotoCraft 后端，支持临时分组显隐、蒙
 
 松手前快速「甩一下」，图片会继续滑动并减速停止；慢拖、停住再松手、Shift 精细拖动都不会滑，再次输入或碰到边缘立即停。WASD 短按一步、长按按时间连续移动，不依赖系统键盘重复速度；W 上拖、S 下拖、A 左拖、D 右拖，松开长按立即停，自定义绑定同样适用。
 
-`installLocal.ps1` 是可选的便利脚本：装到 `%LOCALAPPDATA%\Programs\YeImageViewer`、注册当前用户的缩略图组件、建开始菜单和桌面快捷方式；它不会自动改变图片文件的默认打开程序。不跑它完全不影响使用。
+`installLocal.ps1` 是可选的便利脚本：装到 `%LOCALAPPDATA%\Programs\Huabang-ImageViewer`、注册当前用户的缩略图组件、建开始菜单和桌面快捷方式；它不会自动改变图片文件的默认打开程序。不跑它完全不影响使用。
 
 `packageRelease.ps1` 产出三样，都受 25 MiB 下载体积门禁约束：
 
 | 产物 | 体积 | 用途 |
 | --- | --- | --- |
-| `YeImageViewer.exe` | 约 27 MiB | 只想看图就下这一个 |
+| `huabang-imageviewer.exe` | 约 27 MiB | 只想看图就下这一个 |
 | `...-portable.zip` | 约 15 MiB | Windows 自带就能解压，含缩略图 DLL 和说明 |
 | `...-portable.7z` | 约 8 MiB | 体积最小，需要 7-Zip |
 
@@ -132,7 +141,7 @@ git clone git@github.com:jark006/JarkViewer.git --depth=50
 
 ## 问题反馈与功能建议
 
-遇到问题或有功能建议，欢迎先[搜索已有 Issue](https://github.com/yakoye/YeImageViewer/issues)，再[选择模板提交](https://github.com/yakoye/YeImageViewer/issues/new/choose)。
+遇到问题或有功能建议，欢迎先[搜索已有 Issue](https://github.com/yakoye/Huabang-ImageViewer/issues)，再[选择模板提交](https://github.com/yakoye/Huabang-ImageViewer/issues/new/choose)。
 
 - **问题反馈**：请写明软件版本、复现步骤、实际结果和预期结果。只在特定图片上出现的问题，附一份可公开的原始样图更有助于复现。
 - **需求建议**：请说说希望改进什么；如果能补充使用场景，也欢迎一起写上。

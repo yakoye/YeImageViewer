@@ -1,11 +1,11 @@
 [package]
-name = "ye-layer-backend"
+name = "huabang-layer-backend"
 version = "0.1.0"
 edition = "2024"
 publish = false
 
 [lib]
-name = "YeLayerBackend"
+name = "HuabangLayerBackend"
 crate-type = ["cdylib"]
 
 [dependencies]

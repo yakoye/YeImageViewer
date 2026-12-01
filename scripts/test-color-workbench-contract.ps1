@@ -1,10 +1,10 @@
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$panel=[IO.File]::ReadAllText((Join-Path $root 'YeImageViewer/include/ScreenColorWindow.h'))
-$flow=[IO.File]::ReadAllText((Join-Path $root 'YeImageViewer/include/ColorFlowView.h'))
-$controller=[IO.File]::ReadAllText((Join-Path $root 'YeImageViewer/include/ColorWorkbenchPanel.h'))
-$picker=[IO.File]::ReadAllText((Join-Path $root 'YeImageViewer/include/ScreenPickerSession.h'))
-$main=[IO.File]::ReadAllText((Join-Path $root 'YeImageViewer/src/main.cpp'))
+$panel=[IO.File]::ReadAllText((Join-Path $root 'HuabangImageViewer/include/ScreenColorWindow.h'))
+$flow=[IO.File]::ReadAllText((Join-Path $root 'HuabangImageViewer/include/ColorFlowView.h'))
+$controller=[IO.File]::ReadAllText((Join-Path $root 'HuabangImageViewer/include/ColorWorkbenchPanel.h'))
+$picker=[IO.File]::ReadAllText((Join-Path $root 'HuabangImageViewer/include/ScreenPickerSession.h'))
+$main=[IO.File]::ReadAllText((Join-Path $root 'HuabangImageViewer/src/main.cpp'))
 function Test-Workbench([string]$Panel,[string]$Flow,[string]$Controller,[string]$Picker,[string]$Main) {
     return $Panel.Contains('ColorWorkbenchPanel library;') -and -not $Panel.Contains('catalog.create(') -and
         $Panel.Contains('ColorToolHost::launch(') -and -not $Main.Contains('ScreenColorWindow::requestExit(') -and

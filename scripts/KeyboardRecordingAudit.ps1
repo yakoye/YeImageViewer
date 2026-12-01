@@ -1,12 +1,12 @@
 # 只读诊断：仅记录被测进程前台期间的 Esc/Backspace，不截获、改写或阻止输入。
 # 专用线程只在快捷键专项期间安装低级观察钩子，结束时必须卸载。
-if (-not ('YeViewerRecordingAudit' -as [type])) {
+if (-not ('HuabangViewerRecordingAudit' -as [type])) {
 Add-Type @'
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
-public static class YeViewerRecordingAudit {
+public static class HuabangViewerRecordingAudit {
     delegate IntPtr Hook(int code, UIntPtr message, IntPtr data);
     [StructLayout(LayoutKind.Sequential)] struct Key { public uint Vk, Scan, Flags, Time; public UIntPtr Extra; }
     [StructLayout(LayoutKind.Sequential)] struct Point { public int X,Y; }

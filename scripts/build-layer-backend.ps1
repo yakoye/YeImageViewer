@@ -65,7 +65,7 @@ try{
     & $cargo build --locked --release --manifest-path (Join-Path $repo 'tools/layer-backend/Cargo.toml')
     if($LASTEXITCODE){throw 'PhotoCraft图层后端构建失败'}
     $destination=Join-Path $repo 'x64/Release';[void](New-Item -ItemType Directory -Path $destination -Force)
-    Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/YeLayerBackend.dll') -Destination $destination -Force
+    Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/HuabangLayerBackend.dll') -Destination $destination -Force
     & (Join-Path $PSScriptRoot 'write-layer-backend-notices.ps1') -Cargo $cargo -Destination (Join-Path $destination 'LAYER_BACKEND_NOTICES.txt')
     Write-Host "PASS PhotoCraft源码固定于 $pin；后端独立DLL，未修改系统Rust环境。"
 }finally{$env:RUSTC=$oldRust;$env:CARGO_HOME=$oldHome;$env:CARGO_TARGET_DIR=$oldTarget;$env:RUSTFLAGS=$oldFlags}

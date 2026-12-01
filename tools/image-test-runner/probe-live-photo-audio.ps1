@@ -14,7 +14,7 @@
     退出码：0 通过，1 失败，3 未执行。
 #>
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot "..\..\x64\Release\YeImageViewer.exe"),
+    [string]$Exe = (Join-Path $PSScriptRoot "..\..\x64\Release\huabang-imageviewer.exe"),
     [string]$Fixture = (Join-Path $PSScriptRoot "..\..\test\live-photo\live-photo.livp"),
     [string]$Screenshot
 )
@@ -178,9 +178,9 @@ function Measure-Peak([uint32]$ProcessId, [int]$Milliseconds) {
     return $peak
 }
 
-$work = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-LiveAudio-" + [Guid]::NewGuid().ToString("N"))
+$work = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-LiveAudio-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $work | Out-Null
-$viewerCopy = Join-Path $work "YeImageViewer.exe"
+$viewerCopy = Join-Path $work "huabang-imageviewer.exe"
 Copy-Item -LiteralPath $Exe -Destination $viewerCopy
 $process = $null
 $failures = @()
@@ -211,9 +211,10 @@ try {
     if ($replayPeak -lt $AUDIBLE_PEAK) { $failures += "空格重播没有出声" }
     Start-Sleep -Milliseconds 1200
 
-    # 3. 悬停「实况」标记：标记贴在图片左上角内侧 12 逻辑像素处。图片按标题里的缩放比显示，
-    #    但沉浸模式下纵向可能带偏移，不能假定正中——在预计位置周围逐点移动鼠标，
-    #    任何一点进入标记都会触发出声播放；已在出声播放时再次进入不会重启，只触发一次。
+    # 3. 悬停「实况」标记。1.40.0 起它是一个圆形图标，优先放在图片外面（LivePhotoBadge::placeIcon）：
+    #    图片上方 → 图片左侧 → 窗口左上角（有全屏信息条时再往下让一行）。图片按标题里的缩放比显示，
+    #    沉浸模式下纵向可能带偏移——在每个候选位置周围逐点移动鼠标，任何一点进入标记都会触发出声播放；
+    #    已在出声播放时再次进入不会重启，只触发一次。
     [LiveAudioProbe]::UsePhysicalPixels()
     $client = New-Object LiveAudioProbe+RECT
     [void][LiveAudioProbe]::GetClientRect($window, [ref]$client)
@@ -224,14 +225,22 @@ try {
     $shownHeight = [Math]::Round(480 * $zoom)
     $imageLeft = [Math]::Round(($client.Right - $shownWidth) / 2.0)
     $imageTop = [Math]::Round(($client.Bottom - $shownHeight) / 2.0)
-    $margin = [Math]::Floor((12 * $dpi + 48) / 96)
-    $badgeX = [Math]::Max($margin, $imageLeft + $margin) + [Math]::Floor((20 * $dpi + 48) / 96)
-    $badgeY = [Math]::Max($margin, $imageTop + $margin) + [Math]::Floor((12 * $dpi + 48) / 96)
-    $spread = [Math]::Floor((48 * $dpi + 48) / 96)
-    $step = [Math]::Max(1, [Math]::Floor((4 * $dpi + 48) / 96))
-    for ($scanY = $badgeY - $spread; $scanY -le $badgeY + $spread; $scanY += $step) {
-        $position = [IntPtr](([int][Math]::Max(0, $scanY) -shl 16) -bor ([int]$badgeX -band 0xFFFF))
-        [void][LiveAudioProbe]::PostMessage($window, $WM_MOUSEMOVE, [IntPtr]0, $position)
+    function Scale([int]$v) { [Math]::Floor(($v * $dpi + 48) / 96) }
+    $size = Scale 28; $gap = Scale 8; $margin = Scale 12; $half = [Math]::Floor($size / 2)
+    $candidates = @(
+        @(($imageLeft + $half), ($imageTop - $gap - $size + $half)),
+        @(($imageLeft - $gap - $size + $half), ($imageTop + $half)),
+        @(($margin + $half), ($margin + $half)),
+        @(($margin + $half), ($margin + (Scale 36) + $half)))
+    $spread = Scale 48
+    $step = [Math]::Max(1, (Scale 4))
+    foreach ($candidate in $candidates) {
+        $badgeX = [int]$candidate[0]; $badgeY = [int]$candidate[1]
+        if ($badgeX -lt 0 -or $badgeX -ge $client.Right) { continue }
+        for ($scanY = $badgeY - $spread; $scanY -le $badgeY + $spread; $scanY += $step) {
+            $position = [IntPtr](([int][Math]::Max(0, $scanY) -shl 16) -bor ($badgeX -band 0xFFFF))
+            [void][LiveAudioProbe]::PostMessage($window, $WM_MOUSEMOVE, [IntPtr]0, $position)
+        }
     }
     Start-Sleep -Milliseconds 400
     if ($Screenshot) {

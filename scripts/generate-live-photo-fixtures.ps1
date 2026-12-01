@@ -22,7 +22,7 @@ param(
 $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $OutputDir = [IO.Path]::GetFullPath($OutputDir)
-$work = Join-Path ([IO.Path]::GetTempPath()) ("yeimageviewer-live-" + [Guid]::NewGuid().ToString("N"))
+$work = Join-Path ([IO.Path]::GetTempPath()) ("huabang-imageviewer-live-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $work, $OutputDir | Out-Null
 
 try {

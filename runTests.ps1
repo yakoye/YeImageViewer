@@ -4,18 +4,20 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$env:YEIMAGEVIEWER_COLOR_DATA_DIR=Join-Path ([IO.Path]::GetTempPath()) ('YeColorSuite-'+[guid]::NewGuid().ToString('N'))
+$env:HUABANG_IMAGEVIEWER_COLOR_DATA_DIR=Join-Path ([IO.Path]::GetTempPath()) ('HuabangColorSuite-'+[guid]::NewGuid().ToString('N'))
 Set-StrictMode -Version Latest
+# 设置窗口控件定位（不写死坐标）：Get-HuabangSettingsPoint / Invoke-HuabangSettingsClick / Wait-HuabangSettingsReady
+. (Join-Path $PSScriptRoot 'scripts/SettingsLocate.ps1')
 
 # Keep visible real-window regressions on the primary (small) monitor so they
 # do not interrupt work on a larger secondary display. Normal application
 # launches do not inherit this test-only process environment variable.
-$env:YEIMAGEVIEWER_TEST_PRIMARY_MONITOR = "1"
+$env:HUABANG_IMAGEVIEWER_TEST_PRIMARY_MONITOR = "1"
 
 $repoRoot = $PSScriptRoot
 $releaseDir = Join-Path $repoRoot "x64\Release"
-$viewer = Join-Path $releaseDir "YeImageViewer.exe"
-$unitTests = Join-Path $releaseDir "YeImageViewerTests.exe"
+$viewer = Join-Path $releaseDir "huabang-imageviewer.exe"
+$unitTests = Join-Path $releaseDir "HuabangImageViewerTests.exe"
 $crashFixture = Join-Path $repoRoot "test\Image crash\dji_export_photo_20260809221510044.jpg"
 $hdrFixture = Join-Path $repoRoot "test\HDR color error\HDR.hdr"
 $sharpSvgFixture = Join-Path $repoRoot "test\SVG Blurring\SittingHuman.svg"
@@ -32,32 +34,42 @@ $currentRestoreFixtures = @(
     (Join-Path $repoRoot "test\current image restore\05-tall-capped.svg")
 )
 $toolbarIcons = @(
-    (Join-Path $repoRoot "YeImageViewer\file\icons\previous.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\next.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\rotate-left.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\rotate-right.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\flip-horizontal.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\flip-vertical.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\fit-window.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\fit-image.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\actual-size.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\fullscreen.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\favorite.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\copy.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\delete.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\settings.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\zoom-out.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\zoom-in.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\play.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\pause.svg"),
-    (Join-Path $repoRoot "YeImageViewer\file\icons\close.svg")
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\previous.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\next.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\rotate-left.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\rotate-right.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\flip-horizontal.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\flip-vertical.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\fit-window.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\fit-image.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\actual-size.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\fullscreen.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\favorite.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\copy.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\delete.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\settings.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\zoom-out.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\zoom-in.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\play.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\pause.svg"),
+    (Join-Path $repoRoot "HuabangImageViewer\file\icons\close.svg")
 )
 $appIcons = @(
     (Join-Path $repoRoot "ico.ico"),
-    (Join-Path $repoRoot "YeImageViewer\YeImageViewer.ico"),
-    (Join-Path $repoRoot "YeImageViewer\small.ico")
+    (Join-Path $repoRoot "HuabangImageViewer\HuabangImageViewer.ico"),
+    (Join-Path $repoRoot "HuabangImageViewer\small.ico")
 )
 $appIconPreview = Join-Path $repoRoot "ico.png"
+
+# 快捷键行在设置界面上的序号（KeyCap / KeyClear 的 Index），从 Setting.h 按动作名查，不手抄。
+# 曾写死「关闭图片 = 下标 4」，插入「复制文件」一行后它变成 5，测试点到了「打印图片」上。
+function Get-HuabangShortcutRow([string]$Action) {
+    $source = Get-Content (Join-Path $repoRoot 'HuabangImageViewer/include/Setting.h') -Raw
+    $rows = @([regex]::Matches($source, 'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object { $_.Groups[1].Value })
+    $row = [Array]::IndexOf($rows, $Action)
+    if ($row -lt 0) { throw "Setting.h 里找不到快捷键动作 $Action" }
+    return $row
+}
 
 if (-not $SkipBuild) {
     $shell = Join-Path $PSHOME "pwsh.exe"
@@ -93,7 +105,7 @@ $viewer = $suiteRuntime.Viewer
 Assert-IsolatedViewerRuntime -Viewer $viewer
 Write-Host "隔离回归运行目录：$($suiteRuntime.Directory)"
 
-$expectedFileVersion = "1.39.1.0"
+$expectedFileVersion = "1.41.0.0"
 $actualFileVersion = (Get-Item -LiteralPath $viewer).VersionInfo.FileVersion
 if ($actualFileVersion -ne $expectedFileVersion) {
     throw "Viewer file version mismatch: expected $expectedFileVersion, got $actualFileVersion."
@@ -101,7 +113,7 @@ if ($actualFileVersion -ne $expectedFileVersion) {
 Write-Host "PASS viewer file version is $expectedFileVersion."
 
 # 预发布版的后缀（-rc1 这类）写在 ProductVersion 字符串里，打包脚本据此给安装包命名
-$expectedProductVersion = "1.39.1"
+$expectedProductVersion = "1.41.0"
 $actualProductVersion = (Get-Item -LiteralPath $viewer).VersionInfo.ProductVersion
 if ($actualProductVersion -ne $expectedProductVersion) {
     throw "Viewer product version mismatch: expected $expectedProductVersion, got $actualProductVersion."
@@ -144,13 +156,13 @@ foreach ($requiredInstallerBehavior in @(
     }
 }
 $installerTestDirectory = Join-Path ([IO.Path]::GetTempPath()) (
-    "YeImageViewer-InstallTest-" + [Guid]::NewGuid().ToString("N"))
+    "HuabangImageViewer-InstallTest-" + [Guid]::NewGuid().ToString("N"))
 try {
     $installResult = & $installerScript -InstallDir $installerTestDirectory `
         -NoDesktopShortcut -NoStartMenuShortcut -NoPrompt -NoLaunch -SkipRegistration
-    $installedViewer = Join-Path $installerTestDirectory "YeImageViewer.exe"
-    $installedProvider = Join-Path $installerTestDirectory "YeThumbnailProvider.dll"
-    foreach($name in @('YeLayerBackend.dll','LAYER_BACKEND_NOTICES.txt')){
+    $installedViewer = Join-Path $installerTestDirectory "huabang-imageviewer.exe"
+    $installedProvider = Join-Path $installerTestDirectory "HuabangThumbnailProvider.dll"
+    foreach($name in @('HuabangLayerBackend.dll','LAYER_BACKEND_NOTICES.txt')){
         $installed=Join-Path $installerTestDirectory $name;$original=Join-Path $releaseDir $name
         if(-not(Test-Path -LiteralPath $installed) -or (Get-FileHash -LiteralPath $installed).Hash -ne (Get-FileHash -LiteralPath $original).Hash){throw "本地复制缺失或改变图层后端/许可：$name"}
     }
@@ -173,7 +185,7 @@ finally {
         if (-not $resolvedInstallerTestDirectory.StartsWith($resolvedTempRoot,
                 [StringComparison]::OrdinalIgnoreCase) -or
             -not (Split-Path -Leaf $resolvedInstallerTestDirectory).StartsWith(
-                "YeImageViewer-InstallTest-", [StringComparison]::Ordinal)) {
+                "HuabangImageViewer-InstallTest-", [StringComparison]::Ordinal)) {
             throw "Refusing to remove unexpected installer test path: $resolvedInstallerTestDirectory"
         }
         Remove-Item -LiteralPath $resolvedInstallerTestDirectory -Recurse -Force
@@ -186,12 +198,12 @@ if (-not $installerSource.Contains("--register-open-with")) {
     throw "Installer regression failed: installLocal.ps1 no longer registers the open-with entries."
 }
 # 期望的扩展名直接从程序的常量里读，避免脚本另抄一份、两边走偏
-$defaultExtSource = [IO.File]::ReadAllText((Join-Path $repoRoot "YeImageViewer\include\jarkUtils.h"))
+$defaultExtSource = [IO.File]::ReadAllText((Join-Path $repoRoot "HuabangImageViewer\include\jarkUtils.h"))
 if ($defaultExtSource -notmatch 'defaultExtList\{\s*\r?\n?\s*"([^"]+)"') {
     throw "Could not read SettingParameter::defaultExtList from jarkUtils.h."
 }
 $expectedOpenWithExt = $Matches[1] -split ","
-$openWithAppKey = "HKCU:\Software\Classes\Applications\YeImageViewer.exe"
+$openWithAppKey = "HKCU:\Software\Classes\Applications\huabang-imageviewer.exe"
 # 取键的默认值。Get-ItemProperty -Name "(default)" 在值不存在时会抛，严格模式下直接中断，
 # 而「这个值还没设过」恰恰是要区分的正常情况。
 function Get-RegistryDefaultValue([string]$Path) {
@@ -222,7 +234,7 @@ foreach ($ext in $expectedOpenWithExt) {
     }
     $progIds = (Get-Item -LiteralPath "HKCU:\Software\Classes\.$ext\OpenWithProgids" `
         -ErrorAction SilentlyContinue).Property
-    if ($progIds -notcontains "YeImageViewer.ImageFile.$ext") {
+    if ($progIds -notcontains "HuabangImageViewer.ImageFile.$ext") {
         throw "Open-with regression failed: .$ext is not offered in the Open with list."
     }
 }
@@ -231,7 +243,7 @@ if ($defaultHandlerBefore -ne $defaultHandlerAfter) {
     throw "Open-with regression failed: registration changed the default handler for .png."
 }
 # 测试用的是构建目录里的 exe，跑完把注册指回已安装的那份，免得「打开方式」指向构建产物
-$installedViewer = Join-Path $env:LOCALAPPDATA "Programs\YeImageViewer\YeImageViewer.exe"
+$installedViewer = Join-Path $env:LOCALAPPDATA "Programs\Huabang-ImageViewer\huabang-imageviewer.exe"
 if (Test-Path -LiteralPath $installedViewer -PathType Leaf) {
     $restoreProcess = Start-Process -FilePath $installedViewer `
         -ArgumentList @("--register-open-with") -PassThru
@@ -257,8 +269,8 @@ foreach ($forbiddenInstallerMarker in @("7zS2.sfx", "installer-smoke-install", "
     }
 }
 foreach ($requiredPortableMarker in @(
-    '$standaloneExe = Join-Path $OutputDirectory "YeImageViewer.exe"',
-    'Copy-Item -LiteralPath $viewer -Destination (Join-Path $stagingRoot "YeImageViewer.exe")',
+    '$standaloneExe = Join-Path $OutputDirectory "huabang-imageviewer.exe"',
+    'Copy-Item -LiteralPath $viewer -Destination (Join-Path $stagingRoot "huabang-imageviewer.exe")',
     "使用说明.txt"
 )) {
     if (-not $packageSource.Contains($requiredPortableMarker)) {
@@ -284,24 +296,25 @@ try {
     $embeddedIconBitmap = $embeddedIcon.ToBitmap()
     try {
         $visibleIconPixels = 0
-        $warmIconPixels = 0
-        $greenIconPixels = 0
+        $purpleIconPixels = 0
+        $magentaIconPixels = 0
         for ($iconY = 0; $iconY -lt $embeddedIconBitmap.Height; $iconY++) {
             for ($iconX = 0; $iconX -lt $embeddedIconBitmap.Width; $iconX++) {
                 $iconPixel = $embeddedIconBitmap.GetPixel($iconX, $iconY)
                 if ($iconPixel.A -gt 16) {
                     $visibleIconPixels++
-                    if ($iconPixel.R -gt 180 -and $iconPixel.G -gt 90 -and $iconPixel.B -lt 120) {
-                        $warmIconPixels++
+                    # 花棒 logo（2026-12-01 第三版，花棒 + 眼睛）：紫色的虹膜和玫粉的眼睑/花瓣，两种都得有
+                    if ($iconPixel.B -gt 110 -and $iconPixel.R -lt 170 -and $iconPixel.G -lt 90) {
+                        $purpleIconPixels++
                     }
-                    if ($iconPixel.G -gt $iconPixel.R -and $iconPixel.G -gt $iconPixel.B) {
-                        $greenIconPixels++
+                    if ($iconPixel.R -gt 170 -and $iconPixel.B -gt 50 -and $iconPixel.G -lt 110) {
+                        $magentaIconPixels++
                     }
                 }
             }
         }
-        if ($visibleIconPixels -lt 100 -or $warmIconPixels -lt 15 -or $greenIconPixels -lt 15) {
-            throw "Viewer embedded icon does not contain the expected transparent flower-frame artwork."
+        if ($visibleIconPixels -lt 100 -or $purpleIconPixels -lt 15 -or $magentaIconPixels -lt 15) {
+            throw "Viewer embedded icon does not contain the expected transparent Huabang logo (deep purple and rose pink)."
         }
     }
     finally {
@@ -311,7 +324,7 @@ try {
 finally {
     $embeddedIcon.Dispose()
 }
-Write-Host "PASS viewer embeds the new transparent flower-frame application icon."
+Write-Host "PASS viewer embeds the transparent Huabang logo (flower over eye) application icon."
 
 $expectedCommitId = (& git -C $repoRoot rev-parse --short=7 HEAD).Trim()
 $viewerAscii = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($viewer))
@@ -351,13 +364,13 @@ if ($actualJaggedHash -ne $expectedJaggedHash) {
     throw "Jagged-image regression fixture hash mismatch: expected $expectedJaggedHash, got $actualJaggedHash."
 }
 
-$expectedAppIconPreviewHash = "303A1B987DD5B41628F0A4747C6F381F089FDF79E6CD212F52D539A06B73871F"
+$expectedAppIconPreviewHash = "A547C5BA3B811DF269BFE43A775535E492A7E433A14A40F75D178C0D6F119C51"   # logo 第三版（2026-12-01，花棒 + 眼睛）
 $actualAppIconPreviewHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $appIconPreview).Hash
 if ($actualAppIconPreviewHash -ne $expectedAppIconPreviewHash) {
     throw "Application icon preview hash mismatch: expected $expectedAppIconPreviewHash, got $actualAppIconPreviewHash."
 }
 
-$expectedAppIconHash = "5F34314E4902D2972588F75823AFE26D244A4CE816E48A00BA40C8B9ED460E43"
+$expectedAppIconHash = "682219B402C39499111D1AA6E222EF10DB64F944789183CCA3FED568DEC9C748"
 foreach ($appIcon in $appIcons) {
     $actualAppIconHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $appIcon).Hash
     if ($actualAppIconHash -ne $expectedAppIconHash) {
@@ -368,7 +381,7 @@ foreach ($appIcon in $appIcons) {
 # 缩略图组件（随程序交付的三个文件之一）直接 LoadLibrary 构建产物里那份 DLL 来测，
 # 不依赖注册表也不受 shell 缩略图缓存干扰。素材挑的是「Windows 自己不认、只能靠我们」
 # 的那些格式——这些才是装了本程序才看得到缩略图的。
-$thumbnailProviderDll = Join-Path $releaseDir "YeThumbnailProvider.dll"
+$thumbnailProviderDll = Join-Path $releaseDir "HuabangThumbnailProvider.dll"
 if (-not (Test-Path -LiteralPath $thumbnailProviderDll -PathType Leaf)) {
     throw "Thumbnail provider DLL is missing: $thumbnailProviderDll"
 }
@@ -435,7 +448,7 @@ if ($LASTEXITCODE -ne 0) {
 # 真窗口环节开始前：别的项目在跑桌面测试或有人在用键鼠时，每分钟查一次，空闲了再继续。
 . (Join-Path $repoRoot 'scripts/Wait-DesktopTestSlot.ps1')
 if($CoreOnly){Write-Host '核心/源码护栏/缩略图检查完成；未执行格式主程序及真实窗口矩阵，不代表完整回归通过。';return}
-Wait-YeViewerDesktopTestSlot
+Wait-HuabangViewerDesktopTestSlot
 
 Write-Host "Running real format decode corpus..."
 $formatCases = @(Import-Csv -LiteralPath $formatManifest -Delimiter "`t")
@@ -444,7 +457,7 @@ if ($formatCases.Count -lt 40) {
 }
 
 # 从生产清单反推覆盖，不能维护另一份硬编码列表后自证齐全。
-$databaseHeader = Get-Content -LiteralPath (Join-Path $repoRoot 'YeImageViewer/include/ImageDatabase.h') -Raw
+$databaseHeader = Get-Content -LiteralPath (Join-Path $repoRoot 'HuabangImageViewer/include/ImageDatabase.h') -Raw
 $staticBlock = [regex]::Match($databaseHeader, 'supportExt\s*\{(.*?)\};', 'Singleline')
 if (-not $staticBlock.Success) {throw '无法读取生产静态格式清单'}
 $declaredStaticExtensions = @([regex]::Matches($staticBlock.Groups[1].Value, 'L"([^"]+)"') | ForEach-Object {$_.Groups[1].Value})
@@ -459,7 +472,7 @@ if ($missingExtensions.Count -ne 0) {
     throw "Format corpus does not cover declared extensions: $($missingExtensions -join ', ')."
 }
 
-$formatProbeDirectory = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Format-Probes-" + [Guid]::NewGuid().ToString("N"))
+$formatProbeDirectory = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Format-Probes-" + [Guid]::NewGuid().ToString("N"))
 [void](New-Item -ItemType Directory -Path $formatProbeDirectory)
 try {
     foreach ($case in $formatCases) {
@@ -518,7 +531,7 @@ Write-Host "PASS format corpus covers every declared static extension except doc
 # 有一声 1 kHz 响声，其余时间是轻微的 440 Hz 底音。
 $livePhotoRoot = Join-Path $repoRoot "test\live-photo"
 $livePhotoFixtures = @("live-microvideo.jpg", "live-photo.livp", "live-sidecar.jpg")
-$liveProbeDirectory = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Live-Probes-" + [Guid]::NewGuid().ToString("N"))
+$liveProbeDirectory = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Live-Probes-" + [Guid]::NewGuid().ToString("N"))
 [void](New-Item -ItemType Directory -Path $liveProbeDirectory)
 try {
     foreach ($liveFixtureName in $livePhotoFixtures) {
@@ -600,13 +613,13 @@ finally {
 Write-Host "PASS live photos decode every frame with real timing and in-sync sound from .livp, MicroVideo and sidecar packaging."
 
 Add-Type -AssemblyName System.Drawing
-if (-not ("YeImageViewerTestNativeV1365" -as [type])) {
+if (-not ("HuabangImageViewerTestNativeV1365" -as [type])) {
 Add-Type @"
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
 
-public static class YeImageViewerTestNativeV1365
+public static class HuabangImageViewerTestNativeV1365
 {
     public delegate bool EnumWindowsCallback(IntPtr window, IntPtr parameter);
 
@@ -923,8 +936,8 @@ function Get-ViewerBackgroundPoint {
         throw "Cannot find background: the title does not report a pixel size and zoom ('$Title')."
     }
 
-    $clientRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($Window, [ref]$clientRect)
+    $clientRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($Window, [ref]$clientRect)
     $clientWidth = $clientRect.Right - $clientRect.Left
     $clientHeight = $clientRect.Bottom - $clientRect.Top
 
@@ -950,8 +963,8 @@ function Get-ViewerBackgroundPoint {
 function Get-ViewerToastSample {
     param([Parameter(Mandatory = $true)] [IntPtr]$Window)
 
-    $clientRect = New-Object YeImageViewerTestNativeV1365+RECT
-    if (-not [YeImageViewerTestNativeV1365]::GetClientRect($Window, [ref]$clientRect)) {
+    $clientRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    if (-not [HuabangImageViewerTestNativeV1365]::GetClientRect($Window, [ref]$clientRect)) {
         throw "Could not read the viewer client rectangle for the Toast probe."
     }
     $clientWidth = $clientRect.Right - $clientRect.Left
@@ -960,12 +973,12 @@ function Get-ViewerToastSample {
         throw "The viewer client is too small for the Toast probe (${clientWidth}x${clientHeight})."
     }
 
-    $origin = New-Object YeImageViewerTestNativeV1365+POINT
-    if (-not [YeImageViewerTestNativeV1365]::ClientToScreen($Window, [ref]$origin)) {
+    $origin = New-Object HuabangImageViewerTestNativeV1365+POINT
+    if (-not [HuabangImageViewerTestNativeV1365]::ClientToScreen($Window, [ref]$origin)) {
         throw "Could not map the viewer client origin for the Toast probe."
     }
     $sampleWidth = [Math]::Min(480, $clientWidth - 16)
-    $dpi = [YeImageViewerTestNativeV1365]::GetDpiForWindow($Window)
+    $dpi = [HuabangImageViewerTestNativeV1365]::GetDpiForWindow($Window)
     if ($dpi -eq 0) { $dpi = 96 }
     # 只比较提示内部（文字与实色背景），避开半透明边缘及其 DWM 合成带。
     # 全套回归中顶/底边偶尔各有四行横贯屏幕的桌面背景变化，不能误判为提示残留。
@@ -983,6 +996,34 @@ function Get-ViewerToastSample {
         $graphics.Dispose()
     }
     return ,$bitmap
+}
+
+# Toast 自己的底色：显示时相对显示前变了的像素里出现最多的那个颜色（文字只占少数）。
+function Get-ToastFillColor {
+    param([System.Drawing.Bitmap]$Before, [System.Drawing.Bitmap]$Visible)
+    $counts = @{}
+    for ($y = 0; $y -lt $Visible.Height; $y++) {
+        for ($x = 0; $x -lt $Visible.Width; $x++) {
+            $v = $Visible.GetPixel($x, $y).ToArgb() -band 0xFFFFFF
+            if ($v -ne ($Before.GetPixel($x, $y).ToArgb() -band 0xFFFFFF)) { $counts[$v] = 1 + [int]$counts[$v] }
+        }
+    }
+    if (-not $counts.Count) { return -1 }
+    return ($counts.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key
+}
+
+function Get-ColorPixelCount {
+    param([System.Drawing.Bitmap]$Bitmap, [int]$Color, [int]$Tolerance = 6)
+    $r0 = ($Color -shr 16) -band 255; $g0 = ($Color -shr 8) -band 255; $b0 = $Color -band 255
+    $n = 0
+    for ($y = 0; $y -lt $Bitmap.Height; $y++) {
+        for ($x = 0; $x -lt $Bitmap.Width; $x++) {
+            $c = $Bitmap.GetPixel($x, $y)
+            if ([Math]::Abs($c.R - $r0) -le $Tolerance -and [Math]::Abs($c.G - $g0) -le $Tolerance -and
+                [Math]::Abs($c.B - $b0) -le $Tolerance) { $n++ }
+        }
+    }
+    return $n
 }
 
 function Get-BitmapPixelDifference {
@@ -1007,7 +1048,7 @@ function Get-BitmapPixelDifference {
 
 # Match the viewer's per-monitor-v2 coordinate space before reading client
 # rectangles or synthesizing mouse messages on scaled displays.
-[void][YeImageViewerTestNativeV1365]::SetThreadDpiAwarenessContext([IntPtr](-4))
+[void][HuabangImageViewerTestNativeV1365]::SetThreadDpiAwarenessContext([IntPtr](-4))
 
 # Mirrors OverlayLayout::toolbarScale / OverlayLayout::scaled. The viewer is
 # PerMonitorHighDPIAware, so the overlay sizes itself by DPI and only shrinks
@@ -1051,8 +1092,8 @@ Write-Host "Checking functional startup open button..."
 & (Join-Path $repoRoot 'scripts/test-background.ps1') -Viewer $viewer
 & (Join-Path $repoRoot 'scripts/test-background.ps1') -Viewer $viewer -LegacyBlur
 & (Join-Path $repoRoot 'scripts/test-shortcut-recording.ps1')
-$homeDirectory = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Home-" + [Guid]::NewGuid().ToString("N"))
-$homeViewer = Join-Path $homeDirectory "YeImageViewer.exe"
+$homeDirectory = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Home-" + [Guid]::NewGuid().ToString("N"))
+$homeViewer = Join-Path $homeDirectory "huabang-imageviewer.exe"
 $homeProcess = $null
 try {
     [void](New-Item -ItemType Directory -Path $homeDirectory)
@@ -1069,8 +1110,8 @@ try {
     }
 
     $homeWindow = [IntPtr]$homeProcess.MainWindowHandle
-    $homeClientRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($homeWindow, [ref]$homeClientRect)
+    $homeClientRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($homeWindow, [ref]$homeClientRect)
     $homeClientWidth = $homeClientRect.Right - $homeClientRect.Left
     $homeClientHeight = $homeClientRect.Bottom - $homeClientRect.Top
     $homeScale = [Math]::Min($homeClientWidth / 500.0, $homeClientHeight / 350.0)
@@ -1082,31 +1123,31 @@ try {
     $homeOpenX = $homeLeft + [int][Math]::Round(250 * $homeScale)
     $homeOpenY = $homeTop + [int][Math]::Round(125 * $homeScale)
     $homeOpenPosition = [IntPtr](($homeOpenY -shl 16) -bor ($homeOpenX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $homeWindow, 0x0201, [UIntPtr]1, $homeOpenPosition)
 
     $dialogDeadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
         Start-Sleep -Milliseconds 100
-        $homeDialog = [YeImageViewerTestNativeV1365]::FindProcessWindow(
+        $homeDialog = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
             [uint32]$homeProcess.Id, "#32770")
     } while ($homeDialog -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $dialogDeadline)
     if ($homeDialog -eq [IntPtr]::Zero -or
-        [YeImageViewerTestNativeV1365]::IsWindowEnabled($homeWindow)) {
+        [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($homeWindow)) {
         throw "Startup-action regression failed: clicking Open image did not show a modal file picker."
     }
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $homeDialog, 0x0111, [UIntPtr]2, [IntPtr]::Zero)
     $restoreDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $homeDialog = [YeImageViewerTestNativeV1365]::FindProcessWindow(
+        $homeDialog = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
             [uint32]$homeProcess.Id, "#32770")
     } while (($homeDialog -ne [IntPtr]::Zero -or
-        -not [YeImageViewerTestNativeV1365]::IsWindowEnabled($homeWindow)) -and
+        -not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($homeWindow)) -and
         [DateTime]::UtcNow -lt $restoreDeadline)
     if ($homeDialog -ne [IntPtr]::Zero -or
-        -not [YeImageViewerTestNativeV1365]::IsWindowEnabled($homeWindow)) {
+        -not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($homeWindow)) {
         throw "Startup-action regression failed: closing the file picker did not restore viewer interaction."
     }
     Write-Host "PASS startup uses a real Open image button and restores interaction after picker dismissal."
@@ -1129,11 +1170,11 @@ Write-Host "Checking the zoom and window commands in a real window..."
 # 有单元测试，但「窗口和画面对不对得上」只能在真窗口里量。踩过的坑：
 #   适应图片只改了窗口没改缩放，窗口放大了画面没跟上，四周露出一圈棋盘格；
 #   预览图按缩略图尺寸算缩放，换成真图那一刻画面突然缩小三倍（SVG 上差三倍）。
-$zoomTestDirectory = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Zoom-" + [Guid]::NewGuid().ToString("N"))
+$zoomTestDirectory = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Zoom-" + [Guid]::NewGuid().ToString("N"))
 $zoomProcess = $null
 try {
     [void](New-Item -ItemType Directory -Path $zoomTestDirectory)
-    $zoomViewer = Join-Path $zoomTestDirectory "YeImageViewer.exe"
+    $zoomViewer = Join-Path $zoomTestDirectory "huabang-imageviewer.exe"
     Copy-Item -LiteralPath $viewer -Destination $zoomViewer
 
     # 用一张比屏幕还大的图：「适应图片」要把窗口按图片的宽高比撑到工作区上限，
@@ -1160,17 +1201,17 @@ try {
     Start-Sleep -Milliseconds 1200
 
     # 先退回带边框窗口（启动默认是沉浸预览），工具栏才量得到
-    $zoomClient = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($zoomWindow, [ref]$zoomClient)
+    $zoomClient = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($zoomWindow, [ref]$zoomClient)
     $zoomBackground = [IntPtr](((($zoomClient.Bottom - $zoomClient.Top) / 2) -shl 16) -bor 4)
     foreach ($message in @(0x0200, 0x0201, 0x0202)) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage($zoomWindow, $message,
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($zoomWindow, $message,
             [UIntPtr]([int]($message -eq 0x0201)), $zoomBackground)
     }
     $framedDeadline = [DateTime]::UtcNow.AddSeconds(8)
     do {
         Start-Sleep -Milliseconds 120
-        $zoomStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($zoomWindow, -16).ToInt64()
+        $zoomStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($zoomWindow, -16).ToInt64()
     } while (($zoomStyle -band 0x00C00000) -eq 0 -and [DateTime]::UtcNow -lt $framedDeadline)
     if (($zoomStyle -band 0x00C00000) -eq 0) {
         throw "Zoom-command regression failed: could not get back to a framed window."
@@ -1180,10 +1221,10 @@ try {
     # 高50、底边距20、按钮宽34，不能沿用旧布局点击到相邻「适应窗口」。
     # 工具栏缩放不只看 DPI 还看窗口宽度，所以必须用 Get-ToolbarScale，
     # 自己按 DPI 乘一下在窄窗口上会算偏。
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($zoomWindow, [ref]$zoomClient)
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($zoomWindow, [ref]$zoomClient)
     $zoomClientWidth = $zoomClient.Right - $zoomClient.Left
     $zoomClientHeight = $zoomClient.Bottom - $zoomClient.Top
-    $zoomDpi = [YeImageViewerTestNativeV1365]::GetDpiForWindow($zoomWindow)
+    $zoomDpi = [HuabangImageViewerTestNativeV1365]::GetDpiForWindow($zoomWindow)
     $zoomScale = Get-ToolbarScale -CanvasWidth $zoomClientWidth -Dpi $zoomDpi
     $zoomToolbarWidth = Get-ScaledValue -Value $toolbarConstants.width -Scale $zoomScale
     $zoomToolbarHeight = Get-ScaledValue -Value 50 -Scale $zoomScale
@@ -1197,10 +1238,10 @@ try {
 
     # 工具栏是悬停才显示的，先把鼠标移上去，再点
     $fitImagePosition = [IntPtr](($fitImageY -shl 16) -bor ($fitImageX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($zoomWindow, 0x0200, [UIntPtr]::Zero, $fitImagePosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($zoomWindow, 0x0200, [UIntPtr]::Zero, $fitImagePosition)
     Start-Sleep -Milliseconds 250
-    [void][YeImageViewerTestNativeV1365]::SendMessage($zoomWindow, 0x0201, [UIntPtr]1, $fitImagePosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($zoomWindow, 0x0202, [UIntPtr]::Zero, $fitImagePosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($zoomWindow, 0x0201, [UIntPtr]1, $fitImagePosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($zoomWindow, 0x0202, [UIntPtr]::Zero, $fitImagePosition)
 
     # 点击进的是操作队列，等窗口真的变过去（尺寸不再变化）为止
     $fitDeadline = [DateTime]::UtcNow.AddSeconds(6)
@@ -1208,7 +1249,7 @@ try {
     $fitStableCount = 0
     do {
         Start-Sleep -Milliseconds 150
-        [void][YeImageViewerTestNativeV1365]::GetClientRect($zoomWindow, [ref]$zoomClient)
+        [void][HuabangImageViewerTestNativeV1365]::GetClientRect($zoomWindow, [ref]$zoomClient)
         $fitNowSize = "$($zoomClient.Right - $zoomClient.Left)x$($zoomClient.Bottom - $zoomClient.Top)"
         if ($fitNowSize -eq $fitLastSize) { $fitStableCount++ } else { $fitStableCount = 0 }
         $fitLastSize = $fitNowSize
@@ -1216,7 +1257,7 @@ try {
 
     # 客户区必须正好等于「图片尺寸 × 缩放」，差出来的就是四周的留白
     $fitTitle = New-Object Text.StringBuilder 1024
-    [void][YeImageViewerTestNativeV1365]::GetWindowText($zoomWindow, $fitTitle, $fitTitle.Capacity)
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText($zoomWindow, $fitTitle, $fitTitle.Capacity)
     $fitTitleText = $fitTitle.ToString()
     if ($fitTitleText -notmatch "(\d+)x(\d+)\([^)]*\)\s+(\d+)%") {
         throw "Zoom-command regression failed: could not read size and zoom from the title '$fitTitleText'."
@@ -1224,7 +1265,7 @@ try {
     $fitImageWidth = [int]$matches[1]
     $fitImageHeight = [int]$matches[2]
     $fitPercent = [int]$matches[3]
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($zoomWindow, [ref]$zoomClient)
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($zoomWindow, [ref]$zoomClient)
     $fitClientWidth = $zoomClient.Right - $zoomClient.Left
     $fitClientHeight = $zoomClient.Bottom - $zoomClient.Top
     # 标题里的百分比是取整后的（真实缩放可能是 19.795%，显示成 20%），
@@ -1279,7 +1320,7 @@ try {
             $flashProcess.Refresh()
             if (-not $flashProcess.HasExited -and $flashProcess.MainWindowHandle -ne 0) {
                 $flashTitle = New-Object Text.StringBuilder 1024
-                [void][YeImageViewerTestNativeV1365]::GetWindowText(
+                [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
                     [IntPtr]$flashProcess.MainWindowHandle, $flashTitle, $flashTitle.Capacity)
                 $flashText = $flashTitle.ToString()
                 if ($flashText -ne "" -and $flashText -ne $flashLast) {
@@ -1321,7 +1362,7 @@ try {
             $sizeProcess.Refresh()
             if (-not $sizeProcess.HasExited -and $sizeProcess.MainWindowHandle -ne 0) {
                 $sizeTitle = New-Object Text.StringBuilder 1024
-                [void][YeImageViewerTestNativeV1365]::GetWindowText(
+                [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
                     [IntPtr]$sizeProcess.MainWindowHandle, $sizeTitle, $sizeTitle.Capacity)
                 $sizeText = $sizeTitle.ToString()
                 if ($sizeText -match "(\d+)x(\d+)" -and $matches[1] -ne "1") {
@@ -1342,7 +1383,7 @@ finally {
     if ($null -ne $zoomProcess -and -not $zoomProcess.HasExited) {
         Stop-Process -Id $zoomProcess.Id -Force -ErrorAction SilentlyContinue
     }
-    Get-Process -Name "YeImageViewer" -ErrorAction SilentlyContinue |
+    Get-Process -Name "huabang-imageviewer" -ErrorAction SilentlyContinue |
         Where-Object { $_.Path -eq $zoomViewer } | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 300
     Remove-Item -LiteralPath $zoomTestDirectory -Recurse -Force -ErrorAction SilentlyContinue
@@ -1352,7 +1393,7 @@ Write-Host "Checking the PNG fast path against OpenCV..."
 # 大 PNG 走的是自己写的快路径（整块解压 + 一趟去滤波并写进 Mat），
 # 解错了不会崩也不会报错，只会把图画歪。所以拿同一批文件两条路都解一遍，
 # 逐字节比对；自检会绕过文件大小门槛，好让语料里的小 PNG 也进来一起比。
-$pngSelfTestResult = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-PngFast-" + [Guid]::NewGuid().ToString("N") + ".txt")
+$pngSelfTestResult = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-PngFast-" + [Guid]::NewGuid().ToString("N") + ".txt")
 try {
     $pngCompared = 0
     foreach ($pngDirectory in @(
@@ -1385,7 +1426,20 @@ Write-Host "Checking the color-management fast paths..."
 # 色彩管理这一步排在解码之后，直接顶在出图时间上，所以做了两件提速：
 # 源和目标同色彩空间时整步跳过，大图按行分块并行。两件事都可能改坏画面，
 # 让程序用生产代码自检一遍：恒等要真跳过且一个像素都不动，并行结果要和串行逐字节相同。
-$colorSelfTestResult = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Color-" + [Guid]::NewGuid().ToString("N") + ".txt")
+# 文字叠加不能把半透明底写成不透明：信息面板「纯文字」在沉浸显示里曾留下整条黑块（论坛 126）。
+$textOverlayResult = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-TextOverlay-" + [Guid]::NewGuid().ToString("N") + ".txt")
+try {
+    $textProcess = Start-Process -FilePath $viewer -ArgumentList @("--text-overlay-selftest", ('"' + $textOverlayResult + '"')) -Wait -PassThru -WindowStyle Hidden
+    $textReport = if (Test-Path -LiteralPath $textOverlayResult) { Get-Content -LiteralPath $textOverlayResult -Raw } else { "(no report)" }
+    if ($textProcess.ExitCode -ne 0) {
+        throw "Text overlay regression failed (exit code $($textProcess.ExitCode)):`n$textReport"
+    }
+    Write-Host "PASS plain-text info rows leave the translucent immersive backdrop untouched beside the text."
+} finally {
+    Remove-Item -LiteralPath $textOverlayResult -ErrorAction SilentlyContinue
+}
+
+$colorSelfTestResult = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Color-" + [Guid]::NewGuid().ToString("N") + ".txt")
 try {
     $colorProcess = Start-Process -FilePath $viewer -ArgumentList @("--color-selftest", ('"' + $colorSelfTestResult + '"')) -Wait -PassThru -WindowStyle Hidden
     if ($colorProcess.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $colorSelfTestResult)) {
@@ -1422,15 +1476,15 @@ Write-Host "PASS Toast text is complete in all three languages at 16/20/32-pixel
 
 Write-Host "Checking that settings, editors, targets, and rotations live in one file..."
 # 绿色版落地只应该有三个文件：本体、缩略图 DLL、一个配置。
-# 外部编辑器、复制/移动目标、图片旋转记录都写在 YeImageViewer.db 的文本区里
+# 外部编辑器、复制/移动目标、图片旋转记录都写在 huabang-imageviewer.db 的文本区里
 # （前 4096 字节仍是固定大小的设置结构体）。旧版本留下的两份独立配置要能迁进来。
-$oneConfigDirectory = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-OneConfig-" + [Guid]::NewGuid().ToString("N"))
+$oneConfigDirectory = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-OneConfig-" + [Guid]::NewGuid().ToString("N"))
 $oneConfigProcess = $null
 try {
     [void](New-Item -ItemType Directory -Path $oneConfigDirectory)
-    $oneConfigViewer = Join-Path $oneConfigDirectory "YeImageViewer.exe"
+    $oneConfigViewer = Join-Path $oneConfigDirectory "huabang-imageviewer.exe"
     Copy-Item -LiteralPath $viewer -Destination $oneConfigViewer
-    Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $viewer) "YeThumbnailProvider.dll") -Destination (Join-Path $oneConfigDirectory "YeThumbnailProvider.dll")
+    Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $viewer) "HuabangThumbnailProvider.dll") -Destination (Join-Path $oneConfigDirectory "HuabangThumbnailProvider.dll")
 
     $oneConfigImages = Join-Path $oneConfigDirectory "pics"
     [void](New-Item -ItemType Directory -Path $oneConfigImages)
@@ -1468,7 +1522,7 @@ try {
 
     # 旋转记录要从旧文件迁过来并且真的生效：标题里会带旋转角度
     $oneConfigTitle = New-Object Text.StringBuilder 512
-    [void][YeImageViewerTestNativeV1365]::GetWindowText([IntPtr]$oneConfigProcess.MainWindowHandle, $oneConfigTitle, 512)
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText([IntPtr]$oneConfigProcess.MainWindowHandle, $oneConfigTitle, 512)
     if ($oneConfigTitle.ToString() -notmatch "90") {
         throw "One-config regression failed: the migrated rotation was not applied ($($oneConfigTitle.ToString()))."
     }
@@ -1493,7 +1547,7 @@ try {
         throw "One-config regression failed: expected exactly three files, found $($landed.Count) ($landedNames)."
     }
 
-    $configBytes = [IO.File]::ReadAllBytes((Join-Path $oneConfigDirectory "YeImageViewer.db"))
+    $configBytes = [IO.File]::ReadAllBytes((Join-Path $oneConfigDirectory "huabang-imageviewer.db"))
     if ($configBytes.Length -le 4096) {
         throw "One-config regression failed: the settings file has no text section."
     }
@@ -1514,8 +1568,8 @@ finally {
     Remove-Item -LiteralPath $oneConfigDirectory -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Host "Checking fresh-install window defaults..."
-$freshDirectory = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Fresh-" + [Guid]::NewGuid().ToString("N"))
-$freshViewer = Join-Path $freshDirectory "YeImageViewer.exe"
+$freshDirectory = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Fresh-" + [Guid]::NewGuid().ToString("N"))
+$freshViewer = Join-Path $freshDirectory "huabang-imageviewer.exe"
 $editorProbe = Join-Path $freshDirectory "ExternalEditorProbe.exe"
 $freshProcess = $null
 $editorProbeProcess = $null
@@ -1538,22 +1592,22 @@ try {
         throw "Fresh-install regression failed: viewer did not open a responsive window."
     }
     $freshWindow = [IntPtr]$freshProcess.MainWindowHandle
-    if ([YeImageViewerTestNativeV1365]::IsZoomed($freshWindow)) {
+    if ([HuabangImageViewerTestNativeV1365]::IsZoomed($freshWindow)) {
         throw "Fresh-install regression failed: a new installation opened maximized."
     }
-    $freshClientRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($freshWindow, [ref]$freshClientRect)
-    $freshMonitor = [YeImageViewerTestNativeV1365]::MonitorFromWindow($freshWindow, 2)
-    $freshMonitorInfo = New-Object YeImageViewerTestNativeV1365+MONITORINFO
+    $freshClientRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($freshWindow, [ref]$freshClientRect)
+    $freshMonitor = [HuabangImageViewerTestNativeV1365]::MonitorFromWindow($freshWindow, 2)
+    $freshMonitorInfo = New-Object HuabangImageViewerTestNativeV1365+MONITORINFO
     $freshMonitorInfo.Size = [Runtime.InteropServices.Marshal]::SizeOf($freshMonitorInfo)
-    [void][YeImageViewerTestNativeV1365]::GetMonitorInfo($freshMonitor, [ref]$freshMonitorInfo)
+    [void][HuabangImageViewerTestNativeV1365]::GetMonitorInfo($freshMonitor, [ref]$freshMonitorInfo)
     if (($freshMonitorInfo.Flags -band 1) -eq 0) {
         throw "Fresh-install regression failed: visible UI tests did not stay on the primary monitor."
     }
     $freshWorkWidth = $freshMonitorInfo.Work.Right - $freshMonitorInfo.Work.Left
     $freshWorkHeight = $freshMonitorInfo.Work.Bottom - $freshMonitorInfo.Work.Top
-    $freshStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($freshWindow, -16).ToInt64()
-    $freshExtendedStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($freshWindow, -20).ToInt64()
+    $freshStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($freshWindow, -16).ToInt64()
+    $freshExtendedStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($freshWindow, -20).ToInt64()
     if (($freshStyle -band 0x00C00000) -ne 0 -or
         ($freshExtendedStyle -band 0x00200000) -eq 0 -or
         [Math]::Abs(($freshClientRect.Right - $freshClientRect.Left) - $freshWorkWidth) -gt 1 -or
@@ -1564,7 +1618,7 @@ try {
     Write-Host "PASS visible UI regressions stay on the primary monitor."
     Start-Sleep -Milliseconds 300
     $freshInitialTitle = New-Object Text.StringBuilder 2048
-    [void][YeImageViewerTestNativeV1365]::GetWindowText(
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
         $freshWindow, $freshInitialTitle, $freshInitialTitle.Capacity)
     $freshInitialZoomMatch = [regex]::Match($freshInitialTitle.ToString(), '(\d+)%')
     if (-not $freshInitialZoomMatch.Success) {
@@ -1574,11 +1628,11 @@ try {
     $freshCenterX = [int](($freshClientRect.Right - $freshClientRect.Left) / 2)
     $freshCenterY = [int](($freshClientRect.Bottom - $freshClientRect.Top) / 2)
     $freshCenterPosition = [IntPtr](($freshCenterY -shl 16) -bor ($freshCenterX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0200, [UIntPtr]::Zero, $freshCenterPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0201, [UIntPtr]1, $freshCenterPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0202, [UIntPtr]0, $freshCenterPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0200, [UIntPtr]::Zero, $freshCenterPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0201, [UIntPtr]1, $freshCenterPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0202, [UIntPtr]0, $freshCenterPosition)
     Start-Sleep -Milliseconds 250
-    $freshImageClickStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($freshWindow, -16).ToInt64()
+    $freshImageClickStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($freshWindow, -16).ToInt64()
     if (($freshImageClickStyle -band 0x00C00000) -ne 0) {
         throw "Fresh-install regression failed: clicking the image unexpectedly left presentation mode."
     }
@@ -1586,9 +1640,9 @@ try {
 
     # 「图片外的空白处」不能写死一个坐标，按当前这张图的实际留白算（见 Get-ViewerBackgroundPoint）
     $freshBackgroundPosition = Get-ViewerBackgroundPoint -Window $freshWindow -Title $freshInitialTitle.ToString()
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0200, [UIntPtr]::Zero, $freshBackgroundPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0201, [UIntPtr]1, $freshBackgroundPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0202, [UIntPtr]0, $freshBackgroundPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0200, [UIntPtr]::Zero, $freshBackgroundPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0201, [UIntPtr]1, $freshBackgroundPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0202, [UIntPtr]0, $freshBackgroundPosition)
 
     # 点击进的是操作队列，要等绘制循环消费掉才会退回带边框窗口。
     # 原来固定等 500 毫秒，机器一忙（比如刚跑完性能测量）就会假失败，
@@ -1596,10 +1650,10 @@ try {
     $freshFramedDeadline = [DateTime]::UtcNow.AddSeconds(8)
     do {
         Start-Sleep -Milliseconds 100
-        $freshFramedStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($freshWindow, -16).ToInt64()
-        $freshFramedExtendedStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($freshWindow, -20).ToInt64()
-        $freshFramedRect = New-Object YeImageViewerTestNativeV1365+RECT
-        [void][YeImageViewerTestNativeV1365]::GetClientRect($freshWindow, [ref]$freshFramedRect)
+        $freshFramedStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($freshWindow, -16).ToInt64()
+        $freshFramedExtendedStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($freshWindow, -20).ToInt64()
+        $freshFramedRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+        [void][HuabangImageViewerTestNativeV1365]::GetClientRect($freshWindow, [ref]$freshFramedRect)
         $freshFramedWidth = $freshFramedRect.Right - $freshFramedRect.Left
         $freshFramedHeight = $freshFramedRect.Bottom - $freshFramedRect.Top
         $freshFramedReady = ($freshFramedStyle -band 0x00C00000) -ne 0 -and
@@ -1610,15 +1664,15 @@ try {
     if (-not $freshFramedReady) {
         throw "Fresh-install regression failed: clicking the background did not return to an image-sized framed window."
     }
-    if (-not [YeImageViewerTestNativeV1365]::IsWindowEnabled($freshWindow)) {
+    if (-not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($freshWindow)) {
         throw "Fresh-install regression failed: framed window remained disabled after leaving presentation mode."
     }
-    $freshThreadId = [YeImageViewerTestNativeV1365]::GetWindowThreadProcessId($freshWindow, [IntPtr]::Zero)
+    $freshThreadId = [HuabangImageViewerTestNativeV1365]::GetWindowThreadProcessId($freshWindow, [IntPtr]::Zero)
     $interactionDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
-        $freshThreadInfo = New-Object YeImageViewerTestNativeV1365+GUITHREADINFO
+        $freshThreadInfo = New-Object HuabangImageViewerTestNativeV1365+GUITHREADINFO
         $freshThreadInfo.Size = [Runtime.InteropServices.Marshal]::SizeOf($freshThreadInfo)
-        $freshThreadInfoAvailable = [YeImageViewerTestNativeV1365]::GetGUIThreadInfo(
+        $freshThreadInfoAvailable = [HuabangImageViewerTestNativeV1365]::GetGUIThreadInfo(
             $freshThreadId, [ref]$freshThreadInfo)
         if ($freshThreadInfoAvailable -and $freshThreadInfo.Active -eq $freshWindow -and
             $freshThreadInfo.Focus -eq $freshWindow -and
@@ -1635,7 +1689,7 @@ try {
     Write-Host "PASS background click restores an active, enabled framed window."
 
     $freshFramedTitle = New-Object Text.StringBuilder 2048
-    [void][YeImageViewerTestNativeV1365]::GetWindowText(
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
         $freshWindow, $freshFramedTitle, $freshFramedTitle.Capacity)
     $freshFramedTitleText = $freshFramedTitle.ToString()
     # 标题格式：[08/22] 名称.png 671x477(108.0KB) 110%
@@ -1654,17 +1708,17 @@ try {
     $freshFramedCenterX = [int]($freshFramedWidth / 2)
     $freshFramedCenterY = [int]($freshFramedHeight / 2)
     $freshFramedCenterPosition = [IntPtr](($freshFramedCenterY -shl 16) -bor ($freshFramedCenterX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         $freshWindow, 0x0200, [UIntPtr]::Zero, $freshFramedCenterPosition)
 
     $wheelStartTitle = New-Object Text.StringBuilder 2048
-    [void][YeImageViewerTestNativeV1365]::GetWindowText(
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
         $freshWindow, $wheelStartTitle, $wheelStartTitle.Capacity)
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         $freshWindow, 0x020A, [UIntPtr][uint64]0x00780000, $freshFramedCenterPosition)
     Start-Sleep -Milliseconds 500
     $wheelZoomTitle = New-Object Text.StringBuilder 2048
-    [void][YeImageViewerTestNativeV1365]::GetWindowText(
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
         $freshWindow, $wheelZoomTitle, $wheelZoomTitle.Capacity)
     $wheelInitialZoom = [regex]::Match($wheelStartTitle.ToString(), '(\d+)%')
     $wheelChangedZoom = [regex]::Match($wheelZoomTitle.ToString(), '(\d+)%')
@@ -1672,11 +1726,11 @@ try {
         $wheelChangedZoom.Groups[1].Value -eq $wheelInitialZoom.Groups[1].Value) {
         throw "Wheel regression failed: plain wheel did not zoom the current image."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         $freshWindow, 0x020A, [UIntPtr][uint64]4287102976, $freshFramedCenterPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         $freshWindow, 0x020A, [UIntPtr][uint64]0x00780008, $freshFramedCenterPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         $freshWindow, 0x020A, [UIntPtr][uint64]0x00780004, $freshFramedCenterPosition)
     Start-Sleep -Milliseconds 500
     $freshProcess.Refresh()
@@ -1685,13 +1739,13 @@ try {
     }
     Write-Host "PASS plain wheel zooms, Ctrl+wheel pans vertically, and Shift+wheel pans horizontally."
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0100, [UIntPtr]0x27, [IntPtr]::Zero)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0101, [UIntPtr]0x27, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0100, [UIntPtr]0x27, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0101, [UIntPtr]0x27, [IntPtr]::Zero)
     $browseDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $freshSwitchedRect = New-Object YeImageViewerTestNativeV1365+RECT
-        [void][YeImageViewerTestNativeV1365]::GetClientRect($freshWindow, [ref]$freshSwitchedRect)
+        $freshSwitchedRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+        [void][HuabangImageViewerTestNativeV1365]::GetClientRect($freshWindow, [ref]$freshSwitchedRect)
     } while ((($freshSwitchedRect.Right - $freshSwitchedRect.Left) -ne $freshFramedWidth -or
         ($freshSwitchedRect.Bottom - $freshSwitchedRect.Top) -ne $freshFramedHeight) -and
         [DateTime]::UtcNow -lt $browseDeadline)
@@ -1699,11 +1753,11 @@ try {
         ($freshSwitchedRect.Bottom - $freshSwitchedRect.Top) -ne $freshFramedHeight) {
         throw "Fresh-install regression failed: browsing images changed the anchored framed window size."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0100, [UIntPtr]0x25, [IntPtr]::Zero)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0101, [UIntPtr]0x25, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0100, [UIntPtr]0x25, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0101, [UIntPtr]0x25, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 700
     $freshReturnedTitle = New-Object Text.StringBuilder 2048
-    [void][YeImageViewerTestNativeV1365]::GetWindowText(
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
         $freshWindow, $freshReturnedTitle, $freshReturnedTitle.Capacity)
     $freshReturnedZoomMatch = [regex]::Match($freshReturnedTitle.ToString(), '(\d+)%')
     if (-not $freshReturnedZoomMatch.Success -or
@@ -1712,24 +1766,24 @@ try {
     }
     Write-Host "PASS background exit anchors the frame while browsing preserves per-image zoom."
 
-    [void][YeImageViewerTestNativeV1365]::PostMessage($freshWindow, 0x0100, [UIntPtr]0x71, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($freshWindow, 0x0100, [UIntPtr]0x71, [IntPtr]::Zero)
     $renameDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $renameWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$freshProcess.Id, "YeImageViewerRenameWnd")
+        $renameWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$freshProcess.Id, "HuabangImageViewerRenameWnd")
     } while ($renameWindow -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $renameDeadline)
     if ($renameWindow -eq [IntPtr]::Zero) {
         throw "Rename-shortcut regression failed: F2 did not open the rename window."
     }
-    $unexpectedF2Window = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-        [uint32]$freshProcess.Id, "YeImageViewerSettingWnd")
+    $unexpectedF2Window = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+        [uint32]$freshProcess.Id, "HuabangImageViewerSettingWnd")
     if ($unexpectedF2Window -ne [IntPtr]::Zero) {
         throw "Rename-shortcut regression failed: F2 also opened Settings."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($renameWindow, 0x0111, [UIntPtr]2, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($renameWindow, 0x0111, [UIntPtr]2, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 150
-    if (-not [YeImageViewerTestNativeV1365]::IsWindowEnabled($freshWindow)) {
+    if (-not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($freshWindow)) {
         throw "Rename-shortcut regression failed: cancelling rename left the viewer disabled."
     }
     Write-Host "PASS F2 opens Rename, not Settings, and cancel restores viewer interaction."
@@ -1737,35 +1791,35 @@ try {
     # The chooser must remain a real modal executable picker. Cancel it and
     # verify that the viewer is usable again; the configured command below then
     # exercises the complete ShellExecute image-path launch contract.
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $freshWindow, 0x0111, [UIntPtr]1025, [IntPtr]::Zero)
     $editorDeadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
         Start-Sleep -Milliseconds 100
-        $editorDialog = [YeImageViewerTestNativeV1365]::FindProcessWindow(
+        $editorDialog = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
             [uint32]$freshProcess.Id, "#32770")
     } while ($editorDialog -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $editorDeadline)
     $editorNameEdit = if ($editorDialog -ne [IntPtr]::Zero) {
-        [YeImageViewerTestNativeV1365]::FindDescendant(
+        [HuabangImageViewerTestNativeV1365]::FindDescendant(
             [uint32]$freshProcess.Id, $editorDialog, "Edit", 1148)
     } else { [IntPtr]::Zero }
     if ($editorDialog -eq [IntPtr]::Zero -or $editorNameEdit -eq [IntPtr]::Zero) {
         throw "External-editor regression failed: Choose application did not expose a usable executable picker."
     }
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $editorDialog, 0x0111, [UIntPtr]2, [IntPtr]::Zero)
     $editorDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $editorDialog = [YeImageViewerTestNativeV1365]::FindProcessWindow(
+        $editorDialog = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
             [uint32]$freshProcess.Id, "#32770")
     } while ($editorDialog -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $editorDeadline)
     if ($editorDialog -ne [IntPtr]::Zero -or
-        -not [YeImageViewerTestNativeV1365]::IsWindowEnabled($freshWindow)) {
+        -not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($freshWindow)) {
         throw "External-editor regression failed: cancelling the executable picker did not restore the viewer."
     }
 
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $freshWindow, 0x0111, [UIntPtr]1015, [IntPtr]::Zero)
     $editorDeadline = [DateTime]::UtcNow.AddSeconds(7)
     do {
@@ -1796,12 +1850,12 @@ try {
         $editorProbeProcess.WaitForExit()
     }
     $editorProbeProcess = $null
-    # 编辑器配置已经并进 YeImageViewer.db 的文本区（前 4096 字节是设置结构体），
+    # 编辑器配置已经并进 huabang-imageviewer.db 的文本区（前 4096 字节是设置结构体），
     # 启动时旧的 .editors.ini 会被迁移后删除，所以这里查的是合并后的那个文件。
     if (Test-Path -LiteralPath $externalEditorSettings -PathType Leaf) {
         throw "External-editor regression failed: the legacy editors file was left behind instead of migrated."
     }
-    $mergedConfigPath = Join-Path $freshDirectory "YeImageViewer.db"
+    $mergedConfigPath = Join-Path $freshDirectory "huabang-imageviewer.db"
     if (-not (Test-Path -LiteralPath $mergedConfigPath -PathType Leaf)) {
         throw "External-editor regression failed: the shared settings file was not created."
     }
@@ -1813,62 +1867,68 @@ try {
     }
     Write-Host "PASS external-editor picker restores interaction and the submenu opens the current image in its configured application."
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0111, [UIntPtr]1010, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0111, [UIntPtr]1010, [IntPtr]::Zero)
     $settingDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $settingWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$freshProcess.Id, "YeImageViewerSettingWnd")
+        $settingWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$freshProcess.Id, "HuabangImageViewerSettingWnd")
     } while ($settingWindow -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $settingDeadline)
     if ($settingWindow -eq [IntPtr]::Zero) {
         throw "Settings-layout regression failed: Settings window did not open."
     }
-    $settingRect = New-Object YeImageViewerTestNativeV1365+RECT
+    $settingRect = New-Object HuabangImageViewerTestNativeV1365+RECT
     $settingLayoutDeadline = [DateTime]::UtcNow.AddSeconds(2)
     do {
-        [void][YeImageViewerTestNativeV1365]::GetClientRect($settingWindow, [ref]$settingRect)
-        $settingDpi = [YeImageViewerTestNativeV1365]::GetDpiForWindow($settingWindow)
-        # The drawing canvas stays a logical 620x620; the window scales itself up by
-        # DPI because the process is PerMonitorHighDPIAware and Windows does no
-        # stretching of its own. The viewer caps that scaling so the window still
-        # fits the work area, so the client is a square between 620 and the full
-        # DPI-scaled size.
-        $expectedSettingWidth = [int][Math]::Round(620 * $settingDpi / 96.0)
-        $expectedSettingHeight = $expectedSettingWidth
+        [void][HuabangImageViewerTestNativeV1365]::GetClientRect($settingWindow, [ref]$settingRect)
+        $settingDpi = [HuabangImageViewerTestNativeV1365]::GetDpiForWindow($settingWindow)
+        # The drawing canvas stays a logical 900x640 (SettingsPage::WIDTH/HEIGHT); the
+        # window scales itself up by DPI because the process is PerMonitorHighDPIAware
+        # and Windows does no stretching of its own. The viewer caps that scaling so the
+        # window still fits the work area, so the client keeps the 900:640 aspect and lies
+        # between 900x640 and the full DPI-scaled size.
+        $expectedSettingWidth = [int][Math]::Round(900 * $settingDpi / 96.0)
+        $expectedSettingHeight = [int][Math]::Round(640 * $settingDpi / 96.0)
         $actualSettingWidth = $settingRect.Right - $settingRect.Left
         $actualSettingHeight = $settingRect.Bottom - $settingRect.Top
-        $settingSizeMatches = ($actualSettingWidth -eq $actualSettingHeight) -and
-            ($actualSettingWidth -ge 620) -and ($actualSettingWidth -le $expectedSettingWidth)
+        $settingSizeMatches = ([Math]::Abs($actualSettingWidth * 640 - $actualSettingHeight * 900) -le 900) -and
+            ($actualSettingWidth -ge 900) -and ($actualSettingWidth -le $expectedSettingWidth) -and
+            ($actualSettingHeight -ge 640) -and ($actualSettingHeight -le $expectedSettingHeight)
         $settingLayoutReady = $settingSizeMatches -and
-            [YeImageViewerTestNativeV1365]::IsWindowEnabled($settingWindow)
+            [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($settingWindow)
         if (-not $settingLayoutReady) {
             Start-Sleep -Milliseconds 100
         }
     } while (-not $settingLayoutReady -and [DateTime]::UtcNow -lt $settingLayoutDeadline)
     if (-not $settingLayoutReady) {
         $actualSettingSize = "$(($settingRect.Right - $settingRect.Left))x$(($settingRect.Bottom - $settingRect.Top))"
-        throw "Settings-layout regression failed: expected a logical 620x620 canvas (${expectedSettingWidth}x${expectedSettingHeight} physical at ${settingDpi} DPI), got $actualSettingSize."
+        throw "Settings-layout regression failed: expected a logical 900x640 canvas (up to ${expectedSettingWidth}x${expectedSettingHeight} physical at ${settingDpi} DPI), got $actualSettingSize."
     }
     $initialSettingWidth = $settingRect.Right - $settingRect.Left
     $initialSettingHeight = $settingRect.Bottom - $settingRect.Top
-    foreach ($tabStep in 1..4) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0100, [UIntPtr]0x09, [IntPtr]::Zero)
-        [void][YeImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0101, [UIntPtr]0x09, [IntPtr]::Zero)
+    # No tabs any more: Tab jumps to the next section of the one continuous page and the
+    # wheel scrolls it. Neither may change the fixed client size or disable the window.
+    # The wheel goes to the content area (x right of the 224-logical sidebar, which ignores it).
+    $settingWheelPoint = [IntPtr][int64](([int]($initialSettingHeight / 2) -shl 16) -bor [int]($initialSettingWidth * 3 / 4))
+    foreach ($tabStep in 1..9) {
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0100, [UIntPtr]0x09, [IntPtr]::Zero)
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0101, [UIntPtr]0x09, [IntPtr]::Zero)
         if ($tabStep -eq 2) {
-            [void][YeImageViewerTestNativeV1365]::SendMessage(
+            [void][HuabangImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0200, [UIntPtr]0, $settingWheelPoint)
+            [void][HuabangImageViewerTestNativeV1365]::SendMessage(
                 $settingWindow, 0x020A, [UIntPtr][uint64]4287102976, [IntPtr]::Zero)
         }
         Start-Sleep -Milliseconds 100
-        [void][YeImageViewerTestNativeV1365]::GetClientRect($settingWindow, [ref]$settingRect)
+        [void][HuabangImageViewerTestNativeV1365]::GetClientRect($settingWindow, [ref]$settingRect)
         if (($settingRect.Right - $settingRect.Left) -ne $initialSettingWidth -or
             ($settingRect.Bottom - $settingRect.Top) -ne $initialSettingHeight -or
-            -not [YeImageViewerTestNativeV1365]::IsWindowEnabled($settingWindow)) {
-            throw "Settings-layout regression failed: switching tabs changed the fixed client size or interaction state."
+            -not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($settingWindow)) {
+            throw "Settings-layout regression failed: Tab section jumps or wheel scrolling changed the fixed client size or interaction state."
         }
     }
-    Write-Host "PASS Settings keeps a fixed logical 620x620 client area, DPI-scaled, across all tabs and scrolls Shortcuts content."
+    Write-Host "PASS Settings keeps a fixed logical 900x640 client area, DPI-scaled, across Tab section jumps and wheel scrolling."
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0112, [UIntPtr]0xF060, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($freshWindow, 0x0112, [UIntPtr]0xF060, [IntPtr]::Zero)
     if (-not $freshProcess.WaitForExit(3000)) {
         throw "Window-close regression failed: restored title-bar close left a residual process."
     }
@@ -1884,15 +1944,15 @@ try {
     }
 
     $rotationWindow = [IntPtr]$freshProcess.MainWindowHandle
-    $landscapeRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($rotationWindow, [ref]$landscapeRect)
+    $landscapeRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($rotationWindow, [ref]$landscapeRect)
     $landscapeWidth = $landscapeRect.Right - $landscapeRect.Left
     $landscapeHeight = $landscapeRect.Bottom - $landscapeRect.Top
     if ($landscapeWidth -le $landscapeHeight) {
         throw "Rotation restart regression failed: HDR did not start in landscape orientation."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($rotationWindow, 0x0100, [UIntPtr]0x51, [IntPtr]::Zero)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($rotationWindow, 0x0101, [UIntPtr]0x51, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($rotationWindow, 0x0100, [UIntPtr]0x51, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($rotationWindow, 0x0101, [UIntPtr]0x51, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 300
     [void]$freshProcess.CloseMainWindow()
     if (-not $freshProcess.WaitForExit(3000)) {
@@ -1910,13 +1970,13 @@ try {
     }
     $rotationWindow = [IntPtr]$freshProcess.MainWindowHandle
     $rotationTitle = New-Object Text.StringBuilder 2048
-    [void][YeImageViewerTestNativeV1365]::GetWindowText($rotationWindow, $rotationTitle, $rotationTitle.Capacity)
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText($rotationWindow, $rotationTitle, $rotationTitle.Capacity)
     if (-not $rotationTitle.ToString().Contains("90")) {
         throw "Rotation restart regression failed: reopened HDR title did not report the saved quarter-turn."
     }
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($rotationWindow, 0x0100, [UIntPtr]0x45, [IntPtr]::Zero)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($rotationWindow, 0x0101, [UIntPtr]0x45, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($rotationWindow, 0x0100, [UIntPtr]0x45, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($rotationWindow, 0x0101, [UIntPtr]0x45, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 300
     Write-Host "PASS image rotation persists across a real process restart."
 }
@@ -1935,7 +1995,7 @@ finally {
     foreach ($freshFile in @(
         $freshViewer,
         $editorProbe,
-        (Join-Path $freshDirectory "YeImageViewer.db"),
+        (Join-Path $freshDirectory "huabang-imageviewer.db"),
         (Join-Path $freshDirectory "YeImageViewer.editors.ini")
     )) {
         if (Test-Path -LiteralPath $freshFile) {
@@ -1996,8 +2056,8 @@ if ($availableInstalledEditors.Count -eq 0) {
 }
 else {
     $installedEditorDirectory = Join-Path ([IO.Path]::GetTempPath()) (
-        "YeImageViewer-InstalledEditors-" + [Guid]::NewGuid().ToString("N"))
-    $installedEditorViewer = Join-Path $installedEditorDirectory "YeImageViewer.exe"
+        "HuabangImageViewer-InstalledEditors-" + [Guid]::NewGuid().ToString("N"))
+    $installedEditorViewer = Join-Path $installedEditorDirectory "huabang-imageviewer.exe"
     $installedEditorProcess = $null
     $launchedInstalledEditor = $null
     try {
@@ -2037,7 +2097,7 @@ else {
                 Write-Host "SKIP $($definition.Name) launch: an existing user process is already open."
                 continue
             }
-            [void][YeImageViewerTestNativeV1365]::PostMessage(
+            [void][HuabangImageViewerTestNativeV1365]::PostMessage(
                 $installedEditorWindow, 0x0111, [UIntPtr](1015 + $index), [IntPtr]::Zero)
             $deadline = [DateTime]::UtcNow.AddSeconds(10)
             do {
@@ -2059,7 +2119,7 @@ else {
                     [IO.Path]::GetFileName($commonPngFixture))) {
                 throw "Installed-editor regression failed: $($definition.Name) did not open the configured image."
             }
-            Write-Host "PASS YeImageViewer opened common.png in $($definition.Name)."
+            Write-Host "PASS Huabang ImageViewer opened common.png in $($definition.Name)."
             [void]$launchedInstalledEditor.CloseMainWindow()
             if (-not $launchedInstalledEditor.WaitForExit(3000)) {
                 Stop-Process -Id $launchedInstalledEditor.Id -Force
@@ -2090,8 +2150,8 @@ Write-Host "Checking the Escape shortcut in presentation and framed modes..."
 # 关闭图片以前是「行为」里的开关，现在是快捷键页的一个动作，默认绑在 Esc 上。
 # 这一段盯两件事：默认 Esc 真的关图片；在快捷键页点 x 清空后，Esc 退回原来的
 # 「退出沉浸预览」，而且清空结果要写进 4096 字节的设置文件、重开仍然有效。
-$escapeDirectory = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Escape-" + [Guid]::NewGuid().ToString("N"))
-$escapeViewer = Join-Path $escapeDirectory "YeImageViewer.exe"
+$escapeDirectory = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Escape-" + [Guid]::NewGuid().ToString("N"))
+$escapeViewer = Join-Path $escapeDirectory "huabang-imageviewer.exe"
 $escapeProcess = $null
 
 function Start-EscapeViewer {
@@ -2112,7 +2172,7 @@ function Start-EscapeViewer {
     $readyDeadline = [DateTime]::UtcNow.AddSeconds(15)
     $result = [UIntPtr]::Zero
     do {
-        $responded = [YeImageViewerTestNativeV1365]::SendMessageTimeout(
+        $responded = [HuabangImageViewerTestNativeV1365]::SendMessageTimeout(
             [IntPtr]$process.MainWindowHandle, 0x0000, [UIntPtr]::Zero, [IntPtr]::Zero,
             2, 1000, [ref]$result)
         if ($responded -ne [IntPtr]::Zero) { break }
@@ -2127,7 +2187,7 @@ try {
     Copy-Item -LiteralPath $viewer -Destination $escapeViewer
 
     $escapeProcess = Start-EscapeViewer
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         [IntPtr]$escapeProcess.MainWindowHandle, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
     # 给 10 秒而不是 3 秒：按键进的是操作队列，要等绘制循环空出来才被消费，而首次
     # 打开这张 SVG 的渲染要好几秒（冷 5.5 s / 热 0.12 s，今天改动前后一样，
@@ -2140,48 +2200,37 @@ try {
     # 清空「关闭图片」的快捷键：F3 直接开到快捷键页，点该行末尾的 x
     $escapeProcess = Start-EscapeViewer
     $escapeWindow = [IntPtr]$escapeProcess.MainWindowHandle
-    [void][YeImageViewerTestNativeV1365]::SendMessage($escapeWindow, 0x0100, [UIntPtr]0x72, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($escapeWindow, 0x0100, [UIntPtr]0x72, [IntPtr]::Zero)
     $settingDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $escapeSettingWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$escapeProcess.Id, "YeImageViewerSettingWnd")
+        $escapeSettingWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$escapeProcess.Id, "HuabangImageViewerSettingWnd")
     } while ($escapeSettingWindow -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $settingDeadline)
     if ($escapeSettingWindow -eq [IntPtr]::Zero) {
         throw "Escape-shortcut regression failed: F3 did not open the Shortcuts page."
     }
-    # 坐标写在固定的 620x620 逻辑画布里，鼠标消息带的是物理客户区像素；缩放倍率按
-    # 实际客户区宽度反推，不能直接用 DPI——窗口放不下时程序会自己压低缩放。
-    $escapeSettingRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($escapeSettingWindow, [ref]$escapeSettingRect)
-    $escapeSettingWidth = $escapeSettingRect.Right - $escapeSettingRect.Left
-    if ($escapeSettingWidth -le 0) { $escapeSettingWidth = 620 }
-    # 「关闭图片」是键盘快捷键里的第 5 行（下标 4）：行 y = 330 + 4*40，x 见 SettingLayout 的
-    # SHORTCUT_CLEAR_X；再加上标签页高度 52 换算成窗口坐标。
-    $clearX = [int][Math]::Round((36 + 512 + 15) * $escapeSettingWidth / 620.0)
-    $clearY = [int][Math]::Round((52 + 330 + 4 * 40 + 20) * $escapeSettingWidth / 620.0)
-    $clearPosition = [IntPtr](($clearY -shl 16) -bor ($clearX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
-        $escapeSettingWindow, 0x0201, [UIntPtr]1, $clearPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
-        $escapeSettingWindow, 0x0202, [UIntPtr]0, $clearPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
+    # 「关闭图片」那一行的序号从 Setting.h 查（Get-HuabangShortcutRow）。不再写死坐标：设置窗口按定位消息
+    # 把该行的 × 滚到可见并报出物理客户区坐标（scripts/SettingsLocate.ps1）。
+    Wait-HuabangSettingsReady $escapeSettingWindow
+    [void](Invoke-HuabangSettingsClick $escapeSettingWindow KeyClear (Get-HuabangShortcutRow 'CloseImage'))
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         $escapeSettingWindow, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 250
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($escapeWindow, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($escapeWindow, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 400
     $escapeProcess.Refresh()
     if ($escapeProcess.HasExited) {
         throw "Escape-shortcut regression failed: Escape still closed the image after the shortcut was cleared."
     }
-    $framedStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($escapeWindow, -16).ToInt64()
+    $framedStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($escapeWindow, -16).ToInt64()
     if (($framedStyle -band 0x00C00000) -eq 0) {
         throw "Escape-shortcut regression failed: a cleared Escape did not fall back to leaving presentation mode."
     }
     Write-Host "PASS clearing the shortcut makes Escape leave presentation instead of closing."
 
-    $settingsPath = Join-Path $escapeDirectory "YeImageViewer.db"
+    $settingsPath = Join-Path $escapeDirectory "huabang-imageviewer.db"
     [void]$escapeProcess.CloseMainWindow()
     if (-not $escapeProcess.WaitForExit(3000)) {
         Stop-Process -Id $escapeProcess.Id -Force
@@ -2199,7 +2248,7 @@ try {
     }
 
     $escapeProcess = Start-EscapeViewer
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         [IntPtr]$escapeProcess.MainWindowHandle, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 400
     $escapeProcess.Refresh()
@@ -2222,8 +2271,8 @@ finally {
 }
 
 Write-Host "Checking current-image rename workflow..."
-$renameTestDirectory = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Rename-" + [Guid]::NewGuid().ToString("N"))
-$renameTestViewer = Join-Path $renameTestDirectory "YeImageViewer.exe"
+$renameTestDirectory = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Rename-" + [Guid]::NewGuid().ToString("N"))
+$renameTestViewer = Join-Path $renameTestDirectory "huabang-imageviewer.exe"
 $renameOriginal = Join-Path $renameTestDirectory "rename-original.png"
 $renameTestProcess = $null
 try {
@@ -2241,81 +2290,81 @@ try {
     }
 
     $renameMainWindow = [IntPtr]$renameTestProcess.MainWindowHandle
-    [void][YeImageViewerTestNativeV1365]::PostMessage($renameMainWindow, 0x0100, [UIntPtr]0x71, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($renameMainWindow, 0x0100, [UIntPtr]0x71, [IntPtr]::Zero)
     $renameDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $renameWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$renameTestProcess.Id, "YeImageViewerRenameWnd")
+        $renameWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$renameTestProcess.Id, "HuabangImageViewerRenameWnd")
     } while ($renameWindow -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $renameDeadline)
     if ($renameWindow -eq [IntPtr]::Zero) {
         throw "Rename regression failed: F2 did not open the native rename window."
     }
-    $renameEdit = [YeImageViewerTestNativeV1365]::GetDlgItem($renameWindow, 1001)
+    $renameEdit = [HuabangImageViewerTestNativeV1365]::GetDlgItem($renameWindow, 1001)
     if ($renameEdit -eq [IntPtr]::Zero) {
         throw "Rename regression failed: filename edit control was not available."
     }
-    $renameClientRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($renameMainWindow, [ref]$renameClientRect)
+    $renameClientRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($renameMainWindow, [ref]$renameClientRect)
     $renameImageX = [int](($renameClientRect.Right - $renameClientRect.Left) / 2)
     $renameImageY = [int](($renameClientRect.Bottom - $renameClientRect.Top) / 2)
     $renameImagePosition = [IntPtr](($renameImageY -shl 16) -bor ($renameImageX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $renameMainWindow, 0x0201, [UIntPtr]1, $renameImagePosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $renameMainWindow, 0x0202, [UIntPtr]::Zero, $renameImagePosition)
     $renameDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $renameWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$renameTestProcess.Id, "YeImageViewerRenameWnd")
+        $renameWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$renameTestProcess.Id, "HuabangImageViewerRenameWnd")
     } while ($renameWindow -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $renameDeadline)
     if ($renameWindow -ne [IntPtr]::Zero -or
-        -not [YeImageViewerTestNativeV1365]::IsWindowEnabled($renameMainWindow) -or
+        -not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($renameMainWindow) -or
         -not (Test-Path -LiteralPath $renameOriginal)) {
         throw "Rename regression failed: clicking the image did not dismiss F2 rename cleanly."
     }
     $renameTitle = New-Object Text.StringBuilder 2048
-    [void][YeImageViewerTestNativeV1365]::GetWindowText(
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
         $renameMainWindow, $renameTitle, $renameTitle.Capacity)
     if (-not $renameTitle.ToString().Contains("rename-original.png")) {
         throw "Rename regression failed: cancelling F2 changed the current image."
     }
 
-    [void][YeImageViewerTestNativeV1365]::PostMessage($renameMainWindow, 0x0111, [UIntPtr]1014, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($renameMainWindow, 0x0111, [UIntPtr]1014, [IntPtr]::Zero)
     $renameDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $renameWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$renameTestProcess.Id, "YeImageViewerRenameWnd")
+        $renameWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$renameTestProcess.Id, "HuabangImageViewerRenameWnd")
     } while ($renameWindow -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $renameDeadline)
     if ($renameWindow -eq [IntPtr]::Zero) {
         throw "Rename regression failed: the context-menu rename command did not open the rename window."
     }
-    $renameEdit = [YeImageViewerTestNativeV1365]::GetDlgItem($renameWindow, 1001)
+    $renameEdit = [HuabangImageViewerTestNativeV1365]::GetDlgItem($renameWindow, 1001)
     if ($renameEdit -eq [IntPtr]::Zero) {
         throw "Rename regression failed: context-menu rename controls were unavailable."
     }
     $renameBackgroundX = 4
     $renameBackgroundY = [int](($renameClientRect.Bottom - $renameClientRect.Top) / 2)
     $renameBackgroundPosition = [IntPtr](($renameBackgroundY -shl 16) -bor ($renameBackgroundX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $renameMainWindow, 0x0201, [UIntPtr]1, $renameBackgroundPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $renameMainWindow, 0x0202, [UIntPtr]::Zero, $renameBackgroundPosition)
     $renameDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $renameWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$renameTestProcess.Id, "YeImageViewerRenameWnd")
+        $renameWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$renameTestProcess.Id, "HuabangImageViewerRenameWnd")
     } while ($renameWindow -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $renameDeadline)
     if ($renameWindow -ne [IntPtr]::Zero -or
-        -not [YeImageViewerTestNativeV1365]::IsWindowEnabled($renameMainWindow) -or
+        -not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($renameMainWindow) -or
         -not (Test-Path -LiteralPath $renameOriginal)) {
         throw "Rename regression failed: clicking the background did not dismiss context-menu rename cleanly."
     }
     $renameTitle.Clear() | Out-Null
-    [void][YeImageViewerTestNativeV1365]::GetWindowText(
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
         $renameMainWindow, $renameTitle, $renameTitle.Capacity)
     if (-not $renameTitle.ToString().Contains("rename-original.png")) {
         throw "Rename regression failed: cancelling context-menu rename changed the current image."
@@ -2333,7 +2382,7 @@ finally {
     foreach ($renameFile in @(
         $renameTestViewer,
         $renameOriginal,
-        (Join-Path $renameTestDirectory "YeImageViewer.db"),
+        (Join-Path $renameTestDirectory "huabang-imageviewer.db"),
         (Join-Path $renameTestDirectory "YeImageViewer.rotations.db"),
         (Join-Path $renameTestDirectory "YeImageViewer.rotations.db.tmp")
     )) {
@@ -2348,26 +2397,26 @@ finally {
 
 Write-Host "Checking rename-dialog input-method availability..."
 $imeSourceGlobs = @(
-    (Join-Path $repoRoot "YeImageViewer\src\*.cpp"),
-    (Join-Path $repoRoot "YeImageViewer\include\*.h")
+    (Join-Path $repoRoot "HuabangImageViewer\src\*.cpp"),
+    (Join-Path $repoRoot "HuabangImageViewer\include\*.h")
 )
 $imeThreadDisableHits = @(Select-String -Path $imeSourceGlobs -SimpleMatch -Pattern "ImmDisableIME(")
 if ($imeThreadDisableHits.Count -gt 0) {
     throw "IME regression failed: ImmDisableIME is thread-wide and cannot be undone, so it also strips Chinese input from the rename dialog. Detach the input method per window instead. Found at $($imeThreadDisableHits[0].Path):$($imeThreadDisableHits[0].LineNumber)."
 }
 foreach ($imeDetachSite in @(
-    @{ Path = (Join-Path $repoRoot "YeImageViewer\src\D3D11App.cpp"); Marker = "ImmAssociateContext(m_hWnd, nullptr)" },
-    @{ Path = (Join-Path $repoRoot "YeImageViewer\include\MatWindow.h"); Marker = "ImmAssociateContext(m_hwnd, nullptr)" }
+    @{ Path = (Join-Path $repoRoot "HuabangImageViewer\src\D3D11App.cpp"); Marker = "ImmAssociateContext(m_hWnd, nullptr)" },
+    @{ Path = (Join-Path $repoRoot "HuabangImageViewer\include\MatWindow.h"); Marker = "ImmAssociateContext(m_hwnd, nullptr)" }
 )) {
     if (-not (Select-String -LiteralPath $imeDetachSite.Path -SimpleMatch -Pattern $imeDetachSite.Marker -Quiet)) {
         throw "IME regression failed: $($imeDetachSite.Path) must keep '$($imeDetachSite.Marker)' so an active input method cannot swallow single-key shortcuts."
     }
 }
-if (Select-String -LiteralPath (Join-Path $repoRoot "YeImageViewer\src\main.cpp") -SimpleMatch -Pattern "ImmAssociateContext" -Quiet) {
+if (Select-String -LiteralPath (Join-Path $repoRoot "HuabangImageViewer\src\main.cpp") -SimpleMatch -Pattern "ImmAssociateContext" -Quiet) {
     throw "IME regression failed: the rename dialog must keep the default input context, so main.cpp must not detach the input method."
 }
-$imeTestDirectory = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Ime-" + [Guid]::NewGuid().ToString("N"))
-$imeTestViewer = Join-Path $imeTestDirectory "YeImageViewer.exe"
+$imeTestDirectory = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Ime-" + [Guid]::NewGuid().ToString("N"))
+$imeTestViewer = Join-Path $imeTestDirectory "huabang-imageviewer.exe"
 $imeFixture = Join-Path $imeTestDirectory "ime-fixture.png"
 $imeTestProcess = $null
 try {
@@ -2388,36 +2437,36 @@ try {
     # window, so no text service ever loads. Detaching the context per window does
     # not. That difference is what this check reads.
     $imeMainWindow = [IntPtr]$imeTestProcess.MainWindowHandle
-    if ([YeImageViewerTestNativeV1365]::ImmGetDefaultIMEWnd($imeMainWindow) -eq [IntPtr]::Zero) {
+    if ([HuabangImageViewerTestNativeV1365]::ImmGetDefaultIMEWnd($imeMainWindow) -eq [IntPtr]::Zero) {
         throw "IME regression failed: the viewer thread has no default IME window, so no input method can load into the process and the rename dialog cannot type Chinese."
     }
 
-    [void][YeImageViewerTestNativeV1365]::PostMessage($imeMainWindow, 0x0100, [UIntPtr]0x71, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($imeMainWindow, 0x0100, [UIntPtr]0x71, [IntPtr]::Zero)
     $imeDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $imeRenameWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$imeTestProcess.Id, "YeImageViewerRenameWnd")
+        $imeRenameWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$imeTestProcess.Id, "HuabangImageViewerRenameWnd")
     } while ($imeRenameWindow -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $imeDeadline)
     if ($imeRenameWindow -eq [IntPtr]::Zero) {
         throw "IME regression failed: F2 did not open the rename window."
     }
-    $imeRenameEdit = [YeImageViewerTestNativeV1365]::GetDlgItem($imeRenameWindow, 1001)
+    $imeRenameEdit = [HuabangImageViewerTestNativeV1365]::GetDlgItem($imeRenameWindow, 1001)
     if ($imeRenameEdit -eq [IntPtr]::Zero) {
         throw "IME regression failed: the rename edit control was not available."
     }
-    if ([YeImageViewerTestNativeV1365]::ImmGetDefaultIMEWnd($imeRenameEdit) -eq [IntPtr]::Zero) {
+    if ([HuabangImageViewerTestNativeV1365]::ImmGetDefaultIMEWnd($imeRenameEdit) -eq [IntPtr]::Zero) {
         throw "IME regression failed: the rename edit control has no default IME window."
     }
 
     # Composition lands in the focused window, so the edit control has to own focus.
-    $imeThreadId = [YeImageViewerTestNativeV1365]::GetWindowThreadProcessId($imeMainWindow, [IntPtr]::Zero)
-    $imeThreadInfo = New-Object YeImageViewerTestNativeV1365+GUITHREADINFO
+    $imeThreadId = [HuabangImageViewerTestNativeV1365]::GetWindowThreadProcessId($imeMainWindow, [IntPtr]::Zero)
+    $imeThreadInfo = New-Object HuabangImageViewerTestNativeV1365+GUITHREADINFO
     $imeThreadInfo.Size = [Runtime.InteropServices.Marshal]::SizeOf($imeThreadInfo)
     $imeThreadInfoAvailable = $false
     $imeFocusDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
-        $imeThreadInfoAvailable = [YeImageViewerTestNativeV1365]::GetGUIThreadInfo(
+        $imeThreadInfoAvailable = [HuabangImageViewerTestNativeV1365]::GetGUIThreadInfo(
             $imeThreadId, [ref]$imeThreadInfo)
         if ($imeThreadInfoAvailable -and $imeThreadInfo.Focus -eq $imeRenameEdit) {
             break
@@ -2428,15 +2477,15 @@ try {
         throw "IME regression failed: the rename edit control never took keyboard focus, so an input method would compose into the wrong window."
     }
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($imeRenameWindow, 0x0111, [UIntPtr]2, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($imeRenameWindow, 0x0111, [UIntPtr]2, [IntPtr]::Zero)
     $imeDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $imeRenameWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$imeTestProcess.Id, "YeImageViewerRenameWnd")
+        $imeRenameWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$imeTestProcess.Id, "HuabangImageViewerRenameWnd")
     } while ($imeRenameWindow -ne [IntPtr]::Zero -and [DateTime]::UtcNow -lt $imeDeadline)
     if ($imeRenameWindow -ne [IntPtr]::Zero -or
-        -not [YeImageViewerTestNativeV1365]::IsWindowEnabled($imeMainWindow) -or
+        -not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($imeMainWindow) -or
         -not (Test-Path -LiteralPath $imeFixture)) {
         throw "IME regression failed: cancelling the rename dialog did not restore the viewer."
     }
@@ -2453,7 +2502,7 @@ finally {
     foreach ($imeFile in @(
         $imeTestViewer,
         $imeFixture,
-        (Join-Path $imeTestDirectory "YeImageViewer.db"),
+        (Join-Path $imeTestDirectory "huabang-imageviewer.db"),
         (Join-Path $imeTestDirectory "YeImageViewer.rotations.db"),
         (Join-Path $imeTestDirectory "YeImageViewer.rotations.db.tmp")
     )) {
@@ -2467,8 +2516,8 @@ finally {
 }
 
 Write-Host "Checking current-image window restoration..."
-$restoreTestDirectory = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Current-Restore-" + [Guid]::NewGuid().ToString("N"))
-$restoreTestViewer = Join-Path $restoreTestDirectory "YeImageViewer.exe"
+$restoreTestDirectory = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Current-Restore-" + [Guid]::NewGuid().ToString("N"))
+$restoreTestViewer = Join-Path $restoreTestDirectory "huabang-imageviewer.exe"
 $restoreTestProcess = $null
 try {
     [void](New-Item -ItemType Directory -Path $restoreTestDirectory)
@@ -2485,31 +2534,31 @@ try {
 
     $restoreWindow = [IntPtr]$restoreTestProcess.MainWindowHandle
     # Esc 默认已改为关闭图片，退出沉浸预览改用文档里写的另一条路：点图片外的背景
-    $restoreEnterRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($restoreWindow, [ref]$restoreEnterRect)
+    $restoreEnterRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($restoreWindow, [ref]$restoreEnterRect)
     $restoreBackgroundY = [int](($restoreEnterRect.Bottom - $restoreEnterRect.Top) / 2)
     $restoreBackgroundPosition = [IntPtr](($restoreBackgroundY -shl 16) -bor 4)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0200, [UIntPtr]::Zero, $restoreBackgroundPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0201, [UIntPtr]1, $restoreBackgroundPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0202, [UIntPtr]0, $restoreBackgroundPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0200, [UIntPtr]::Zero, $restoreBackgroundPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0201, [UIntPtr]1, $restoreBackgroundPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0202, [UIntPtr]0, $restoreBackgroundPosition)
     Start-Sleep -Milliseconds 500
-    $firstRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($restoreWindow, [ref]$firstRect)
+    $firstRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($restoreWindow, [ref]$firstRect)
     $firstWidth = $firstRect.Right - $firstRect.Left
     $firstHeight = $firstRect.Bottom - $firstRect.Top
     if ($firstWidth -le 0 -or $firstHeight -le 0) {
         throw "Current-image restore regression failed: first image did not produce a framed client."
     }
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0112, [UIntPtr]0xF030, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0112, [UIntPtr]0xF030, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 350
     for ($index = 0; $index -lt 4; $index++) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0100, [UIntPtr]0x27, [IntPtr]::Zero)
-        [void][YeImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0101, [UIntPtr]0x27, [IntPtr]::Zero)
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0100, [UIntPtr]0x27, [IntPtr]::Zero)
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0101, [UIntPtr]0x27, [IntPtr]::Zero)
         Start-Sleep -Milliseconds 350
     }
     $fifthTitle = New-Object Text.StringBuilder 2048
-    [void][YeImageViewerTestNativeV1365]::GetWindowText($restoreWindow, $fifthTitle, $fifthTitle.Capacity)
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText($restoreWindow, $fifthTitle, $fifthTitle.Capacity)
     if (-not $fifthTitle.ToString().Contains("[5/5]")) {
         throw "Current-image restore regression failed: immersive browsing did not reach image 5."
     }
@@ -2520,9 +2569,9 @@ try {
     # 坐标按当前这张图的实际留白算，不能写死——写死过 x=4，第五张图够宽时那个点
     # 正好落在画面上，点下去不退出沉浸，于是这一条偶发失败。
     $restoreExitPosition = Get-ViewerBackgroundPoint -Window $restoreWindow -Title $fifthTitle.ToString()
-    [void][YeImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0200, [UIntPtr]::Zero, $restoreExitPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0201, [UIntPtr]1, $restoreExitPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0202, [UIntPtr]0, $restoreExitPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0200, [UIntPtr]::Zero, $restoreExitPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0201, [UIntPtr]1, $restoreExitPosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0202, [UIntPtr]0, $restoreExitPosition)
 
     # 点击进的是操作队列，等窗口真的变回带边框、尺寸不再变化为止，别固定睡一段
     $restoreFramedDeadline = [DateTime]::UtcNow.AddSeconds(8)
@@ -2533,9 +2582,9 @@ try {
     $restoreLastSize = ""
     do {
         Start-Sleep -Milliseconds 150
-        $fifthStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($restoreWindow, -16).ToInt64()
-        $fifthRect = New-Object YeImageViewerTestNativeV1365+RECT
-        [void][YeImageViewerTestNativeV1365]::GetClientRect($restoreWindow, [ref]$fifthRect)
+        $fifthStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($restoreWindow, -16).ToInt64()
+        $fifthRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+        [void][HuabangImageViewerTestNativeV1365]::GetClientRect($restoreWindow, [ref]$fifthRect)
         $fifthWidth = $fifthRect.Right - $fifthRect.Left
         $fifthHeight = $fifthRect.Bottom - $fifthRect.Top
         $restoreNowSize = "${fifthWidth}x${fifthHeight}"
@@ -2547,10 +2596,10 @@ try {
         }
         $restoreLastSize = $restoreNowSize
     } while ($restoreStableCount -lt 3 -and [DateTime]::UtcNow -lt $restoreFramedDeadline)
-    $restoreMonitor = [YeImageViewerTestNativeV1365]::MonitorFromWindow($restoreWindow, 2)
-    $restoreMonitorInfo = New-Object YeImageViewerTestNativeV1365+MONITORINFO
+    $restoreMonitor = [HuabangImageViewerTestNativeV1365]::MonitorFromWindow($restoreWindow, 2)
+    $restoreMonitorInfo = New-Object HuabangImageViewerTestNativeV1365+MONITORINFO
     $restoreMonitorInfo.Size = [Runtime.InteropServices.Marshal]::SizeOf($restoreMonitorInfo)
-    [void][YeImageViewerTestNativeV1365]::GetMonitorInfo($restoreMonitor, [ref]$restoreMonitorInfo)
+    [void][HuabangImageViewerTestNativeV1365]::GetMonitorInfo($restoreMonitor, [ref]$restoreMonitorInfo)
     $maximumRestoreWidth = [int](($restoreMonitorInfo.Work.Right - $restoreMonitorInfo.Work.Left) * 90 / 100)
     $maximumRestoreHeight = [int](($restoreMonitorInfo.Work.Bottom - $restoreMonitorInfo.Work.Top) * 90 / 100)
     # 新规则：窗口由当前画面大小确定，不重新套默认沉浸比例再把图片放大。
@@ -2560,7 +2609,7 @@ try {
     $restoreLowHeight=[Math]::Floor([Math]::Min($maximumRestoreHeight,$fifthSourceHeight*($fifthBeforePercent-0.5)/100))-1
     $restoreHighHeight=[Math]::Ceiling([Math]::Min($maximumRestoreHeight,$fifthSourceHeight*($fifthBeforePercent+0.5)/100))+1
     $fifthAfterTitle=New-Object Text.StringBuilder 2048
-    [void][YeImageViewerTestNativeV1365]::GetWindowText($restoreWindow,$fifthAfterTitle,$fifthAfterTitle.Capacity)
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText($restoreWindow,$fifthAfterTitle,$fifthAfterTitle.Capacity)
     if($fifthAfterTitle.ToString() -notmatch '(\d+)%' -or [int]$matches[1] -ne $fifthBeforePercent){throw '恢复边框改变了第五张图片倍率'}
     if (($fifthStyle -band 0x00C00000) -eq 0 -or
         $fifthWidth -eq $firstWidth -or $fifthHeight -eq $firstHeight -or
@@ -2569,11 +2618,11 @@ try {
         throw "Current-image restore regression failed: image 5 did not determine the capped framed size."
     }
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0100, [UIntPtr]0x25, [IntPtr]::Zero)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0101, [UIntPtr]0x25, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0100, [UIntPtr]0x25, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($restoreWindow, 0x0101, [UIntPtr]0x25, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 450
-    $normalBrowseRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($restoreWindow, [ref]$normalBrowseRect)
+    $normalBrowseRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($restoreWindow, [ref]$normalBrowseRect)
     if (($normalBrowseRect.Right - $normalBrowseRect.Left) -ne $fifthWidth -or
         ($normalBrowseRect.Bottom - $normalBrowseRect.Top) -ne $fifthHeight) {
         throw "Current-image restore regression failed: normal browsing changed the restored frame."
@@ -2590,7 +2639,7 @@ finally {
     }
     foreach ($restoreFile in @(
         $restoreTestViewer,
-        (Join-Path $restoreTestDirectory "YeImageViewer.db"),
+        (Join-Path $restoreTestDirectory "huabang-imageviewer.db"),
         (Join-Path $restoreTestDirectory "YeImageViewer.rotations.db"),
         (Join-Path $restoreTestDirectory "YeImageViewer.rotations.db.tmp")
     )) {
@@ -2603,10 +2652,10 @@ finally {
     }
 }
 
-# 通过设置界面改「关闭图片」的快捷键。这一项在快捷键页的键盘区第 5 行（下标 4）：
-# 几何见 SettingLayout 的 SHORTCUT_KEYBOARD_ROW_Y / SHORTCUT_KEY_CELL_X / SHORTCUT_CLEAR_X。
-# 坐标写在固定的 620x620 逻辑画布里，鼠标消息带的是物理客户区像素，倍率按实际客户区
-# 宽度反推——不能直接用 DPI，窗口放不下时程序会自己压低缩放。
+# 通过设置界面改「关闭图片」的快捷键。行号从 Setting.h 按动作名查（Get-HuabangShortcutRow）。
+# 不写死坐标：设置窗口响应定位消息（scripts/SettingsLocate.ps1），把键帽 / × 滚到可见
+# 并报出物理客户区坐标。调用方要先点源 SettingsLocate.ps1（本脚本开头已点源；
+# scripts/test-shortcut-recording.ps1 单独抽出这个函数时也自己点源）。
 function Set-CloseImageShortcut {
     param(
         [Parameter(Mandatory)][IntPtr]$ViewerWindow,
@@ -2615,63 +2664,55 @@ function Set-CloseImageShortcut {
         # 仅供专项负向对照，正常完整回归始终录入Esc。
         [byte]$DiagnosticKey = 0x1B
     )
-    [void][YeImageViewerTestNativeV1365]::SendMessage($ViewerWindow, 0x0100, [UIntPtr]0x72, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($ViewerWindow, 0x0100, [UIntPtr]0x72, [IntPtr]::Zero)
     $deadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $settingWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$ProcessId, "YeImageViewerSettingWnd")
+        $settingWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$ProcessId, "HuabangImageViewerSettingWnd")
     } while ($settingWindow -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
     if ($settingWindow -eq [IntPtr]::Zero) {
         throw "Shortcut regression failed: F3 did not open the Shortcuts page."
     }
-    $rect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($settingWindow, [ref]$rect)
-    $width = $rect.Right - $rect.Left
-    if ($width -le 0) { $width = 620 }
-    $rowCenterY = 52 + 330 + 4 * 40 + 20
-    $targetX = if ($Assign) { 36 + 256 + 125 } else { 36 + 512 + 15 }
-    $x = [int][Math]::Round($targetX * $width / 620.0)
-    $y = [int][Math]::Round($rowCenterY * $width / 620.0)
-    $position = [IntPtr](($y -shl 16) -bor ($x -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0201, [UIntPtr]1, $position)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0202, [UIntPtr]0, $position)
+    Wait-HuabangSettingsReady $settingWindow
+    # 录入：点键帽进入录制；清空：点该行的 ×。
+    [void](Invoke-HuabangSettingsClick $settingWindow $(if ($Assign) { 'KeyCap' } else { 'KeyClear' }) (Get-HuabangShortcutRow 'CloseImage'))
     if ($Assign) {
         # GetKeyState 来自目标线程输入队列，SendMessage(KEYDOWN) 不等于真实按键。
         # 在前台发送配对输入，并明确同步已释放的修饰键，避免误录 Ctrl+Esc。
         Start-Sleep -Milliseconds 150
-        Wait-YeViewerDesktopTestSlot
-        [YeImageViewerTestNativeV1365]::ActivateForKeyboard($settingWindow)
-        if ([YeImageViewerTestNativeV1365]::GetForegroundWindow() -ne $settingWindow) {
+        Wait-HuabangViewerDesktopTestSlot
+        [HuabangImageViewerTestNativeV1365]::ActivateForKeyboard($settingWindow)
+        if ([HuabangImageViewerTestNativeV1365]::GetForegroundWindow() -ne $settingWindow) {
             throw '快捷键录制测试未取得前台，不能安全发送真实输入'
         }
         foreach ($modifier in @(0x10,0x11,0x12)) {
-            if (([YeImageViewerTestNativeV1365]::GetAsyncKeyState($modifier) -band 0x8000) -ne 0) {
+            if (([HuabangImageViewerTestNativeV1365]::GetAsyncKeyState($modifier) -band 0x8000) -ne 0) {
                 Write-Host "录制前检测到修饰键按下：$modifier；在被测窗口同步松开状态。"
             }
         }
         foreach ($modifier in @(0xA0,0xA1,0xA2,0xA3,0xA4,0xA5)) {
             $releaseFlags = if ($modifier -in @(0xA3,0xA5)) {3} else {2}
-            [YeImageViewerTestNativeV1365]::keybd_event([byte]$modifier,0,$releaseFlags,[UIntPtr]::Zero)
+            [HuabangImageViewerTestNativeV1365]::keybd_event([byte]$modifier,0,$releaseFlags,[UIntPtr]::Zero)
         }
         Start-Sleep -Milliseconds 100
         foreach ($modifier in @(0x10,0x11,0x12)) {
-            if (([YeImageViewerTestNativeV1365]::GetAsyncKeyState($modifier) -band 0x8000) -ne 0) {
+            if (([HuabangImageViewerTestNativeV1365]::GetAsyncKeyState($modifier) -band 0x8000) -ne 0) {
                 throw "修饰键松开后再次被按下：$modifier，存在并行输入，停止录制"
             }
         }
-        if ([YeImageViewerTestNativeV1365]::GetForegroundWindow() -ne $settingWindow) {
+        if ([HuabangImageViewerTestNativeV1365]::GetForegroundWindow() -ne $settingWindow) {
             throw '录制前前台发生变化，停止发送真实输入'
         }
         # 只增加诊断标识，输入语义不变；与外部或人工的退格输入明确区分。
-        [YeImageViewerTestNativeV1365]::keybd_event($DiagnosticKey,0,0,[UIntPtr]0x594556)
-        [YeImageViewerTestNativeV1365]::keybd_event($DiagnosticKey,0,2,[UIntPtr]0x594556)
+        [HuabangImageViewerTestNativeV1365]::keybd_event($DiagnosticKey,0,0,[UIntPtr]0x594556)
+        [HuabangImageViewerTestNativeV1365]::keybd_event($DiagnosticKey,0,2,[UIntPtr]0x594556)
         Start-Sleep -Milliseconds 150
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($settingWindow, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 300
     if ($Assign) {
-        $db = Join-Path $suiteRuntime.Directory 'YeImageViewer.db'
+        $db = Join-Path $suiteRuntime.Directory 'huabang-imageviewer.db'
         $bytes = [IO.File]::ReadAllBytes($db)
         $binding = $null
         for ($offset=0; $offset -le [Math]::Min(4096,$bytes.Length)-4*(16+32); $offset+=4) {
@@ -2688,11 +2729,11 @@ function Set-CloseImageShortcut {
 Write-Host "Opening the SVG background-selector fixture..."
 $viewerProcess = $null
 $svgStartupTrace=Join-Path $suiteRuntime.Directory 'svg-escape-startup.txt'
-$previousStartupTrace=$env:YEIMAGEVIEWER_STARTUP_TRACE
+$previousStartupTrace=$env:HUABANG_IMAGEVIEWER_STARTUP_TRACE
 try {
-    $env:YEIMAGEVIEWER_STARTUP_TRACE=$svgStartupTrace
+    $env:HUABANG_IMAGEVIEWER_STARTUP_TRACE=$svgStartupTrace
     $viewerProcess = Start-Process -FilePath $viewer -ArgumentList ('"' + $sharpSvgFixture + '"') -PassThru
-    $env:YEIMAGEVIEWER_STARTUP_TRACE=$previousStartupTrace
+    $env:HUABANG_IMAGEVIEWER_STARTUP_TRACE=$previousStartupTrace
     $deadline = [DateTime]::UtcNow.AddSeconds(6)
 
     do {
@@ -2705,7 +2746,7 @@ try {
     }
 
     # HWND在D3D/首次解码前已创建；不能把它当作首帧可交互。等独立启动标记，绝不轮询到目标样式再称成功。
-    Write-Host "DIAG SVG Esc HWND-created style=$([YeImageViewerTestNativeV1365]::GetWindowLongPtr([IntPtr]$viewerProcess.MainWindowHandle,-16))"
+    Write-Host "DIAG SVG Esc HWND-created style=$([HuabangImageViewerTestNativeV1365]::GetWindowLongPtr([IntPtr]$viewerProcess.MainWindowHandle,-16))"
     $startupDeadline=[DateTime]::UtcNow.AddSeconds(12)
     do {
         $startupReady=$false
@@ -2715,11 +2756,11 @@ try {
         $viewerProcess.Refresh()
     } while(-not $viewerProcess.HasExited -and [DateTime]::UtcNow -lt $startupDeadline)
     if(-not $startupReady){throw "SVG启动未完成；保留追踪：$svgStartupTrace"}
-    Write-Host "DIAG SVG Esc startup-ready style=$([YeImageViewerTestNativeV1365]::GetWindowLongPtr([IntPtr]$viewerProcess.MainWindowHandle,-16)) trace=$svgStartupTrace"
+    Write-Host "DIAG SVG Esc startup-ready style=$([HuabangImageViewerTestNativeV1365]::GetWindowLongPtr([IntPtr]$viewerProcess.MainWindowHandle,-16)) trace=$svgStartupTrace"
 
     $backgroundCommands = @(1100, 1101, 1102, 1103, 1104, 1105, 1106, 1100)
     foreach ($command in $backgroundCommands) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage(
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage(
             [IntPtr]$viewerProcess.MainWindowHandle, 0x0111, [UIntPtr]$command, [IntPtr]::Zero)
         Start-Sleep -Milliseconds 150
         $viewerProcess.Refresh()
@@ -2739,57 +2780,57 @@ try {
     $window = [IntPtr]$viewerProcess.MainWindowHandle
     # Esc 默认绑在「关闭图片」上，先在快捷键页清掉它，下面这串才是 Esc 的回退链：
     # 退出沉浸预览 -> 退出全屏 -> 还原最大化窗口 -> 普通窗口里什么都不做。
-    $beforeShortcutStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
-    Write-Host "DIAG SVG Esc before-shortcut style=$beforeShortcutStyle foreground=$([YeImageViewerTestNativeV1365]::GetForegroundWindow()) main=$window"
+    $beforeShortcutStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
+    Write-Host "DIAG SVG Esc before-shortcut style=$beforeShortcutStyle foreground=$([HuabangImageViewerTestNativeV1365]::GetForegroundWindow()) main=$window"
     Set-CloseImageShortcut -ViewerWindow $window -ProcessId $viewerProcess.Id -Assign $false
-    $presentationStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
-    Write-Host "DIAG SVG Esc after-shortcut style=$presentationStyle foreground=$([YeImageViewerTestNativeV1365]::GetForegroundWindow()) main=$window"
+    $presentationStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
+    Write-Host "DIAG SVG Esc after-shortcut style=$presentationStyle foreground=$([HuabangImageViewerTestNativeV1365]::GetForegroundWindow()) main=$window"
     if (($presentationStyle -band 0x00C00000) -ne 0) {
         throw "Escape regression failed: SVG did not begin in borderless presentation mode."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 250
-    $presentationRestoredStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
+    $presentationRestoredStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
     if (($presentationRestoredStyle -band 0x00C00000) -eq 0) {
         throw "Escape regression failed: Escape did not leave presentation mode."
     }
     Write-Host "PASS Escape leaves the initial immersive presentation."
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x46, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x46, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 250
-    $fullScreenStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
+    $fullScreenStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
     if (($fullScreenStyle -band 0x00C00000) -ne 0) {
         throw "Escape regression failed: F did not enter borderless fullscreen."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 250
-    $restoredStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
+    $restoredStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
     $viewerProcess.Refresh()
     if ($viewerProcess.HasExited -or ($restoredStyle -band 0x00C00000) -eq 0) {
         throw "Escape regression failed: Escape did not restore the pre-fullscreen window."
     }
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0112, [UIntPtr]0xF030, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0112, [UIntPtr]0xF030, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 250
-    $maximizePresentationStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
-    $maximizePresentationExtendedStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -20).ToInt64()
+    $maximizePresentationStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
+    $maximizePresentationExtendedStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -20).ToInt64()
     if (($maximizePresentationStyle -band 0x00C00000) -ne 0 -or
         ($maximizePresentationExtendedStyle -band 0x00200000) -eq 0 -or
-        [YeImageViewerTestNativeV1365]::IsZoomed($window)) {
+        [HuabangImageViewerTestNativeV1365]::IsZoomed($window)) {
         throw "Presentation regression failed: maximize did not enter borderless presentation mode."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 250
-    $maximizeRestoredStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
-    $maximizeRestoredExtendedStyle = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -20).ToInt64()
+    $maximizeRestoredStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
+    $maximizeRestoredExtendedStyle = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -20).ToInt64()
     $viewerProcess.Refresh()
     if ($viewerProcess.HasExited -or ($maximizeRestoredStyle -band 0x00C00000) -eq 0 -or
         ($maximizeRestoredExtendedStyle -band 0x00200000) -eq 0 -or
-        [YeImageViewerTestNativeV1365]::IsZoomed($window)) {
+        [HuabangImageViewerTestNativeV1365]::IsZoomed($window)) {
         throw "Presentation regression failed: Escape did not restore the pre-presentation frame."
     }
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 250
     $viewerProcess.Refresh()
     if ($viewerProcess.HasExited -or -not $viewerProcess.Responding) {
@@ -2799,7 +2840,7 @@ try {
 
     # 装回默认绑定：录制时直接按 Esc，验证 Esc 本身能被录成快捷键，也让后续用例回到默认状态
     Set-CloseImageShortcut -ViewerWindow $window -ProcessId $viewerProcess.Id -Assign $true
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 400
     $viewerProcess.Refresh()
     if (-not $viewerProcess.HasExited) {
@@ -2818,34 +2859,34 @@ try {
     }
     $window = [IntPtr]$viewerProcess.MainWindowHandle
     # 重开后又是沉浸预览，点图片外背景退回带边框窗口，后面的用例都基于这个状态
-    $reopenRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($window, [ref]$reopenRect)
+    $reopenRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($window, [ref]$reopenRect)
     $reopenY = [int](($reopenRect.Bottom - $reopenRect.Top) / 2)
     $reopenPosition = [IntPtr](($reopenY -shl 16) -bor 4)
     # 点击进的是操作队列，要等绘制循环空出来才被消费；这张 SVG 首次渲染要好几秒，
     # 固定等 400 毫秒不够，改成轮询到出现边框为止。
     $framedDeadline = [DateTime]::UtcNow.AddSeconds(12)
     do {
-        [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0200, [UIntPtr]::Zero, $reopenPosition)
-        [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0201, [UIntPtr]1, $reopenPosition)
-        [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0202, [UIntPtr]0, $reopenPosition)
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0200, [UIntPtr]::Zero, $reopenPosition)
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0201, [UIntPtr]1, $reopenPosition)
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0202, [UIntPtr]0, $reopenPosition)
         Start-Sleep -Milliseconds 400
-        $framedStyleNow = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
+        $framedStyleNow = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
     } while (($framedStyleNow -band 0x00C00000) -eq 0 -and [DateTime]::UtcNow -lt $framedDeadline)
     if (($framedStyleNow -band 0x00C00000) -eq 0) {
         throw "Escape regression failed: the reopened viewer did not return to a framed window."
     }
 
-    $clientRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($window, [ref]$clientRect)
+    $clientRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($window, [ref]$clientRect)
     $clientWidth = $clientRect.Right - $clientRect.Left
     $clientHeight = $clientRect.Bottom - $clientRect.Top
-    $windowDpi = [YeImageViewerTestNativeV1365]::GetDpiForWindow($window)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x27, [IntPtr]::Zero)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0101, [UIntPtr]0x27, [IntPtr]::Zero)
+    $windowDpi = [HuabangImageViewerTestNativeV1365]::GetDpiForWindow($window)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0100, [UIntPtr]0x27, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0101, [UIntPtr]0x27, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 700
-    $switchedClientRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($window, [ref]$switchedClientRect)
+    $switchedClientRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($window, [ref]$switchedClientRect)
     if (($switchedClientRect.Right - $switchedClientRect.Left) -ne $clientWidth -or
         ($switchedClientRect.Bottom - $switchedClientRect.Top) -ne $clientHeight) {
         throw "Framed-size regression failed: normal browsing changed the current fixed client size."
@@ -2861,7 +2902,7 @@ try {
     $toolbarX = [int]($targetClientWidth / 2)
     $toolbarY = $targetClientHeight - $toolbarBottom - [int]($toolbarHeight / 2)
     $mousePosition = [IntPtr](($toolbarY -shl 16) -bor ($toolbarX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0200, [UIntPtr]::Zero, $mousePosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0200, [UIntPtr]::Zero, $mousePosition)
     Start-Sleep -Milliseconds 250
     $viewerProcess.Refresh()
     if ($viewerProcess.HasExited -or -not $viewerProcess.Responding) {
@@ -2879,17 +2920,17 @@ try {
     $zoomTextX = $toolbarLeft + $scaledPadding + $scaledZoomTextOffset +
         [int][Math]::Floor($scaledZoomTextWidth / 2.0)
     $zoomTextPosition = [IntPtr](($toolbarY -shl 16) -bor ($zoomTextX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0200, [UIntPtr]::Zero, $zoomTextPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0201, [UIntPtr]1, $zoomTextPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0202, [UIntPtr]::Zero, $zoomTextPosition)
     Start-Sleep -Milliseconds 100
     foreach ($key in @(0x31, 0x35, 0x30, 0x0D)) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage(
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage(
             $window, 0x0100, [UIntPtr]$key, [IntPtr]::Zero)
-        [void][YeImageViewerTestNativeV1365]::SendMessage(
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage(
             $window, 0x0101, [UIntPtr]$key, [IntPtr]::Zero)
     }
     $zoomEditTitle = New-Object Text.StringBuilder 1024
@@ -2897,7 +2938,7 @@ try {
     do {
         Start-Sleep -Milliseconds 100
         [void]$zoomEditTitle.Clear()
-        [void][YeImageViewerTestNativeV1365]::GetWindowText(
+        [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
             $window, $zoomEditTitle, $zoomEditTitle.Capacity)
     } while ($zoomEditTitle.ToString() -notmatch '\s150%$' -and
         [DateTime]::UtcNow -lt $zoomEditDeadline)
@@ -2906,17 +2947,17 @@ try {
     }
 
     # A click elsewhere commits the edit, while Escape cancels the next edit.
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0200, [UIntPtr]::Zero, $zoomTextPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0201, [UIntPtr]1, $zoomTextPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0202, [UIntPtr]::Zero, $zoomTextPosition)
     Start-Sleep -Milliseconds 100
     foreach ($key in @(0x31, 0x37, 0x35)) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage(
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage(
             $window, 0x0100, [UIntPtr]$key, [IntPtr]::Zero)
-        [void][YeImageViewerTestNativeV1365]::SendMessage(
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage(
             $window, 0x0101, [UIntPtr]$key, [IntPtr]::Zero)
     }
     # 全屏与缩小按钮之间的真实空白。旧563在rc8落入全屏按钮，不能继续硬编码。
@@ -2924,17 +2965,17 @@ try {
     $bareToolbarX = $toolbarLeft + $scaledPadding +
         [int][Math]::Floor(($toolbarConstants.bareOffset * $toolbarScale + 500) / 1000.0)
     $bareToolbarPosition = [IntPtr](($toolbarY -shl 16) -bor ($bareToolbarX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0200, [UIntPtr]::Zero, $bareToolbarPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0201, [UIntPtr]1, $bareToolbarPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0202, [UIntPtr]::Zero, $bareToolbarPosition)
     $zoomBlurDeadline = [DateTime]::UtcNow.AddSeconds(4)
     do {
         Start-Sleep -Milliseconds 100
         [void]$zoomEditTitle.Clear()
-        [void][YeImageViewerTestNativeV1365]::GetWindowText(
+        [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
             $window, $zoomEditTitle, $zoomEditTitle.Capacity)
     } while ($zoomEditTitle.ToString() -notmatch '\s175%$' -and
         [DateTime]::UtcNow -lt $zoomBlurDeadline)
@@ -2942,20 +2983,20 @@ try {
         throw "Zoom editor regression failed: clicking outside did not commit 175%. Actual: $($zoomEditTitle.ToString())"
     }
 
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0200, [UIntPtr]::Zero, $zoomTextPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0201, [UIntPtr]1, $zoomTextPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0202, [UIntPtr]::Zero, $zoomTextPosition)
     Start-Sleep -Milliseconds 100
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         $window, 0x0100, [UIntPtr]0x32, [IntPtr]::Zero)
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         $window, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 300
     [void]$zoomEditTitle.Clear()
-    [void][YeImageViewerTestNativeV1365]::GetWindowText(
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
         $window, $zoomEditTitle, $zoomEditTitle.Capacity)
     if ($zoomEditTitle.ToString() -notmatch '\s175%$') {
         throw "Zoom editor regression failed: Escape did not cancel the pending edit. Actual: $($zoomEditTitle.ToString())"
@@ -2966,23 +3007,23 @@ try {
         [int][Math]::Floor($scaledButtonSize / 2.0)
     $nextButtonPosition = [IntPtr](($toolbarY -shl 16) -bor ($nextButtonX -band 0xFFFF))
     $titleBeforeToolbarClick = New-Object Text.StringBuilder 1024
-    [void][YeImageViewerTestNativeV1365]::GetWindowText(
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
         $window, $titleBeforeToolbarClick, $titleBeforeToolbarClick.Capacity)
     # Queue the synthetic move/down/up as one ordered input sequence. A
     # synchronous fake move can otherwise arm TrackMouseEvent and let a real
     # WM_MOUSELEAVE reset the hover target before the synthetic click arrives.
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0200, [UIntPtr]::Zero, $nextButtonPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0201, [UIntPtr]1, $nextButtonPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0202, [UIntPtr]::Zero, $nextButtonPosition)
     $titleAfterToolbarClick = New-Object Text.StringBuilder 1024
     $toolbarSwitchDeadline = [DateTime]::UtcNow.AddSeconds(4)
     do {
         Start-Sleep -Milliseconds 100
         [void]$titleAfterToolbarClick.Clear()
-        [void][YeImageViewerTestNativeV1365]::GetWindowText(
+        [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
             $window, $titleAfterToolbarClick, $titleAfterToolbarClick.Capacity)
     } while ($titleBeforeToolbarClick.ToString() -eq $titleAfterToolbarClick.ToString() -and
         [DateTime]::UtcNow -lt $toolbarSwitchDeadline)
@@ -2996,18 +3037,18 @@ try {
         [int][Math]::Floor($scaledButtonSize / 2.0)
     $playButtonPosition = [IntPtr](($toolbarY -shl 16) -bor ($playButtonX -band 0xFFFF))
     $titleBeforeSlideshow = $titleAfterToolbarClick.ToString()
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0200, [UIntPtr]::Zero, $playButtonPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0201, [UIntPtr]1, $playButtonPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0202, [UIntPtr]::Zero, $playButtonPosition)
     $titleDuringSlideshow = New-Object Text.StringBuilder 1024
     $slideshowDeadline = [DateTime]::UtcNow.AddSeconds(6)
     do {
         Start-Sleep -Milliseconds 100
         [void]$titleDuringSlideshow.Clear()
-        [void][YeImageViewerTestNativeV1365]::GetWindowText(
+        [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
             $window, $titleDuringSlideshow, $titleDuringSlideshow.Capacity)
     } while ($titleBeforeSlideshow -eq $titleDuringSlideshow.ToString() -and
         [DateTime]::UtcNow -lt $slideshowDeadline)
@@ -3015,80 +3056,80 @@ try {
         throw "Slideshow regression failed: Play did not advance to the next image."
     }
 
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0200, [UIntPtr]::Zero, $playButtonPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0201, [UIntPtr]1, $playButtonPosition)
-    [void][YeImageViewerTestNativeV1365]::PostMessage(
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage(
         $window, 0x0202, [UIntPtr]::Zero, $playButtonPosition)
     Start-Sleep -Milliseconds 3500
     $titleAfterPause = New-Object Text.StringBuilder 1024
-    [void][YeImageViewerTestNativeV1365]::GetWindowText(
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText(
         $window, $titleAfterPause, $titleAfterPause.Capacity)
     if ($titleAfterPause.ToString() -ne $titleDuringSlideshow.ToString()) {
         throw "Slideshow regression failed: Pause did not keep the current image stable."
     }
     Write-Host "PASS centered Play/Pause starts and stops the three-second slideshow."
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0112, [UIntPtr]0xF030, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0112, [UIntPtr]0xF030, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 300
-    $presentationAfterMaximize = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
+    $presentationAfterMaximize = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
     if (($presentationAfterMaximize -band 0x00C00000) -ne 0) {
         throw "Presentation overlay regression failed: maximize did not re-enter presentation."
     }
 
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0111, [UIntPtr]1010, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0111, [UIntPtr]1010, [IntPtr]::Zero)
     $settingDeadline = [DateTime]::UtcNow.AddSeconds(3)
     do {
         Start-Sleep -Milliseconds 100
-        $presentationSettingWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$viewerProcess.Id, "YeImageViewerSettingWnd")
+        $presentationSettingWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$viewerProcess.Id, "HuabangImageViewerSettingWnd")
     } while ($presentationSettingWindow -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $settingDeadline)
     if ($presentationSettingWindow -eq [IntPtr]::Zero) {
         throw "Presentation overlay regression failed: Settings did not open over presentation."
     }
-    [void][YeImageViewerTestNativeV1365]::SetWindowPos(
+    [void][HuabangImageViewerTestNativeV1365]::SetWindowPos(
         $presentationSettingWindow, [IntPtr]::Zero, 80, 80, 0, 0, 0x0015)
-    [void][YeImageViewerTestNativeV1365]::SetWindowPos(
+    [void][HuabangImageViewerTestNativeV1365]::SetWindowPos(
         $presentationSettingWindow, [IntPtr]::Zero, 420, 180, 0, 0, 0x0015)
     Start-Sleep -Milliseconds 300
     $viewerProcess.Refresh()
-    $styleAfterSettingMove = [YeImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
+    $styleAfterSettingMove = [HuabangImageViewerTestNativeV1365]::GetWindowLongPtr($window, -16).ToInt64()
     if ($viewerProcess.HasExited -or -not $viewerProcess.Responding -or
         ($styleAfterSettingMove -band 0x00C00000) -ne 0) {
         throw "Presentation overlay regression failed after moving Settings over the image."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage(
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage(
         $presentationSettingWindow, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)
     Write-Host "PASS moving Settings over the image keeps presentation stable."
 
-    $presentationClientRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($window, [ref]$presentationClientRect)
+    $presentationClientRect = New-Object HuabangImageViewerTestNativeV1365+RECT
+    [void][HuabangImageViewerTestNativeV1365]::GetClientRect($window, [ref]$presentationClientRect)
     $presentationWidth = $presentationClientRect.Right - $presentationClientRect.Left
     # The close button scales with DPI too, so derive its centre instead of
     # assuming a fixed physical size. The square is flush with the corner.
-    $presentationDpi = [YeImageViewerTestNativeV1365]::GetDpiForWindow($window)
+    $presentationDpi = [HuabangImageViewerTestNativeV1365]::GetDpiForWindow($window)
     $presentationScale = [int][Math]::Floor($presentationDpi * 1000 / 96)
     $closeSize = Get-ScaledValue -Value 42 -Scale $presentationScale
     $closeMargin = 0
     $closeX = $presentationWidth - $closeMargin - [int][Math]::Floor($closeSize / 2)
     $closeY = $closeMargin + [int][Math]::Floor($closeSize / 2)
     $closePosition = [IntPtr](($closeY -shl 16) -bor ($closeX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0200, [UIntPtr]::Zero, $closePosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0201, [UIntPtr]1, $closePosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0200, [UIntPtr]::Zero, $closePosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0201, [UIntPtr]1, $closePosition)
     Start-Sleep -Milliseconds 250
     $viewerProcess.Refresh()
     if ($viewerProcess.HasExited -or -not $viewerProcess.Responding) {
         throw "Presentation close regression failed: mouse-down closed the viewer before mouse-up and could click through to File Explorer."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($window, 0x0202, [UIntPtr]0, $closePosition)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($window, 0x0202, [UIntPtr]0, $closePosition)
     if (-not $viewerProcess.WaitForExit(3000)) {
         throw "Presentation close regression failed: persistent close button did not exit."
     }
     Write-Host "PASS presentation close waits for mouse-up, preventing click-through, then exits cleanly."
 }
 finally {
-    $env:YEIMAGEVIEWER_STARTUP_TRACE=$previousStartupTrace
+    $env:HUABANG_IMAGEVIEWER_STARTUP_TRACE=$previousStartupTrace
     if ($viewerProcess -and -not $viewerProcess.HasExited) {
         [void]$viewerProcess.CloseMainWindow()
         if (-not $viewerProcess.WaitForExit(3000)) {
@@ -3098,10 +3139,10 @@ finally {
     }
 }
 
-$existingViewer = Get-CimInstance Win32_Process -Filter "Name='YeImageViewer.exe'" |
+$existingViewer = Get-CimInstance Win32_Process -Filter "Name='huabang-imageviewer.exe'" |
     Where-Object { $_.ExecutablePath -eq $viewer }
 if ($existingViewer) {
-    throw "Close the YeImageViewer instance running from $viewer before starting the crash regression test."
+    throw "Close the Huabang ImageViewer instance running from $viewer before starting the crash regression test."
 }
 
 Write-Host "Opening the DJI MotionPhoto crash fixture..."
@@ -3185,12 +3226,12 @@ Write-Host "Checking copy and move to a configured folder..."
 # 这两条菜单项曾经整个不可用：1200-1204 / 1210-1214 这段命令 ID 压根没有处理分支，
 # 而「移动」后来复用了 deleteImg——那条路要求文件还在原处，移动完文件已经不在了。
 # 当时修完没有留下回归测试，这里补上：用真窗口发真命令，查文件系统的真实结果。
-$targetTestRoot = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Targets-" + [Guid]::NewGuid().ToString("N"))
+$targetTestRoot = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Targets-" + [Guid]::NewGuid().ToString("N"))
 $targetProcess = $null
 try {
     [void](New-Item -ItemType Directory -Path $targetTestRoot)
     # 用独立目录里的一份 exe，配置就不会和开发机上的真配置搅在一起
-    $targetViewer = Join-Path $targetTestRoot "YeImageViewer.exe"
+    $targetViewer = Join-Path $targetTestRoot "huabang-imageviewer.exe"
     Copy-Item -LiteralPath $viewer -Destination $targetViewer
 
     $targetPictures = Join-Path $targetTestRoot "pics"
@@ -3222,7 +3263,7 @@ try {
     }
     Start-Sleep -Milliseconds 400
 
-    $targetDatabase = Join-Path $targetTestRoot "YeImageViewer.db"
+    $targetDatabase = Join-Path $targetTestRoot "huabang-imageviewer.db"
     if (-not (Test-Path -LiteralPath $targetDatabase -PathType Leaf)) {
         throw "Copy/move regression failed: the viewer did not write its configuration file."
     }
@@ -3246,7 +3287,7 @@ try {
 
     $targetWindow = $targetProcess.MainWindowHandle
     $targetTitle = New-Object Text.StringBuilder 512
-    [void][YeImageViewerTestNativeV1365]::GetWindowText($targetWindow, $targetTitle, 512)
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText($targetWindow, $targetTitle, 512)
     if ($targetTitle.ToString() -notmatch "\[\d+/3\]") {
         throw ("Copy/move regression failed: expected a three-image list, got " +
             "'$($targetTitle.ToString())'.")
@@ -3254,87 +3295,74 @@ try {
 
     # 打开再关闭设置页必须保留 4096 字节后的目标配置。这里曾经用 wb 写设置头，
     # 一关设置就把刚选的复制/移动目录截掉，当前进程还能用，重开后却全丢了。
-    [void][YeImageViewerTestNativeV1365]::SendMessage($targetWindow, 0x0100,
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($targetWindow, 0x0100,
         [UIntPtr]0x72, [IntPtr]::Zero) # F3
     $targetSettings = [IntPtr]::Zero
     $targetSettingsDeadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
         Start-Sleep -Milliseconds 100
-        $targetSettings = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$targetProcess.Id, "YeImageViewerSettingWnd")
+        $targetSettings = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$targetProcess.Id, "HuabangImageViewerSettingWnd")
     } while ($targetSettings -eq [IntPtr]::Zero -and
         [DateTime]::UtcNow -lt $targetSettingsDeadline)
     if ($targetSettings -eq [IntPtr]::Zero) {
         throw "Copy/move regression failed: F3 did not open the Shortcuts settings page."
     }
-    # 滚到最底部，点击路径直接输入尚不存在的 copied\01，再给两条动作绑定 C/M。
-    # 这样验的是用户可达的完整路径，而不是手写配置绕过设置控件。
-    for ($scroll = 0; $scroll -lt 30; $scroll++) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x020A,
-            [UIntPtr][uint64]4287102976, [IntPtr]::Zero)
-    }
-    Start-Sleep -Milliseconds 200
-    $targetSettingsRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($targetSettings, [ref]$targetSettingsRect)
-    $targetSettingsScale = ($targetSettingsRect.Right - $targetSettingsRect.Left) / 620.0
-    # 新动作会延长快捷键卡片。按生产布局的行数推导目标区与滚动到底的偏移，
-    # 不能一边更新目标行坐标、一边还沿用旧卡片高度1822。
-    $targetLayoutSource = Get-Content (Join-Path $repoRoot 'YeImageViewer/include/SettingLayout.h') -Raw
-    $targetKeyboardCountMatch = [regex]::Match($targetLayoutSource, 'SHORTCUT_KEYBOARD_ROW_COUNT\s*=\s*(\d+)')
-    if (-not $targetKeyboardCountMatch.Success) { throw '无法读取快捷键生产布局行数' }
-    $targetKeyboardCount = [int]$targetKeyboardCountMatch.Groups[1].Value
-    $targetRowY = 330 + $targetKeyboardCount * 40 + 16 + 36
-    $targetContentHeight = $targetRowY + 2 * 46 + 10 + 20
-    $targetScrollOffset = $targetContentHeight - (620 - 52)
+    # 点「文件」分类里复制 / 移动默认位置的路径框，直接输入尚不存在的 copied\01，
+    # 再给两条动作（快捷键第 33、34 行，下标 32、33）绑定 C/M。这样验的是用户可达的
+    # 完整路径，而不是手写配置绕过设置控件。控件位置由设置窗口的定位消息给出
+    # （scripts/SettingsLocate.ps1），它会先把控件滚到可见。
+    Wait-HuabangSettingsReady $targetSettings
+    # 快捷键行的「动作」从生产声明里按名字查，不手抄下标。
+    $targetSettingSource = Get-Content (Join-Path $repoRoot 'HuabangImageViewer/include/Setting.h') -Raw
+    $targetShortcutRows = @([regex]::Matches($targetSettingSource,
+        'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object { $_.Groups[1].Value })
+    $targetBindingRows = @([Array]::IndexOf($targetShortcutRows, 'CopyToTarget'),
+        [Array]::IndexOf($targetShortcutRows, 'MoveToTarget'))
+    if ($targetBindingRows -contains -1) { throw '无法在 Setting.h 里找到复制 / 移动到目标的快捷键行' }
     for ($operation = 0; $operation -lt 2; $operation++) {
-        $targetPathX = [int][Math]::Round(320 * $targetSettingsScale)
-        $targetPathY = [int][Math]::Round((52 + $targetRowY + 23 + $operation * 46 -
-            $targetScrollOffset) * $targetSettingsScale)
-        $targetPathPosition = [IntPtr](($targetPathY -shl 16) -bor $targetPathX)
-        [void][YeImageViewerTestNativeV1365]::PostMessage($targetSettings, 0x0201,
+        # 路径框点下去会弹模态输入框，SendMessage 会卡在里面，所以定位后用 PostMessage 点。
+        $targetPathPoint = Get-HuabangSettingsPoint $targetSettings TargetPath $operation
+        $targetPathPosition = [IntPtr](([int64]$targetPathPoint.Y -shl 16) -bor $targetPathPoint.X)
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($targetSettings, 0x0200,
+            [UIntPtr]::Zero, $targetPathPosition)
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($targetSettings, 0x0201,
             [UIntPtr]1, $targetPathPosition)
-        [void][YeImageViewerTestNativeV1365]::PostMessage($targetSettings, 0x0202,
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($targetSettings, 0x0202,
             [UIntPtr]::Zero, $targetPathPosition)
         $targetInput = [IntPtr]::Zero
         $targetInputDeadline = [DateTime]::UtcNow.AddSeconds(5)
         do {
             Start-Sleep -Milliseconds 100
-            $targetInput = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-                [uint32]$targetProcess.Id, "YeImageViewerRenameWnd")
+            $targetInput = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+                [uint32]$targetProcess.Id, "HuabangImageViewerRenameWnd")
         } while ($targetInput -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $targetInputDeadline)
         if ($targetInput -eq [IntPtr]::Zero) {
             throw "Copy/move regression failed: clicking default path $operation did not open its input."
         }
         $enteredTarget = if ($operation -eq 0) { $copyTargetFolder } else { $moveTargetFolder }
-        $targetEdit = [YeImageViewerTestNativeV1365]::GetDlgItem($targetInput, 1001)
+        $targetEdit = [HuabangImageViewerTestNativeV1365]::GetDlgItem($targetInput, 1001)
         # 逐字输入，验证用户真正走的 EDIT 文本路径；跨进程 SetDlgItemText
         # 在本机会只改控件的外部标题，实际编辑缓冲区仍为空。
         foreach ($character in $enteredTarget.ToCharArray()) {
-            [void][YeImageViewerTestNativeV1365]::SendMessage($targetEdit, 0x0102,
+            [void][HuabangImageViewerTestNativeV1365]::SendMessage($targetEdit, 0x0102,
                 [UIntPtr][int]$character, [IntPtr]::Zero)
         }
-        [void][YeImageViewerTestNativeV1365]::PostMessage($targetInput, 0x0111,
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($targetInput, 0x0111,
             [UIntPtr]1, [IntPtr]::Zero)
         Start-Sleep -Milliseconds 200
 
-        $bindingX = [int][Math]::Round(417 * $targetSettingsScale)
-        $bindingY = [int][Math]::Round((52 + 330 + (32 + $operation) * 40 + 20 -
-            $targetScrollOffset) * $targetSettingsScale)
-        $bindingPosition = [IntPtr](($bindingY -shl 16) -bor $bindingX)
-        [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0201,
-            [UIntPtr]1, $bindingPosition)
-        [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0202,
-            [UIntPtr]::Zero, $bindingPosition)
+        [void](Invoke-HuabangSettingsClick $targetSettings KeyCap $targetBindingRows[$operation])
         $bindingKey = if ($operation -eq 0) { 0x43 } else { 0x4D }
-        [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0100,
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0100,
             [UIntPtr]$bindingKey, [IntPtr]::Zero)
-        [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0101,
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0101,
             [UIntPtr]$bindingKey, [IntPtr]::Zero)
     }
     if (Test-Path -LiteralPath $copyTargetFolder) {
         throw "Copy/move regression failed: entering a target should not create it before the operation."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0010,
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($targetSettings, 0x0010,
         [UIntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 500
     $targetDatabaseBytes = [IO.File]::ReadAllBytes($targetDatabase)
@@ -3348,8 +3376,8 @@ try {
     }
 
     # C 直接复制到设置的目标，不弹选择框。
-    [void][YeImageViewerTestNativeV1365]::PostMessage($targetWindow, 0x0100, [UIntPtr]0x43, [IntPtr]::Zero)
-    [void][YeImageViewerTestNativeV1365]::PostMessage($targetWindow, 0x0101, [UIntPtr]0x43, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($targetWindow, 0x0100, [UIntPtr]0x43, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($targetWindow, 0x0101, [UIntPtr]0x43, [IntPtr]::Zero)
     $copiedFile = Join-Path $copyTargetFolder "a.png"
     $copyDeadline = [DateTime]::UtcNow.AddSeconds(8)
     while (-not (Test-Path -LiteralPath $copiedFile -PathType Leaf) -and
@@ -3366,7 +3394,7 @@ try {
     if ($targetProcess.HasExited) {
         throw "Copy/move regression failed: the viewer exited while copying."
     }
-    [void][YeImageViewerTestNativeV1365]::GetWindowText($targetWindow, $targetTitle, 512)
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText($targetWindow, $targetTitle, 512)
     if ($targetTitle.ToString() -notmatch "\[\d+/3\]") {
         throw ("Copy/move regression failed: copying must not change the image list, got " +
             "'$($targetTitle.ToString())'.")
@@ -3375,8 +3403,8 @@ try {
     # M 直接移动到另一默认目标。先放一份同名文件，
     # 所以移动过去的这一份应当让路成 a (2).png，源文件要消失，列表要少一张。
     Copy-Item -LiteralPath $commonPngFixture -Destination (Join-Path $moveTargetFolder "a.png")
-    [void][YeImageViewerTestNativeV1365]::PostMessage($targetWindow, 0x0100, [UIntPtr]0x4D, [IntPtr]::Zero)
-    [void][YeImageViewerTestNativeV1365]::PostMessage($targetWindow, 0x0101, [UIntPtr]0x4D, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($targetWindow, 0x0100, [UIntPtr]0x4D, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($targetWindow, 0x0101, [UIntPtr]0x4D, [IntPtr]::Zero)
     $movedFile = Join-Path $moveTargetFolder "a (2).png"
     $moveDeadline = [DateTime]::UtcNow.AddSeconds(8)
     while ((Test-Path -LiteralPath $firstImage -PathType Leaf) -and
@@ -3395,7 +3423,7 @@ try {
     if ($targetProcess.HasExited) {
         throw "Copy/move regression failed: the viewer exited while moving."
     }
-    if (-not [YeImageViewerTestNativeV1365]::IsWindowEnabled($targetWindow)) {
+    if (-not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($targetWindow)) {
         throw "Copy/move regression failed: the viewer stayed disabled after moving."
     }
 
@@ -3403,7 +3431,7 @@ try {
     $listDeadline = [DateTime]::UtcNow.AddSeconds(6)
     do {
         Start-Sleep -Milliseconds 200
-        [void][YeImageViewerTestNativeV1365]::GetWindowText($targetWindow, $targetTitle, 512)
+        [void][HuabangImageViewerTestNativeV1365]::GetWindowText($targetWindow, $targetTitle, 512)
     } while ($targetTitle.ToString() -notmatch "\[\d+/2\]" -and [DateTime]::UtcNow -lt $listDeadline)
     if ($targetTitle.ToString() -notmatch "\[\d+/2\]") {
         throw ("Copy/move regression failed: the moved image stayed in the list, title is " +
@@ -3435,14 +3463,14 @@ Write-Host "Checking delete-to-recycle-bin, clipboard copy, and the info overlay
 # 它动的是用户的文件，而且默认会先弹确认框——确认框那一步也是行为的一部分。
 #
 # 这一环会改写剪贴板（复制图像/信息本来就是往剪贴板写），跑完原有内容不保证还在。
-$fileOpsRoot = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-FileOps-" + [Guid]::NewGuid().ToString("N"))
+$fileOpsRoot = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-FileOps-" + [Guid]::NewGuid().ToString("N"))
 $fileOpsProcess = $null
 $toastBefore = $null
 $toastVisible = $null
 $toastAfter = $null
 try {
     [void](New-Item -ItemType Directory -Path $fileOpsRoot)
-    $fileOpsViewer = Join-Path $fileOpsRoot "YeImageViewer.exe"
+    $fileOpsViewer = Join-Path $fileOpsRoot "huabang-imageviewer.exe"
     Copy-Item -LiteralPath $viewer -Destination $fileOpsViewer
 
     $fileOpsPictures = Join-Path $fileOpsRoot "pics"
@@ -3468,14 +3496,14 @@ try {
     # ---- 复制图像数据到剪贴板 = ContextMenu::copyImageData ----
     # 不往剪贴板里写哨兵：那是去和程序抢同一个全机器资源，程序那边
     # OpenClipboard 一失败就什么都没写进去。改成记下版本号，等它变。
-    $clipboardBefore = [YeImageViewerTestNativeV1365]::GetClipboardSequenceNumber()
-    [void][YeImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111, [UIntPtr]1003, [IntPtr]::Zero)
+    $clipboardBefore = [HuabangImageViewerTestNativeV1365]::GetClipboardSequenceNumber()
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111, [UIntPtr]1003, [IntPtr]::Zero)
     $clipboardSize = ""
     $clipboardDeadline = [DateTime]::UtcNow.AddSeconds(10)
     while ($clipboardSize -eq "" -and [DateTime]::UtcNow -lt $clipboardDeadline) {
         Start-Sleep -Milliseconds 200
-        if ([YeImageViewerTestNativeV1365]::GetClipboardSequenceNumber() -ne $clipboardBefore) {
-            $clipboardSize = [YeImageViewerTestNativeV1365]::ClipboardImageSize()
+        if ([HuabangImageViewerTestNativeV1365]::GetClipboardSequenceNumber() -ne $clipboardBefore) {
+            $clipboardSize = [HuabangImageViewerTestNativeV1365]::ClipboardImageSize()
         }
     }
     if ($clipboardSize -eq "") {
@@ -3487,16 +3515,16 @@ try {
     }
 
     # ---- 复制图像信息 = ContextMenu::copyImageInfo，内容要对得上这张图 ----
-    $infoBefore = [YeImageViewerTestNativeV1365]::GetClipboardSequenceNumber()
-    [void][YeImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111, [UIntPtr]1001, [IntPtr]::Zero)
+    $infoBefore = [HuabangImageViewerTestNativeV1365]::GetClipboardSequenceNumber()
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111, [UIntPtr]1001, [IntPtr]::Zero)
     $clipboardText = ""
     $textDeadline = [DateTime]::UtcNow.AddSeconds(10)
     while ([DateTime]::UtcNow -lt $textDeadline) {
         Start-Sleep -Milliseconds 200
-        if ([YeImageViewerTestNativeV1365]::GetClipboardSequenceNumber() -eq $infoBefore) {
+        if ([HuabangImageViewerTestNativeV1365]::GetClipboardSequenceNumber() -eq $infoBefore) {
             continue
         }
-        $clipboardText = [YeImageViewerTestNativeV1365]::ClipboardText()
+        $clipboardText = [HuabangImageViewerTestNativeV1365]::ClipboardText()
         if ($clipboardText) { break }
     }
     if (-not $clipboardText) {
@@ -3510,14 +3538,14 @@ try {
 
     # ---- EXIF 信息面板开关 = ContextMenu::toggleExifDisplay，来回切不能把界面搞死 ----
     foreach ($round in 1..2) {
-        [void][YeImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111, [UIntPtr]1004, [IntPtr]::Zero)
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111, [UIntPtr]1004, [IntPtr]::Zero)
         Start-Sleep -Milliseconds 500
         $fileOpsProcess.Refresh()
         if ($fileOpsProcess.HasExited) {
             throw "File-operation regression failed: toggling the info overlay exited the viewer (round $round)."
         }
         $overlayResult = [UIntPtr]::Zero
-        if ([YeImageViewerTestNativeV1365]::SendMessageTimeout($fileOpsWindow, 0x0000,
+        if ([HuabangImageViewerTestNativeV1365]::SendMessageTimeout($fileOpsWindow, 0x0000,
                 [UIntPtr]::Zero, [IntPtr]::Zero, 0x0002, 3000, [ref]$overlayResult) -eq [IntPtr]::Zero) {
             throw "File-operation regression failed: the viewer stopped answering after toggling the info overlay (round $round)."
         }
@@ -3527,12 +3555,12 @@ try {
     # 默认 isNoteBeforeDelete 为真，所以会先弹 MB_YESNO 确认框（默认按钮是「否」）。
     # 先验「否」确实不删，再验「是」真的删。
     $deleteTarget = $fileOpsImage
-    [void][YeImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111, [UIntPtr]1006, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111, [UIntPtr]1006, [IntPtr]::Zero)
     $confirmDialog = [IntPtr]::Zero
     $confirmDeadline = [DateTime]::UtcNow.AddSeconds(8)
     while ($confirmDialog -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $confirmDeadline) {
         Start-Sleep -Milliseconds 150
-        $confirmDialog = [YeImageViewerTestNativeV1365]::FindProcessWindow(
+        $confirmDialog = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
             [uint32]$fileOpsProcess.Id, "#32770")
     }
     if ($confirmDialog -eq [IntPtr]::Zero) {
@@ -3540,33 +3568,33 @@ try {
             "although 删除前提示 is on by default.")
     }
     # IDNO = 7。按钮子窗口发 BM_CLICK 比给对话框发 WM_COMMAND 可靠（实测后者无效）。
-    $noButton = [YeImageViewerTestNativeV1365]::GetDlgItem($confirmDialog, 7)
+    $noButton = [HuabangImageViewerTestNativeV1365]::GetDlgItem($confirmDialog, 7)
     if ($noButton -eq [IntPtr]::Zero) {
         throw "File-operation regression failed: the confirmation dialog has no No button."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($noButton, 0x00F5, [UIntPtr]::Zero, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($noButton, 0x00F5, [UIntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 800
     if (-not (Test-Path -LiteralPath $deleteTarget -PathType Leaf)) {
         throw "File-operation regression failed: answering No still deleted the file."
     }
 
-    [void][YeImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111, [UIntPtr]1006, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111, [UIntPtr]1006, [IntPtr]::Zero)
     $confirmDialog = [IntPtr]::Zero
     $confirmDeadline = [DateTime]::UtcNow.AddSeconds(8)
     while ($confirmDialog -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $confirmDeadline) {
         Start-Sleep -Milliseconds 150
-        $confirmDialog = [YeImageViewerTestNativeV1365]::FindProcessWindow(
+        $confirmDialog = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
             [uint32]$fileOpsProcess.Id, "#32770")
     }
     if ($confirmDialog -eq [IntPtr]::Zero) {
         throw "File-operation regression failed: the second delete did not ask for confirmation."
     }
     # IDYES = 6
-    $yesButton = [YeImageViewerTestNativeV1365]::GetDlgItem($confirmDialog, 6)
+    $yesButton = [HuabangImageViewerTestNativeV1365]::GetDlgItem($confirmDialog, 6)
     if ($yesButton -eq [IntPtr]::Zero) {
         throw "File-operation regression failed: the confirmation dialog has no Yes button."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($yesButton, 0x00F5, [UIntPtr]::Zero, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($yesButton, 0x00F5, [UIntPtr]::Zero, [IntPtr]::Zero)
 
     $goneDeadline = [DateTime]::UtcNow.AddSeconds(10)
     while ((Test-Path -LiteralPath $deleteTarget -PathType Leaf) -and
@@ -3598,7 +3626,7 @@ try {
     if ($fileOpsProcess.HasExited) {
         throw "File-operation regression failed: the viewer exited after deleting."
     }
-    if (-not [YeImageViewerTestNativeV1365]::IsWindowEnabled($fileOpsWindow)) {
+    if (-not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($fileOpsWindow)) {
         throw "File-operation regression failed: the viewer stayed disabled after deleting."
     }
 
@@ -3606,7 +3634,7 @@ try {
     $listDeadline = [DateTime]::UtcNow.AddSeconds(6)
     do {
         Start-Sleep -Milliseconds 200
-        [void][YeImageViewerTestNativeV1365]::GetWindowText($fileOpsWindow, $fileOpsTitle, 512)
+        [void][HuabangImageViewerTestNativeV1365]::GetWindowText($fileOpsWindow, $fileOpsTitle, 512)
     } while ($fileOpsTitle.ToString() -notmatch "\[\d+/2\]" -and [DateTime]::UtcNow -lt $listDeadline)
     if ($fileOpsTitle.ToString() -notmatch "\[\d+/2\]") {
         throw ("File-operation regression failed: the deleted image stayed in the list, title is " +
@@ -3614,52 +3642,31 @@ try {
     }
 
     # ---- 关闭「删除前提示」后，下一次删除必须直接执行，不再弹框 ----
-    [void][YeImageViewerTestNativeV1365]::SendMessage($fileOpsWindow, 0x0100,
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($fileOpsWindow, 0x0100,
         [UIntPtr]0x70, [IntPtr]::Zero) # F1 打开常规设置
     $deleteSettings = [IntPtr]::Zero
     $settingsDeadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
         Start-Sleep -Milliseconds 100
-        $deleteSettings = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-            [uint32]$fileOpsProcess.Id, "YeImageViewerSettingWnd")
+        $deleteSettings = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+            [uint32]$fileOpsProcess.Id, "HuabangImageViewerSettingWnd")
     } while ($deleteSettings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $settingsDeadline)
     if ($deleteSettings -eq [IntPtr]::Zero) {
         throw "File-operation regression failed: F1 did not open General settings."
     }
-    $settingsRect = New-Object YeImageViewerTestNativeV1365+RECT
-    [void][YeImageViewerTestNativeV1365]::GetClientRect($deleteSettings, [ref]$settingsRect)
-    $settingsWidth = $settingsRect.Right - $settingsRect.Left
-    if ($settingsWidth -le 0) { $settingsWidth = 620 }
-    # GENERAL_CHECK_BOXES[2]：逻辑中心 (169, 106)，再加 52 高的标签栏。
-    $deleteToggleX = [int][Math]::Round(169 * $settingsWidth / 620.0)
-    $deleteToggleY = [int][Math]::Round((52 + 106) * $settingsWidth / 620.0)
-    $deleteTogglePosition = [IntPtr](($deleteToggleY -shl 16) -bor
-        ($deleteToggleX -band 0xFFFF))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings, 0x0201,
-        [UIntPtr]1, $deleteTogglePosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings, 0x0202,
-        [UIntPtr]0, $deleteTogglePosition)
-    # Toast 的背景基线不能含切图时会改变文件名的全屏信息条；在此独立关闭该条。
-    for ($step=0; $step -lt 5; $step++) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings,0x020A,
-            [UIntPtr]4287102976,[IntPtr]::Zero)
-    }
-    $infoOffX=[int][Math]::Round(277*$settingsWidth/620.0)
-    $infoOffY=[int][Math]::Round(455*$settingsWidth/620.0)
-    $infoOffPosition=[IntPtr](($infoOffY -shl 16) -bor ($infoOffX -band 65535))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings,0x0201,[UIntPtr]1,$infoOffPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings,0x0202,[UIntPtr]0,$infoOffPosition)
-    # 普通窗口＋不透明背景隔离桌面合成变化；提示本身仍通过屏幕像素验证。
-    $normalX=[int][Math]::Round(244*$settingsWidth/620.0)
-    $normalY=[int][Math]::Round(503*$settingsWidth/620.0)
-    $normalPosition=[IntPtr](($normalY -shl 16) -bor ($normalX -band 65535))
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings,0x0201,[UIntPtr]1,$normalPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings,0x0202,[UIntPtr]0,$normalPosition)
-    [void][YeImageViewerTestNativeV1365]::SendMessage($deleteSettings, 0x0010,
+    # 控件位置由设置窗口的定位消息给出（scripts/SettingsLocate.ps1）。
+    Wait-HuabangSettingsReady $deleteSettings
+    # 旧复选框 2「删除前提示」，现在是「常规」里的开关：要的是关。
+    [void](Invoke-HuabangSettingsClick $deleteSettings LegacyCheckbox 2 0)
+    # Toast 的背景基线不能含切图时会改变文件名的全屏信息条；在此独立关闭该条（旧第 11 行，现为开关）。
+    [void](Invoke-HuabangSettingsClick $deleteSettings LegacyRadio 11 0)
+    # 普通窗口＋不透明背景隔离桌面合成变化；提示本身仍通过屏幕像素验证（旧第 12 行选项 0 = 普通窗口）。
+    [void](Invoke-HuabangSettingsClick $deleteSettings LegacyRadio 12 0)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($deleteSettings, 0x0010,
         [UIntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 500
 
-    [void][YeImageViewerTestNativeV1365]::GetWindowText($fileOpsWindow, $fileOpsTitle, 512)
+    [void][HuabangImageViewerTestNativeV1365]::GetWindowText($fileOpsWindow, $fileOpsTitle, 512)
     if ($fileOpsTitle.ToString() -notmatch "(?:^|\]\s+)(two|three)\.png") {
         throw ("File-operation regression failed: could not identify the next image before " +
             "direct deletion: '$($fileOpsTitle.ToString())'.")
@@ -3668,22 +3675,22 @@ try {
     $directDeleteTarget = Join-Path $fileOpsPictures $directDeleteName
     # 计时/消失测试采用不透明底，排除透明窗口后方桌面与 DWM 合成带变化。
     # 背景透明/磨砂行为已由独立回归覆盖，不能把它们的变化归因于 Toast 残留。
-    [void][YeImageViewerTestNativeV1365]::PostMessage($fileOpsWindow,0x0111,
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($fileOpsWindow,0x0111,
         [UIntPtr]1101,[IntPtr]::Zero)
     # 读屏幕像素前先置顶，否则别的窗口在这 3 秒内闪过也会被当成 Toast。
-    [void][YeImageViewerTestNativeV1365]::SetWindowPos($fileOpsWindow, [IntPtr](-1),
+    [void][HuabangImageViewerTestNativeV1365]::SetWindowPos($fileOpsWindow, [IntPtr](-1),
         0, 0, 0, 0, 0x0013)
     # 上一步确认删除也会显示 Toast，不能把它尚未消失的边缘当作背景基线。
     Start-Sleep -Milliseconds 2400
     $toastBefore = Get-ViewerToastSample -Window $fileOpsWindow
-    [void][YeImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111,
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($fileOpsWindow, 0x0111,
         [UIntPtr]1006, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 700
     $toastVisible = Get-ViewerToastSample -Window $fileOpsWindow
-    $unexpectedDialog = [YeImageViewerTestNativeV1365]::FindProcessWindow(
+    $unexpectedDialog = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
         [uint32]$fileOpsProcess.Id, "#32770")
     if ($unexpectedDialog -ne [IntPtr]::Zero) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage($unexpectedDialog, 0x0010,
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($unexpectedDialog, 0x0010,
             [UIntPtr]::Zero, [IntPtr]::Zero)
         throw ("File-operation regression failed: deletion still asked for confirmation after " +
             "删除前提示 was turned off.")
@@ -3707,12 +3714,24 @@ try {
     $toastBefore.Save((Join-Path $toastEvidenceRoot "before.png"))
     $toastVisible.Save((Join-Path $toastEvidenceRoot "visible.png"))
     $toastAfter.Save((Join-Path $toastEvidenceRoot "after.png"))
-    $toastHiddenDifference = Get-BitmapPixelDifference -First $toastBefore -Second $toastAfter
-    if ($toastHiddenDifference -gt 100) {
-        throw ("File-operation regression failed: the direct-delete Toast did not disappear " +
-            "(${toastHiddenDifference} pixels still differ).")
+    # 判「Toast 消失了」看 Toast 自己的底色还在不在，不拿前后整块截图比：
+    # 沉浸显示图外那层是半透明的（1.38.3-rc16 起不随背景色变），背后窗口的内容会透过来，
+    # 背后窗口一变（2026-11-30 闸门里是正在输出文字的聊天窗口）前后截图就差几百个像素，
+    # 而 Toast 其实早已消失。Toast 的底色是不透明的深色，背后什么都透不出这个颜色。
+    $toastFill = Get-ToastFillColor -Before $toastBefore -Visible $toastVisible
+    $toastFillVisible = if ($toastFill -ge 0) { Get-ColorPixelCount -Bitmap $toastVisible -Color $toastFill } else { 0 }
+    $toastFillLeft = if ($toastFill -ge 0) { Get-ColorPixelCount -Bitmap $toastAfter -Color $toastFill } else { 0 }
+    if ($toastFill -lt 0 -or $toastFillVisible -lt 300) {
+        throw ("File-operation regression failed: could not identify the Toast fill color " +
+            "(fill={0:X6}, visible pixels={1})." -f $toastFill, $toastFillVisible)
     }
-    [void][YeImageViewerTestNativeV1365]::SetWindowPos($fileOpsWindow, [IntPtr](-2),
+    if ($toastFillLeft -gt 20) {
+        $toastHiddenDifference = Get-BitmapPixelDifference -First $toastBefore -Second $toastAfter
+        throw ("File-operation regression failed: the direct-delete Toast did not disappear " +
+            "({0} pixels of its fill {1:X6} remain, {2} were visible; {3} pixels differ from before)." -f
+            $toastFillLeft, $toastFill, $toastFillVisible, $toastHiddenDifference)
+    }
+    [void][HuabangImageViewerTestNativeV1365]::SetWindowPos($fileOpsWindow, [IntPtr](-2),
         0, 0, 0, 0, 0x0013)
 
     $directRestorable = $false
@@ -3764,11 +3783,11 @@ Write-Host "Checking frame export for animated images..."
 # 导出（Ctrl+S 把动图每一帧存成 PNG）此前只靠手工冒烟。它没有保存对话框，
 # 只有一个是/否确认框，所以完全可以自动验：答「否」一个文件都不该出现，
 # 答「是」要在原图旁边生成 <名字>_0001.png 起的一串，而且每个都是能解的 PNG。
-$exportRoot = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Export-" + [Guid]::NewGuid().ToString("N"))
+$exportRoot = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Export-" + [Guid]::NewGuid().ToString("N"))
 $exportProcess = $null
 try {
     [void](New-Item -ItemType Directory -Path $exportRoot)
-    $exportViewer = Join-Path $exportRoot "YeImageViewer.exe"
+    $exportViewer = Join-Path $exportRoot "huabang-imageviewer.exe"
     Copy-Item -LiteralPath $viewer -Destination $exportViewer
 
     $exportPictures = Join-Path $exportRoot "pics"
@@ -3795,12 +3814,12 @@ try {
 
     # Ctrl+S。程序自己按 WM_KEYDOWN VK_CONTROL 记状态，所以合成这两条消息就够了。
     function Send-ExportShortcut([IntPtr]$Window) {
-        [void][YeImageViewerTestNativeV1365]::PostMessage($Window, 0x0100, [UIntPtr]0x11, [IntPtr]::Zero)
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($Window, 0x0100, [UIntPtr]0x11, [IntPtr]::Zero)
         Start-Sleep -Milliseconds 120
-        [void][YeImageViewerTestNativeV1365]::PostMessage($Window, 0x0100, [UIntPtr]0x53, [IntPtr]::Zero)
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($Window, 0x0100, [UIntPtr]0x53, [IntPtr]::Zero)
         Start-Sleep -Milliseconds 120
-        [void][YeImageViewerTestNativeV1365]::PostMessage($Window, 0x0101, [UIntPtr]0x53, [IntPtr]::Zero)
-        [void][YeImageViewerTestNativeV1365]::PostMessage($Window, 0x0101, [UIntPtr]0x11, [IntPtr]::Zero)
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($Window, 0x0101, [UIntPtr]0x53, [IntPtr]::Zero)
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($Window, 0x0101, [UIntPtr]0x11, [IntPtr]::Zero)
     }
 
     function Wait-ExportDialog([int]$ProcessId) {
@@ -3808,7 +3827,7 @@ try {
         $deadline = [DateTime]::UtcNow.AddSeconds(8)
         while ($dialog -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline) {
             Start-Sleep -Milliseconds 150
-            $dialog = [YeImageViewerTestNativeV1365]::FindProcessWindow([uint32]$ProcessId, "#32770")
+            $dialog = [HuabangImageViewerTestNativeV1365]::FindProcessWindow([uint32]$ProcessId, "#32770")
         }
         return $dialog
     }
@@ -3821,11 +3840,11 @@ try {
             "writing a file per frame.")
     }
     # IDNO = 7，按钮子窗口发 BM_CLICK
-    $exportNo = [YeImageViewerTestNativeV1365]::GetDlgItem($exportDialog, 7)
+    $exportNo = [HuabangImageViewerTestNativeV1365]::GetDlgItem($exportDialog, 7)
     if ($exportNo -eq [IntPtr]::Zero) {
         throw "Export regression failed: the export confirmation has no No button."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($exportNo, 0x00F5, [UIntPtr]::Zero, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($exportNo, 0x00F5, [UIntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 1200
     $strayFiles = @(Get-ChildItem -LiteralPath $exportPictures -Filter "clip_*.png" -File)
     if ($strayFiles.Count -gt 0) {
@@ -3840,11 +3859,11 @@ try {
         throw "Export regression failed: the second Ctrl+S did not ask for confirmation."
     }
     # IDYES = 6
-    $exportYes = [YeImageViewerTestNativeV1365]::GetDlgItem($exportDialog, 6)
+    $exportYes = [HuabangImageViewerTestNativeV1365]::GetDlgItem($exportDialog, 6)
     if ($exportYes -eq [IntPtr]::Zero) {
         throw "Export regression failed: the export confirmation has no Yes button."
     }
-    [void][YeImageViewerTestNativeV1365]::SendMessage($exportYes, 0x00F5, [UIntPtr]::Zero, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::SendMessage($exportYes, 0x00F5, [UIntPtr]::Zero, [IntPtr]::Zero)
 
     $exportedFiles = @()
     $writeDeadline = [DateTime]::UtcNow.AddSeconds(20)
@@ -3897,7 +3916,7 @@ try {
     if ($exportProcess.HasExited) {
         throw "Export regression failed: the viewer exited while exporting."
     }
-    if (-not [YeImageViewerTestNativeV1365]::IsWindowEnabled($exportWindow)) {
+    if (-not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($exportWindow)) {
         throw "Export regression failed: the viewer stayed disabled after exporting."
     }
 
@@ -3925,11 +3944,11 @@ Write-Host "Checking that the language and theme radios really take effect..."
 # 读「界面现在是什么语言」用窗口标题，不用剪贴板。剪贴板是全机器共享的，
 # 程序和测试会抢，实测会时不时读到空——而标题是窗口自带的，取多少次都一样。
 # 标题在建窗口时就定了，所以每次改完语言要关掉再开一次才能看到新标题。
-$languageRoot = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-Lang-" + [Guid]::NewGuid().ToString("N"))
+$languageRoot = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-Lang-" + [Guid]::NewGuid().ToString("N"))
 $languageProcess = $null
 try {
     [void](New-Item -ItemType Directory -Path $languageRoot)
-    $languageViewer = Join-Path $languageRoot "YeImageViewer.exe"
+    $languageViewer = Join-Path $languageRoot "huabang-imageviewer.exe"
     Copy-Item -LiteralPath $viewer -Destination $languageViewer
     $languagePictures = Join-Path $languageRoot "pics"
     [void](New-Item -ItemType Directory -Path $languagePictures)
@@ -3952,12 +3971,12 @@ try {
 
     function Open-LanguageSettings {
         # 右键菜单的「设置」= ContextMenu::openSetting
-        [void][YeImageViewerTestNativeV1365]::PostMessage($languageWindow, 0x0111, [UIntPtr]1010, [IntPtr]::Zero)
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($languageWindow, 0x0111, [UIntPtr]1010, [IntPtr]::Zero)
         $window = [IntPtr]::Zero
         $deadline = [DateTime]::UtcNow.AddSeconds(8)
         while ($window -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline) {
             Start-Sleep -Milliseconds 150
-            $window = [YeImageViewerTestNativeV1365]::FindProcessWindow($languagePid, "YeImageViewerSettingWnd")
+            $window = [HuabangImageViewerTestNativeV1365]::FindProcessWindow($languagePid, "HuabangImageViewerSettingWnd")
         }
         if ($window -eq [IntPtr]::Zero) {
             throw "Language regression failed: the Settings window did not open."
@@ -3966,11 +3985,11 @@ try {
     }
 
     function Close-LanguageSettings([IntPtr]$Window) {
-        [void][YeImageViewerTestNativeV1365]::SendMessage($Window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)
+        [void][HuabangImageViewerTestNativeV1365]::SendMessage($Window, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)
         $deadline = [DateTime]::UtcNow.AddSeconds(6)
         while ([DateTime]::UtcNow -lt $deadline) {
             Start-Sleep -Milliseconds 150
-            if ([YeImageViewerTestNativeV1365]::FindProcessWindow($languagePid, "YeImageViewerSettingWnd") -eq
+            if ([HuabangImageViewerTestNativeV1365]::FindProcessWindow($languagePid, "HuabangImageViewerSettingWnd") -eq
                 [IntPtr]::Zero) {
                 return
             }
@@ -3978,17 +3997,8 @@ try {
         throw "Language regression failed: the Settings window did not close."
     }
 
-    # 语言单选是「显示」卡片里的第 3 行（下标 2），逻辑坐标按 SettingLayout 推：
-    #   GENERAL_CHECK_BOTTOM    = 54 + 2*36 + 32   = 158
-    #   GENERAL_BEHAVIOR_CARD.h = 158 + 4 - 20     = 142
-    #   GENERAL_DISPLAY_CARD_Y  = 20 + 142 + 16    = 178
-    #   GENERAL_RADIO_FIRST_Y   = 178 + 38         = 216
-    #   行 y（下标 2）          = 216 + 2*48        = 312
-    # 选项区从行左边 +138（labelWidth）起、宽 544-138=406，三个选项各 135 宽
-    # （见 Setting.h 的 handleGeneralTab）。窗口坐标还要加 52 的标签页高度。
-    $languageOptionY = 52 + 312 + 5 + 14
-    $languageOptionX = @(0, 1, 2 | ForEach-Object { 38 + 138 + $_ * 135 + 67 })
-
+    # 语言是旧「显示与交互」的第 3 行（下标 2），主题是第 2 行（下标 1）；现在都在「常规」分类里。
+    # 不写死坐标：设置窗口按定位消息报出该选项的物理客户区坐标（scripts/SettingsLocate.ps1）。
     $languageExpectations = @(
         @{ Index = 0; Name = "简体中文"; Title = "设置" },
         @{ Index = 1; Name = "English"; Title = "Settings" },
@@ -3998,24 +4008,15 @@ try {
     $languageSettings = Open-LanguageSettings
     try {
         foreach ($expectation in $languageExpectations) {
-            # 逻辑画布固定 620 宽，倍率按实际客户区宽度反推（窗口放不下时程序会压低缩放）
-            $settingRect = New-Object YeImageViewerTestNativeV1365+RECT
-            [void][YeImageViewerTestNativeV1365]::GetClientRect($languageSettings, [ref]$settingRect)
-            $settingWidth = $settingRect.Right - $settingRect.Left
-            if ($settingWidth -le 0) { $settingWidth = 620 }
-
-            $clickX = [int][Math]::Round($languageOptionX[$expectation.Index] * $settingWidth / 620.0)
-            $clickY = [int][Math]::Round($languageOptionY * $settingWidth / 620.0)
-            $position = [IntPtr](($clickY -shl 16) -bor ($clickX -band 0xFFFF))
-            [void][YeImageViewerTestNativeV1365]::SendMessage($languageSettings, 0x0201, [UIntPtr]1, $position)
-            [void][YeImageViewerTestNativeV1365]::SendMessage($languageSettings, 0x0202, [UIntPtr]0, $position)
+            Wait-HuabangSettingsReady $languageSettings
+            [void](Invoke-HuabangSettingsClick $languageSettings LegacyRadio 2 $expectation.Index)
             Start-Sleep -Milliseconds 400
 
             Close-LanguageSettings $languageSettings
             $languageSettings = Open-LanguageSettings
 
             $settingTitle = New-Object Text.StringBuilder 512
-            [void][YeImageViewerTestNativeV1365]::GetWindowText($languageSettings, $settingTitle, 512)
+            [void][HuabangImageViewerTestNativeV1365]::GetWindowText($languageSettings, $settingTitle, 512)
             $actual = $settingTitle.ToString()
             if ($actual -ne $expectation.Title) {
                 throw ("Language regression failed: after selecting $($expectation.Name) the " +
@@ -4026,7 +4027,7 @@ try {
     }
     finally {
         if ($languageSettings -ne [IntPtr]::Zero) {
-            [void][YeImageViewerTestNativeV1365]::SendMessage($languageSettings, 0x0010,
+            [void][HuabangImageViewerTestNativeV1365]::SendMessage($languageSettings, 0x0010,
                 [UIntPtr]::Zero, [IntPtr]::Zero)
             Start-Sleep -Milliseconds 400
         }
@@ -4035,8 +4036,7 @@ try {
     # ---- 主题：跟随系统 / 浅色 / 深色 ----
     # 主题是「界面主题」里唯一能在窗口外部验的部分：切过去之后程序会给主窗口设
     # DWMWA_USE_IMMERSIVE_DARK_MODE(20)，读回来就知道到底切没切。
-    # 行是「显示」卡片的第 2 行（下标 1）：y = 216 + 1*48 = 264，三个选项，x 同语言那一行。
-    $themeOptionY = 52 + 264 + 5 + 14
+    # 主题是旧「显示与交互」的第 2 行（下标 1），三个选项；位置由定位消息给出。
     $systemUsesLightTheme = 1
     try {
         $systemUsesLightTheme = (Get-ItemProperty -Path `
@@ -4057,23 +4057,15 @@ try {
     $themeSettings = Open-LanguageSettings
     try {
         foreach ($expectation in $themeExpectations) {
-            $settingRect = New-Object YeImageViewerTestNativeV1365+RECT
-            [void][YeImageViewerTestNativeV1365]::GetClientRect($themeSettings, [ref]$settingRect)
-            $settingWidth = $settingRect.Right - $settingRect.Left
-            if ($settingWidth -le 0) { $settingWidth = 620 }
-
-            $clickX = [int][Math]::Round($languageOptionX[$expectation.Index] * $settingWidth / 620.0)
-            $clickY = [int][Math]::Round($themeOptionY * $settingWidth / 620.0)
-            $position = [IntPtr](($clickY -shl 16) -bor ($clickX -band 0xFFFF))
-            [void][YeImageViewerTestNativeV1365]::SendMessage($themeSettings, 0x0201, [UIntPtr]1, $position)
-            [void][YeImageViewerTestNativeV1365]::SendMessage($themeSettings, 0x0202, [UIntPtr]0, $position)
+            Wait-HuabangSettingsReady $themeSettings
+            [void](Invoke-HuabangSettingsClick $themeSettings LegacyRadio 1 $expectation.Index)
 
             # 主题是异步落到主窗口上的（isNeedUpdateTheme 由绘制循环消费），轮询等它生效
             $themeDeadline = [DateTime]::UtcNow.AddSeconds(6)
             $actualDark = -1
             do {
                 Start-Sleep -Milliseconds 200
-                $actualDark = [YeImageViewerTestNativeV1365]::DarkModeFlag($languageWindow)
+                $actualDark = [HuabangImageViewerTestNativeV1365]::DarkModeFlag($languageWindow)
                 $normalized = if ($actualDark -gt 0) { 1 } else { $actualDark }
             } while ($normalized -ne $expectation.Dark -and [DateTime]::UtcNow -lt $themeDeadline)
 
@@ -4090,7 +4082,7 @@ try {
     }
     finally {
         if ($themeSettings -ne [IntPtr]::Zero) {
-            [void][YeImageViewerTestNativeV1365]::SendMessage($themeSettings, 0x0010,
+            [void][HuabangImageViewerTestNativeV1365]::SendMessage($themeSettings, 0x0010,
                 [UIntPtr]::Zero, [IntPtr]::Zero)
             Start-Sleep -Milliseconds 400
         }
@@ -4135,13 +4127,13 @@ $printFixtures = @(
 )
 
 function Dismiss-ProcessDialog([int]$ProcessId) {
-    $dialog = [YeImageViewerTestNativeV1365]::FindProcessWindow([uint32]$ProcessId, "#32770")
+    $dialog = [HuabangImageViewerTestNativeV1365]::FindProcessWindow([uint32]$ProcessId, "#32770")
     if ($dialog -eq [IntPtr]::Zero) {
         return $false
     }
     # WM_CLOSE。给 MessageBox 发 WM_COMMAND/IDOK 关不掉（实测提示框还在原地），
     # 只有一个确定按钮的提示框收到 WM_CLOSE 就当按了确定。
-    [void][YeImageViewerTestNativeV1365]::PostMessage($dialog, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)
+    [void][HuabangImageViewerTestNativeV1365]::PostMessage($dialog, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)
     return $true
 }
 
@@ -4168,7 +4160,7 @@ foreach ($printFixture in $printFixtures) {
 
         # 右键菜单的「打印」= ContextMenu::printImage。预览窗口建在另一个线程上，
         # 用 PostMessage 把命令丢进去就不管了，下面轮询等窗口出现。
-        [void][YeImageViewerTestNativeV1365]::PostMessage($printProcess.MainWindowHandle,
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($printProcess.MainWindowHandle,
             0x0111, [UIntPtr]1008, [IntPtr]::Zero)
 
         $printerWindow = [IntPtr]::Zero
@@ -4182,8 +4174,8 @@ foreach ($printFixture in $printFixtures) {
                 $sawOversizeWarning = $true
                 continue
             }
-            $printerWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-                [uint32]$printProcess.Id, "YeImageViewerPrinterWnd")
+            $printerWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+                [uint32]$printProcess.Id, "HuabangImageViewerPrinterWnd")
         } while ($printerWindow -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $printerDeadline)
 
         if ($printProcess.HasExited) {
@@ -4208,7 +4200,7 @@ foreach ($printFixture in $printFixtures) {
 
         # 预览窗口要真的在跑消息泵，而不只是有个句柄
         $printerResult = [UIntPtr]::Zero
-        $printerAnswered = [YeImageViewerTestNativeV1365]::SendMessageTimeout($printerWindow,
+        $printerAnswered = [HuabangImageViewerTestNativeV1365]::SendMessageTimeout($printerWindow,
             0x0000, [UIntPtr]::Zero, [IntPtr]::Zero, 0x0002, 5000, [ref]$printerResult)
         if ($printerAnswered -eq [IntPtr]::Zero) {
             throw ("Print regression failed: the print preview for ${printFixtureName} does not " +
@@ -4216,13 +4208,13 @@ foreach ($printFixture in $printFixtures) {
         }
 
         # Esc 关预览，主窗口要恢复可用
-        [void][YeImageViewerTestNativeV1365]::PostMessage($printerWindow, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
+        [void][HuabangImageViewerTestNativeV1365]::PostMessage($printerWindow, 0x0100, [UIntPtr]0x1B, [IntPtr]::Zero)
         $closeDeadline = [DateTime]::UtcNow.AddSeconds(8)
         do {
             Start-Sleep -Milliseconds 200
             $printProcess.Refresh()
-            $printerWindow = [YeImageViewerTestNativeV1365]::FindProcessWindow(
-                [uint32]$printProcess.Id, "YeImageViewerPrinterWnd")
+            $printerWindow = [HuabangImageViewerTestNativeV1365]::FindProcessWindow(
+                [uint32]$printProcess.Id, "HuabangImageViewerPrinterWnd")
         } while ($printerWindow -ne [IntPtr]::Zero -and -not $printProcess.HasExited -and
             [DateTime]::UtcNow -lt $closeDeadline)
 
@@ -4233,7 +4225,7 @@ foreach ($printFixture in $printFixtures) {
             throw ("Print regression failed: closing the print preview for ${printFixtureName} " +
                 "also closed the viewer.")
         }
-        if (-not [YeImageViewerTestNativeV1365]::IsWindowEnabled($printProcess.MainWindowHandle)) {
+        if (-not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($printProcess.MainWindowHandle)) {
             throw ("Print regression failed: the viewer stayed disabled after the print preview " +
                 "for ${printFixtureName} closed.")
         }
@@ -4290,14 +4282,14 @@ $extremeOpsSteps = @(
 )
 
 # 在临时目录里跑，不要直接用仓库里的 exe 和素材：旋转角度和每图缩放是持久化的
-# （存在 exe 旁边的 YeImageViewer.db 里），直接跑的话每次的起始状态都不一样——
+# （存在 exe 旁边的 huabang-imageviewer.db 里），直接跑的话每次的起始状态都不一样——
 # 实测连跑六轮，起始缩放分别是 17%/46%/9%，旋转分别是顺时针90°/180°/逆时针90°/无。
 # 结果不可重现的测试没法用来判断「是不是真的坏了」，而且它还会把旋转记录写进
 # 开发目录的配置，影响别的环节。
-$extremeOpsRoot = Join-Path ([IO.Path]::GetTempPath()) ("YeImageViewer-ExtremeOps-" + [Guid]::NewGuid().ToString("N"))
+$extremeOpsRoot = Join-Path ([IO.Path]::GetTempPath()) ("HuabangImageViewer-ExtremeOps-" + [Guid]::NewGuid().ToString("N"))
 try {
 [void](New-Item -ItemType Directory -Path $extremeOpsRoot)
-$extremeOpsViewer = Join-Path $extremeOpsRoot "YeImageViewer.exe"
+$extremeOpsViewer = Join-Path $extremeOpsRoot "huabang-imageviewer.exe"
 Copy-Item -LiteralPath $viewer -Destination $extremeOpsViewer
 $extremeOpsPictures = Join-Path $extremeOpsRoot "pics"
 [void](New-Item -ItemType Directory -Path $extremeOpsPictures)
@@ -4331,7 +4323,7 @@ foreach ($extremeOpsName in $extremeOpsFixtures) {
         $extremeOpsWindow = $extremeOpsProcess.MainWindowHandle
 
         foreach ($extremeOpsStep in $extremeOpsSteps) {
-            [void][YeImageViewerTestNativeV1365]::PostMessage($extremeOpsWindow,
+            [void][HuabangImageViewerTestNativeV1365]::PostMessage($extremeOpsWindow,
                 [uint32]$extremeOpsStep.Message, [UIntPtr][uint64]$extremeOpsStep.WParam,
                 [IntPtr]::Zero)
             Start-Sleep -Milliseconds 350
@@ -4345,7 +4337,7 @@ foreach ($extremeOpsName in $extremeOpsFixtures) {
             }
 
             $extremeOpsAnswer = [UIntPtr]::Zero
-            if ([YeImageViewerTestNativeV1365]::SendMessageTimeout($extremeOpsWindow, 0x0000,
+            if ([HuabangImageViewerTestNativeV1365]::SendMessageTimeout($extremeOpsWindow, 0x0000,
                     [UIntPtr]::Zero, [IntPtr]::Zero, 0x0002, 5000, [ref]$extremeOpsAnswer) -eq
                     [IntPtr]::Zero) {
                 throw ("Extreme-operation regression failed: ${extremeOpsName} stopped answering " +
@@ -4354,7 +4346,7 @@ foreach ($extremeOpsName in $extremeOpsFixtures) {
         }
 
         # 走完一整轮还得是能用的窗口，不能只是「进程还活着」
-        if (-not [YeImageViewerTestNativeV1365]::IsWindowEnabled($extremeOpsWindow)) {
+        if (-not [HuabangImageViewerTestNativeV1365]::IsWindowEnabled($extremeOpsWindow)) {
             throw ("Extreme-operation regression failed: ${extremeOpsName} left the window " +
                 "disabled after the whole round.")
         }
@@ -4389,17 +4381,17 @@ Write-Host ("PASS all $($extremeOpsSteps.Count) common operations survive on " +
 Write-Host "Checking the donation QR codes still scan at their on-screen size..."
 
 $donateQrSizeMatch = [regex]::Match(
-    (Get-Content -LiteralPath (Join-Path $repoRoot "YeImageViewer/include/SettingLayout.h") -Raw),
-    'ABOUT_DONATE_QR_SIZE\s*=\s*(\d+)')
+    (Get-Content -LiteralPath (Join-Path $repoRoot "HuabangImageViewer/include/SettingsPage.h") -Raw),
+    'DONATE_QR\s*=\s*(\d+)')
 if (-not $donateQrSizeMatch.Success) {
-    throw "Donation QR check failed: SettingLayout.h no longer declares ABOUT_DONATE_QR_SIZE."
+    throw "Donation QR check failed: SettingsPage.h no longer declares DONATE_QR."
 }
 $donateDisplaySize = [int]$donateQrSizeMatch.Groups[1].Value
 
 foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
-    $donatePath = Join-Path $repoRoot "YeImageViewer/file/$donateName"
+    $donatePath = Join-Path $repoRoot "HuabangImageViewer/file/$donateName"
     if (-not (Test-Path -LiteralPath $donatePath)) {
-        throw "Donation QR check failed: $donateName is missing from YeImageViewer/file."
+        throw "Donation QR check failed: $donateName is missing from HuabangImageViewer/file."
     }
 
     $donateBitmap = New-Object System.Drawing.Bitmap $donatePath
@@ -4514,7 +4506,7 @@ foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
             throw ("Donation QR check failed: $donateName has $donateModuleCount modules, so at " +
                 "$donateDisplaySize logical pixels each module is only " +
                 ("{0:N1}" -f $donateOnScreen) + " pixels wide - the edges blur into grey and " +
-                "scanners stop reading it. Either enlarge ABOUT_DONATE_QR_SIZE or use a " +
+                "scanners stop reading it. Either enlarge SettingsPage::DONATE_QR or use a" +
                 "lower-density code.")
         }
 
@@ -4547,6 +4539,7 @@ foreach ($donateName in @("donate-alipay.png", "donate-wechat.png")) {
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -SettingsAuditOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -ShortcutAuditOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -TooltipOnly
+& (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -InvertOnly
 & (Join-Path $repoRoot 'scripts/test-viewing-regressions.ps1') -Viewer $viewer -PsdDockOnly
 & (Join-Path $repoRoot 'scripts/test-release-archive.ps1') -Viewer $viewer
 & (Join-Path $repoRoot 'scripts/test-image-tools.ps1') -Viewer $viewer

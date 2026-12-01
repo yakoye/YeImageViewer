@@ -1,10 +1,10 @@
-param([string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/YeImageViewer.exe'))
+param([string]$Viewer=(Join-Path $PSScriptRoot '../x64/Release/huabang-imageviewer.exe'))
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../test/compatibility')).Path
-$output=Join-Path ([IO.Path]::GetTempPath()) ('YeViewer-Compatibility-'+[Guid]::NewGuid().ToString('N'))
+$output=Join-Path ([IO.Path]::GetTempPath()) ('HuabangViewer-Compatibility-'+[Guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $output)
-$isolated=Join-Path $output 'YeImageViewer.exe'
+$isolated=Join-Path $output 'huabang-imageviewer.exe'
 Copy-Item -LiteralPath $Viewer -Destination $isolated
 $count=0
 foreach($file in Get-ChildItem -LiteralPath $root -File -Recurse | Where-Object Extension -In '.psd','.psb') {

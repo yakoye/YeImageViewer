@@ -23,9 +23,9 @@
     链接 x265-static.lib，所以直接拿旧的 static_lib 包是链接不过去的——必须跑一次本脚本。
 
     解码依赖不重复构建，直接用仓库里现成的：
-        dav1d.lib     YeImageViewer/libavif/dav1d.lib    AV1 解码
-        libde265.lib  YeImageViewer/lib/libde265.lib     HEVC 解码
-        yuv.lib       YeImageViewer/lib/yuv.lib          色彩空间转换
+        dav1d.lib     HuabangImageViewer/libavif/dav1d.lib    AV1 解码
+        libde265.lib  HuabangImageViewer/lib/libde265.lib     HEVC 解码
+        yuv.lib       HuabangImageViewer/lib/yuv.lib          色彩空间转换
 
 .EXAMPLE
     .\build-thirdparty-slim.ps1                  # 下载源码、构建两个库，产物留在工作目录
@@ -33,7 +33,7 @@
     .\build-thirdparty-slim.ps1 -SkipHeif        # 只重建 libavif（libheif 编译较慢）
 #>
 param(
-    [string]$WorkDir = (Join-Path $env:TEMP "yeimageviewer-slim-libs"),
+    [string]$WorkDir = (Join-Path $env:TEMP "huabang-imageviewer-slim-libs"),
     [switch]$SkipAvif,
     [switch]$SkipHeif,
     [switch]$Install                  # 把产物复制进仓库，原件备份到 lib-backup/
@@ -42,7 +42,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$libRoot = Join-Path $repoRoot "YeImageViewer"     # 静态库与头文件所在的工程目录
+$libRoot = Join-Path $repoRoot "HuabangImageViewer"     # 静态库与头文件所在的工程目录
 
 # 源码包。版本要与上游 static_lib 包一致，换版本前先确认解码行为没变。
 $packages = @(

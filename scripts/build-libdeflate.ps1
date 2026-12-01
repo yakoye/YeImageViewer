@@ -20,14 +20,14 @@
     .\build-libdeflate.ps1 -Install        # 构建完成后把库和头文件装进仓库
 #>
 param(
-    [string]$WorkDir = (Join-Path $env:TEMP "yeimageviewer-libdeflate"),
+    [string]$WorkDir = (Join-Path $env:TEMP "huabang-imageviewer-libdeflate"),
     [switch]$Install
 )
 
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$libRoot = Join-Path $repoRoot "YeImageViewer"
+$libRoot = Join-Path $repoRoot "HuabangImageViewer"
 $version = "1.24"
 $archiveUrl = "https://github.com/ebiggers/libdeflate/archive/refs/tags/v$version.tar.gz"
 $archiveSha256 = "AD8D3723D0065C4723AB738BE9723F2FF1CB0F1571E8BFCF0301FF9661F475E8"
@@ -113,4 +113,4 @@ Write-Host "已装入 $(Join-Path $libRoot "include\libdeflate.h")"
 Write-Host ""
 Write-Host "重新构建主程序后跑 PNG 快路径自检：" -ForegroundColor Green
 Write-Host "  ./buildRelease.ps1"
-Write-Host "  ./x64/Release/YeImageViewer.exe --png-decode-selftest <含 PNG 的目录> result.txt"
+Write-Host "  ./x64/Release/huabang-imageviewer.exe --png-decode-selftest <含 PNG 的目录> result.txt"

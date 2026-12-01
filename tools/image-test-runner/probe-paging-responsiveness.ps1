@@ -14,7 +14,7 @@
 #   ./probe-paging-responsiveness.ps1 -Folder D:\some\big\images -Pages 20
 
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot "..\..\x64\Release\YeImageViewer.exe"),
+    [string]$Exe = (Join-Path $PSScriptRoot "..\..\x64\Release\huabang-imageviewer.exe"),
     # 留空则在临时目录生成一批解码较慢的图（需要 ImageMagick）
     [string]$Folder = "",
     [int]$Pages = 14,
@@ -74,7 +74,7 @@ if (-not (Test-Path -LiteralPath $Exe)) {
 
 # ── 准备素材 ──────────────────────────────────────────────────────────────
 if (-not $Folder) {
-    $Folder = Join-Path $env:TEMP "YeImageViewer-paging-fixture"
+    $Folder = Join-Path $env:TEMP "HuabangImageViewer-paging-fixture"
     New-Item -ItemType Directory -Force -Path $Folder | Out-Null
     if (-not (Get-Command magick -ErrorAction SilentlyContinue)) {
         Write-Output "SKIPPED 未提供 -Folder，且未安装 ImageMagick，无法生成测试素材"

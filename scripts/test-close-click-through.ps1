@@ -3,8 +3,8 @@
 # 判定：看图器关掉了，受害窗口一次按下/松开都没收到、没被关掉。
 # 同一流程可以对 Picasa 看图器跑（-Target Picasa），用来对照。
 param(
-    [ValidateSet('YeImageViewer','Picasa')][string]$Target = 'YeImageViewer',
-    [string]$Viewer = (Join-Path $PSScriptRoot '../x64/Release/YeImageViewer.exe'),
+    [ValidateSet('HuabangImageViewer','Picasa')][string]$Target = 'HuabangImageViewer',
+    [string]$Viewer = (Join-Path $PSScriptRoot '../x64/Release/huabang-imageviewer.exe'),
     [string]$Image = (Join-Path $PSScriptRoot '../test/format corpus/files/common.png'),
     [string[]]$Scenarios = @('single','double','shaky','slowSecond')
 )
@@ -39,8 +39,8 @@ $results = [Collections.Generic.List[object]]::new()
 $failures = 0
 
 foreach ($scenario in $Scenarios) {
-    Wait-YeViewerDesktopTestSlot
-    $victimLog = Join-Path ([IO.Path]::GetTempPath()) ('ye-victim-' + [guid]::NewGuid().ToString('N') + '.log')
+    Wait-HuabangViewerDesktopTestSlot
+    $victimLog = Join-Path ([IO.Path]::GetTempPath()) ('huabang-victim-' + [guid]::NewGuid().ToString('N') + '.log')
     $victim = Start-Process pwsh -ArgumentList @('-NoProfile','-File',(Join-Path $PSScriptRoot 'close-victim-window.ps1'),'-Log',$victimLog) -PassThru -WindowStyle Hidden
     $deadline = (Get-Date).AddSeconds(15)
     while (-not ((Test-Path $victimLog) -and (Select-String -Path $victimLog -Pattern 'READY' -Quiet)) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 }

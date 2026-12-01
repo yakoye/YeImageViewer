@@ -1,4 +1,4 @@
-# 重新生成 README 用的界面预览图（仓库根的 preview.png）。
+# 重新生成 README 用的界面预览图（仓库根的 preview.jpg）。
 #
 # 界面改了就跑一次，别手工截图——手工截的尺寸、背景、窗口位置每次都不一样，
 # 而且很容易把桌面上别的窗口截进去（这事发生过）。
@@ -12,20 +12,34 @@ param(
     # 样图落脚的目录。预览图的信息面板里会把这个路径显示出来，所以挑一个像样的
     # ——临时目录那种一长串 GUID 摆在 README 的头图上不好看。
     [string]$PhotoDir = "D:\Photos",
-    [string]$Output
+    [string]$Output,
+    # 换一张样图（维护者 2026-12-01：README 头图换成维护者自己拍的彩色风景，docs/brand/preview-sample.jpg）。
+    # 不给就用原来的 CC0 RAW 样本。标题里要等到的真实尺寸从文件本身读。
+    [string]$SampleSource = "",
+    [string]$SampleName = "",
+    # jpg：照片截图存 PNG 动辄几 MB，README 头图谁打开仓库都要下一次
+    [ValidateSet("png", "jpg")][string]$Format = "png",
+    [int]$JpegQuality = 88
 )
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$viewer = Join-Path $repoRoot "x64\Release\YeImageViewer.exe"
-$sampleSource = Join-Path $repoRoot "test\corpus\_local\03-raw\Nikon - COOLPIX P1000 - 12bit 12bit uncompressed (4_3).NRW"
-$sample = Join-Path $PhotoDir "sunset.nrw"
-if (-not $Output) { $Output = Join-Path $repoRoot "preview.png" }
+$viewer = Join-Path $repoRoot "x64\Release\huabang-imageviewer.exe"
+$sampleSource = if ($SampleSource) { (Resolve-Path -LiteralPath $SampleSource).Path } else {
+    Join-Path $repoRoot "test\corpus\_local\03-raw\Nikon - COOLPIX P1000 - 12bit 12bit uncompressed (4_3).NRW" }
+if (-not $SampleName) { $SampleName = if ($SampleSource) { [IO.Path]::GetFileName($sampleSource) } else { "sunset.nrw" } }
+$sample = Join-Path $PhotoDir $SampleName
+if (-not $Output) { $Output = Join-Path $repoRoot ("preview." + $Format) }
 
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
+$expectedSize = "4624x3470"
+if ($SampleSource) {
+    $probeImage = [System.Drawing.Image]::FromFile($sampleSource)
+    try { $expectedSize = "$($probeImage.Width)x$($probeImage.Height)" } finally { $probeImage.Dispose() }
+}
 Add-Type -Namespace PreviewShot -Name N -MemberDefinition @'
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     public static extern bool SetWindowPos(System.IntPtr hWnd, System.IntPtr after, int x, int y, int cx, int cy, uint flags);
@@ -108,9 +122,9 @@ $backdrop.Show()
 1..20 | ForEach-Object { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 25 }
 
 $temporaryBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-$previewRoot = Join-Path $temporaryBase ('YeViewer-Preview-' + [Guid]::NewGuid().ToString('N'))
+$previewRoot = Join-Path $temporaryBase ('HuabangViewer-Preview-' + [Guid]::NewGuid().ToString('N'))
 [void](New-Item -ItemType Directory -Path $previewRoot)
-$previewViewer = Join-Path $previewRoot 'YeImageViewer.exe'
+$previewViewer = Join-Path $previewRoot 'huabang-imageviewer.exe'
 Copy-Item -LiteralPath $viewer -Destination $previewViewer
 $process = Start-Process -FilePath $previewViewer -ArgumentList ('"' + $sample + '"') -PassThru
 try {
@@ -126,8 +140,8 @@ try {
     do {
         Start-Sleep -Milliseconds 400
         [void][PreviewShot.N]::GetWindowTextW($window, $titleBuffer, $titleBuffer.Capacity)
-    } while ($titleBuffer.ToString() -notmatch "4624x3470" -and [DateTime]::UtcNow -lt $deadline)
-    if ($titleBuffer.ToString() -notmatch "4624x3470") {
+    } while ($titleBuffer.ToString() -notmatch $expectedSize -and [DateTime]::UtcNow -lt $deadline)
+    if ($titleBuffer.ToString() -notmatch $expectedSize) {
         throw "等不到真图解码完成，标题还是：$($titleBuffer.ToString())"
     }
     Write-Host "标题：$($titleBuffer.ToString())"
@@ -191,7 +205,15 @@ try {
         $opaque = $bitmap.Clone(
             (New-Object System.Drawing.Rectangle 0, 0, $width, $height),
             [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
-        try { $opaque.Save($Output, [System.Drawing.Imaging.ImageFormat]::Png) }
+        try {
+            if ($Format -eq "jpg") {
+                $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+                $encoderParams = New-Object System.Drawing.Imaging.EncoderParameters 1
+                $encoderParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), ([long]$JpegQuality)
+                $opaque.Save($Output, $codec, $encoderParams)
+            }
+            else { $opaque.Save($Output, [System.Drawing.Imaging.ImageFormat]::Png) }
+        }
         finally { $opaque.Dispose() }
     }
     finally { $bitmap.Dispose() }
@@ -209,7 +231,7 @@ finally {
     [void][PreviewShot.N]::SetThreadDpiAwarenessContext($oldDpiContext)
     $resolvedPreviewRoot = [IO.Path]::GetFullPath($previewRoot)
     if ($resolvedPreviewRoot.StartsWith($temporaryBase,[StringComparison]::OrdinalIgnoreCase) -and
-        (Split-Path -Leaf $resolvedPreviewRoot).StartsWith('YeViewer-Preview-')) {
+        (Split-Path -Leaf $resolvedPreviewRoot).StartsWith('HuabangViewer-Preview-')) {
         Remove-Item -LiteralPath $resolvedPreviewRoot -Recurse -Force
     }
 }

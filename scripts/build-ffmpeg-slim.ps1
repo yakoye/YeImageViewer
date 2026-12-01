@@ -29,7 +29,7 @@
     .\build-ffmpeg-slim.ps1 -Install        # 构建完成后替换仓库里的库（原件自动备份）
 #>
 param(
-    [string]$WorkDir = (Join-Path $env:TEMP "yeimageviewer-slim-ffmpeg"),
+    [string]$WorkDir = (Join-Path $env:TEMP "huabang-imageviewer-slim-ffmpeg"),
     [string]$Msys2Root = "C:\msys64",
     [switch]$Install
 )
@@ -37,7 +37,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$libRoot = Join-Path $repoRoot "YeImageViewer"
+$libRoot = Join-Path $repoRoot "HuabangImageViewer"
 $version = "7.1.1"     # 与仓库里的头文件一致：avcodec 61.19.101
 $archiveUrl = "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz"
 $archiveSha256 = "733984395E0DBBE5C046ABDA2DC49A5544E7E0E1E2366BBA849222AE9E3A03B1"

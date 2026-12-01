@@ -1,6 +1,6 @@
 ﻿param(
-    [string]$Tests = (Join-Path $PSScriptRoot '../x64/Release/YeImageViewerTests.exe'),
-    [string]$Provider = (Join-Path $PSScriptRoot '../x64/Release/YeThumbnailProvider.dll')
+    [string]$Tests = (Join-Path $PSScriptRoot '../x64/Release/HuabangImageViewerTests.exe'),
+    [string]$Provider = (Join-Path $PSScriptRoot '../x64/Release/HuabangThumbnailProvider.dll')
 )
 $ErrorActionPreference = 'Stop'
 $fixtures = Join-Path $PSScriptRoot '../test/thumbnail-scaling'

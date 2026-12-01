@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 反向验证 check-source-invariants.ps1：逐条制造它该抓的错误，确认它真会报错。
 
@@ -62,7 +62,7 @@ $cases = @(
     },
     @{
         Name = "停止预读线程时漏掉等待谓词的互斥保护"
-        File = "YeImageViewer\include\LRU.h"
+        File = "HuabangImageViewer\include\LRU.h"
         Old = '            std::lock_guard<std::mutex> stop_lock(preload_mutex);'
         New = '            // stop_lock accidentally removed'
         Expect = "LRU shutdown invariant failed"
@@ -76,56 +76,56 @@ $cases = @(
     },
     @{
         Name = "默认关联一个解不了的格式"
-        File = "YeImageViewer\include\jarkUtils.h"
-        Old = '"apng,avif,bmp,gif'
-        New = '"abc,apng,avif,bmp,gif'
+        File = "HuabangImageViewer\include\jarkUtils.h"
+        Old = '"apng,avif,avifs,blp'
+        New = '"abc,apng,avif,avifs,blp'
         Expect = "Format list regression failed"
     },
     @{
         Name = "繁體那一列照抄英文"
-        File = "YeImageViewer\src\stringRes.cpp"
+        File = "HuabangImageViewer\src\stringRes.cpp"
         Old = '{"分辨率", "Resolution", "解析度"}'
         New = '{"分辨率", "Resolution", "Resolution"}'
         Expect = "fills the 繁體中文 column with the English text"
     },
     @{
         Name = "在字符串表中间插一条，打乱所有硬编码索引"
-        File = "YeImageViewer\src\stringRes.cpp"
+        File = "HuabangImageViewer\src\stringRes.cpp"
         Old = '    {"NULL", "NULL", "NULL"},' + $lf
         New = '    {"NULL", "NULL", "NULL"},' + $lf + '    {"插队", "Intruder", "插隊"},' + $lf
         Expect = "an entry was inserted or removed mid-table"
     },
     @{
         Name = "漏填一列，界面上会显示空白"
-        File = "YeImageViewer\src\stringRes.cpp"
+        File = "HuabangImageViewer\src\stringRes.cpp"
         Old = '{"主题", "Theme", "主題"}'
         New = '{"主题", "Theme", ""}'
         Expect = "leaves column 2 empty"
     },
     @{
         Name = "把「界面是不是中文」写成 UI_LANG == 0"
-        File = "YeImageViewer\include\jarkUtils.h"
+        File = "HuabangImageViewer\include\jarkUtils.h"
         Old = "    return UiLanguage::isChinese(GlobalVar::settingParameter.UI_LANG);"
         New = "    return GlobalVar::settingParameter.UI_LANG == 0;"
         Expect = "Language regression failed"
     },
     @{
         Name = "派生类析构不再先停预读线程"
-        File = "YeImageViewer\include\ImageDatabase.h"
+        File = "HuabangImageViewer\include\ImageDatabase.h"
         Old = "        stopPreloadWorker();" + $lf
         New = ""
         Expect = "does not call stopPreloadWorker"
     },
     @{
         Name = "又靠左上角像素颜色认内置提示图"
-        File = "YeImageViewer\src\main.cpp"
+        File = "HuabangImageViewer\src\main.cpp"
         Old = "        if (imgDB.isErrorTipsFrame(srcImg)) {"
         New = "        if (*((uint32_t*)srcImg.ptr()) == lightTheme.BG) {"
         Expect = "must be identified by ImageDatabase::isErrorTipsFrame"
     },
     @{
         Name = "PSD 又绕过共享解码器走宽松 stb"
-        File = "YeImageViewer\src\ImageDatabase.cpp"
+        File = "HuabangImageViewer\src\ImageDatabase.cpp"
         Old = "        img = loadPSD(path, fileBuf, &decodedIcc);"
         New = "        img = loadSTB(path, fileBuf);" + $lf +
             "        img = loadPSD(path, fileBuf, &decodedIcc);"
@@ -133,45 +133,68 @@ $cases = @(
     },
     @{
         Name = "发版只改了 .rc，关于页的版本号还停在上一版"
-        File = "YeImageViewer\src\main.cpp"
-        Old = 'appVersion = L"v1.39.1"'
+        File = "HuabangImageViewer\src\main.cpp"
+        Old = 'appVersion = L"v1.41.0"'
         New = 'appVersion = L"v1.37.5"'
         Expect = "the About page shows v1.37.5 while the version resource says"
     },
     @{
         Name = '恢复边框又额外放大了图片'
-        File = 'YeImageViewer\src\main.cpp'
+        File = 'HuabangImageViewer\src\main.cpp'
         Old = 'PresentationLayout::PreserveDisplayedScale scaleTransition(curPar,restoringFrameWithoutZoom);'
         New = '/* removed scale preservation */'
         Expect = '恢复边框必须保留当前显示倍率'
     },
     @{
         Name = "FileVersion 和 ProductVersion 对不上"
-        File = "YeImageViewer\YeImageViewer.rc"
-        Old = 'VALUE "FileVersion", "1.39.1.0"'
-        New = 'VALUE "FileVersion", "1.40.0.0"'
-        Expect = "disagree in YeImageViewer.rc"
+        File = "HuabangImageViewer\HuabangImageViewer.rc"
+        Old = 'VALUE "FileVersion", "1.41.0.0"'
+        # 故意用一个永远不会成为真实版本的值：这里曾写 1.41.0.0，发 1.41.0 时破坏值等于原值，这条检查就悄悄失效了。
+        New = 'VALUE "FileVersion", "9.99.99.0"'
+        Expect = "disagree in HuabangImageViewer.rc"
     },
     @{
         Name = "README 的版本号没跟着发版一起改"
         File = "README.md"
-        Old = "当前版本：**v1.39.1**"
+        Old = "当前版本：**v1.41.0**"
         New = "当前版本：**v1.37.2-rc1**"
         Expect = "README.md says v1.37.2-rc1 while the program is"
     },
     @{
         Name = "测试文档里那份版本号没跟着发版一起改"
         File = "test\README.md"
-        Old = 'EXE 版本为 `1.39.1.0`（ProductVersion `1.39.1`）'
+        Old = 'EXE 版本为 `1.41.0.0`（ProductVersion `1.41.0`）'
         New = 'EXE 版本为 `1.37.5.0`（ProductVersion `1.37.5`）'
         Expect = "test/README.md says 1.37.5.0 / 1.37.5 while the program is"
     },
     @{
         Name = "候选版本后缀与关于页不一致"
-        File = "YeImageViewer\YeImageViewer.rc"
-        Old = 'VALUE "ProductVersion", "1.39.1"'
-        New = 'VALUE "ProductVersion", "1.39.1-rc999"'
-        Expect = "the About page shows v1.39.1 while the version resource says 1.39.1-rc999"
+        File = "HuabangImageViewer\HuabangImageViewer.rc"
+        Old = 'VALUE "ProductVersion", "1.41.0"'
+        New = 'VALUE "ProductVersion", "1.41.0-rc999"'
+        Expect = "the About page shows v1.41.0 while the version resource says 1.41.0-rc999"
+    },
+    @{
+        Name = "右键菜单写死一行中文"
+        File = "HuabangImageViewer\src\D3D11App.cpp"
+        Old = "    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::printImage, getUIStringW(31));"
+        New = "    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::printImage, L`"打印`");"
+        Expect = "menu label(s) are raw"
+    },
+    @{
+        Name = "右键菜单顶层又堆满"
+        File = "HuabangImageViewer\src\D3D11App.cpp"
+        Old = "    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::exitSoftware, getUIStringW(34));"
+        New = ((1..8 | ForEach-Object { "    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::exitSoftware, getUIStringW(34));" + $lf }) -join '') +
+            "    AppendMenuW(hMenu, MF_STRING, (UINT_PTR)ContextMenu::exitSoftware, getUIStringW(34));"
+        Expect = "top-level items (limit"
+    },
+    @{
+        Name = "改名时把设置文件头也换了"
+        File = "HuabangImageViewer\include\jarkUtils.h"
+        Old = 'settingHeader{ "YeImageViewerSetting" }'
+        New = 'settingHeader{ "HuabangImageViewerSetting" }'
+        Expect = "Legacy format invariant failed"
     }
 )
 

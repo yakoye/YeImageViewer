@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$Viewer = (Join-Path $PSScriptRoot '../x64/Release/YeImageViewer.exe'),
+    [string]$Viewer = (Join-Path $PSScriptRoot '../x64/Release/huabang-imageviewer.exe'),
     [string]$Animation = (Join-Path $PSScriptRoot '../test/format corpus/files/animated.gif'),
     [switch]$KeepEvidence,
     [switch]$FeedbackWindowOnly,
@@ -20,6 +20,7 @@
     [switch]$ReaderPanOnly,
     [switch]$ShortcutAuditOnly,
     [switch]$TooltipOnly,
+    [switch]$InvertOnly,
     [switch]$RapidPanOnly,
     [switch]$InertiaOnly,
     [switch]$InertiaAxesOnly,
@@ -29,6 +30,8 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'Wait-DesktopTestSlot.ps1')
+# 设置窗口控件不写死坐标：Get-HuabangSettingsPoint / Invoke-HuabangSettingsClick / Wait-HuabangSettingsReady。
+. (Join-Path $PSScriptRoot 'SettingsLocate.ps1')
 Add-Type -AssemblyName System.Drawing
 if (-not ('ViewingRegressionNative' -as [type])) {
     Add-Type @'
@@ -115,12 +118,12 @@ public static class ViewingRegressionNative {
 }
 
 $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-$testRoot = Join-Path $tempBase ('YeViewer-Viewing-' + [Guid]::NewGuid().ToString('N'))
+$testRoot = Join-Path $tempBase ('HuabangViewer-Viewing-' + [Guid]::NewGuid().ToString('N'))
 $statePath = Join-Path $testRoot 'state.txt'
-$oldProbe = $env:YEIMAGEVIEWER_INTERACTION_PROBE
-$oldMonitor = $env:YEIMAGEVIEWER_TEST_PRIMARY_MONITOR
-$oldRegistrySandbox = $env:YEIMAGEVIEWER_TEST_REGISTRY_SANDBOX
-$registrySandbox = 'Software\YeImageViewerTests\Native-' + [Guid]::NewGuid().ToString('N')
+$oldProbe = $env:HUABANG_IMAGEVIEWER_INTERACTION_PROBE
+$oldMonitor = $env:HUABANG_IMAGEVIEWER_TEST_PRIMARY_MONITOR
+$oldRegistrySandbox = $env:HUABANG_IMAGEVIEWER_TEST_REGISTRY_SANDBOX
+$registrySandbox = 'Software\HuabangImageViewerTests\Native-' + [Guid]::NewGuid().ToString('N')
 $oldDpi = [ViewingRegressionNative]::SetThreadDpiAwarenessContext([IntPtr](-4))
 $oldCursor = New-Object ViewingRegressionNative+POINT
 [void][ViewingRegressionNative]::GetCursorPos([ref]$oldCursor)
@@ -163,7 +166,7 @@ function Wait-State([scriptblock]$Condition,[string]$Message) {
     throw ($Message + '，最后状态：' + ($script:lastState | ConvertTo-Json -Compress) + '，读取错误：' + $script:lastReadError)
 }
 function Start-Viewer([string]$Image) {
-    Wait-YeViewerDesktopTestSlot
+    Wait-HuabangViewerDesktopTestSlot
     if (Test-Path -LiteralPath $statePath) { Remove-Item -LiteralPath $statePath -Force }
     $script:lastState = @{}
     $script:process = Start-Process -FilePath $testViewer -ArgumentList ('"' + $Image + '"') -PassThru
@@ -206,21 +209,15 @@ function Set-Option([int]$Row,[int]$Option,[int]$Slot,[string]$Field='') {
     Message $window 0x0100 0x70
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
-        $settings = [ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd')
+        $settings = [ViewingRegressionNative]::Find($process.Id,'HuabangImageViewerSettingWnd')
         if ($settings -ne [IntPtr]::Zero) { break }
         Start-Sleep -Milliseconds 50
     } while ([DateTime]::UtcNow -lt $deadline)
-    if ($settings -eq [IntPtr]::Zero) { $st=Read-State; throw ("设置窗口未打开。进程窗口："+[ViewingRegressionNative]::ListWindows([uint32]$process.Id)+"；设置路径 请求=$($st.settingRequests) 新开=$($st.settingLaunches) 激活旧窗=$($st.settingActivations) 线程=$($st.settingThreads) 运行中=$($st.settingWorking) 有窗口=$($st.settingHwnd)") }
-    $counts = @(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,3,20,2,2,2,3)
-    $naturalY = 52 + 216 + $Row*48 + 19
-    $steps = [Math]::Max(0,[int][Math]::Ceiling(($naturalY-500)/72.0))
-    for ($step=0; $step -lt $steps; $step++) { Message $settings 0x020A 4287102976 }
-    $scale = [ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    $cell = [Math]::Floor(406/$counts[$Row])
-    $x = [int][Math]::Round((176 + $cell*($Option+0.5))*$scale)
-    if($Row -eq 25) {$x=[int][Math]::Round((188 + [Math]::Round(315*$Option/19))*$scale)}
-    $y = [int][Math]::Round(($naturalY-$steps*72)*$scale)
-    Click $settings $x $y
+    if ($settings -eq [IntPtr]::Zero) { $st=Read-State; throw ("设置窗口未打开。进程窗口："+[ViewingRegressionNative]::ListWindows([uint32]$process.Id)+"；设置路径 请求=$($st.settingRequests) 新开=$($st.settingLaunches) 激活旧窗=$($st.settingActivations) 线程=$($st.settingThreads) 运行中=$($st.settingWorking) 有窗口=$($st.settingHwnd) 建窗失败=$($st.settingCreateFailures)/错误码$($st.settingCreateError) 上个窗口存活=$($st.settingLastLifetimeMs)ms 关闭原因=$($st.settingCloseReason)") }
+    # 旧「显示与交互」第 $Row 行的第 $Option 项：设置窗口按定位消息滚到可见并报出坐标。
+    # 第 25 行是 20 档滑块（选项 = 档位）；原来的两项「关/开」行现在是开关，已是目标值时不点。
+    Wait-HuabangSettingsReady $settings
+    [void](Invoke-HuabangSettingsClick $settings LegacyRadio $Row $Option)
     Message $settings 0x0010
     # 窗口销毁先于设置线程释放 isWorking。程序现在会等旧线程收尾再开（Test-SettingsReopen 专测），这里留一点间隔只为让设置先落盘再读状态。
     Start-Sleep -Milliseconds 200
@@ -231,6 +228,7 @@ function Set-Option([int]$Row,[int]$Option,[int]$Slot,[string]$Field='') {
 }
 function Command([uint32]$Id) { Message $window 0x0111 $Id }
 function Test-ViewPolicy {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     function Key([int]$Code) { Message $window 0x0100 $Code; Message $window 0x0101 $Code; Start-Sleep -Milliseconds 250 }
     function Double-Image {
         $v=Read-State
@@ -364,6 +362,7 @@ function Test-KeyboardSmooth {
 
 # GitHub #4 / #5：核对实际窗口与图像位置，不能仅凭设置槽位已持久化判定通过。
 function Test-FeedbackWindow {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $failures = [Collections.Generic.List[string]]::new()
     function Check-Feedback([bool]$Okay, [string]$Label) {
         if ($Okay) { Assert-True $true $Label }
@@ -384,9 +383,9 @@ function Test-FeedbackWindow {
         ("普通窗口记住上次大小：实际外框 $($before.Right-$before.Left)×$($before.Bottom-$before.Top) → $($after.Right-$after.Left)×$($after.Bottom-$after.Top)")
 
     # 论坛 122 楼：在全屏或沉浸显示里直接关闭，不能把撑满显示器的矩形记成普通窗口。
-    # 读 exe 旁 YeImageViewer.db 前 4096 字节里的 rect（header[32] 之后的四个 int32）。
+    # 读 exe 旁 huabang-imageviewer.db 前 4096 字节里的 rect（header[32] 之后的四个 int32）。
     function Saved-NormalSize {
-        $bytes=[IO.File]::ReadAllBytes((Join-Path (Split-Path $testViewer) 'YeImageViewer.db'))
+        $bytes=[IO.File]::ReadAllBytes((Join-Path (Split-Path $testViewer) 'huabang-imageviewer.db'))
         $l=[BitConverter]::ToInt32($bytes,32);$t=[BitConverter]::ToInt32($bytes,36)
         $r=[BitConverter]::ToInt32($bytes,40);$b=[BitConverter]::ToInt32($bytes,44)
         return @(($r-$l),($b-$t))
@@ -421,7 +420,7 @@ function Test-FeedbackWindow {
     Message $window 0x0100 0x70
     $deadline=[DateTime]::UtcNow.AddSeconds(5)
     do {
-        $settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd')
+        $settings=[ViewingRegressionNative]::Find($process.Id,'HuabangImageViewerSettingWnd')
         if($settings -ne [IntPtr]::Zero){break}
         Start-Sleep -Milliseconds 50
     } while([DateTime]::UtcNow -lt $deadline)
@@ -500,6 +499,7 @@ function Invoke-ReaderShortcut {
     } finally {[ViewingRegressionNative]::keybd_event(0x11,0,2,[UIntPtr]::Zero)}
 }
 function Test-FeedbackInput {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Read-State
     Assert-True ($s.wheel3 -eq '3' -and $s.readerWheel3 -eq '3') '两套Alt默认切图，旧滚轮映射不变'
     $before=$s.image;Invoke-AltWheel -120
@@ -514,23 +514,25 @@ function Test-FeedbackInput {
     Click $window ([int]$s.readerButtonX) ([int]$s.readerButtonY)
     $s=Wait-State {param($v) $v.reader -eq '0'} '浮动按钮未退出阅读'
     Assert-True ($s.image -eq $image) '退出阅读保持当前图'
-    $point=New-Object ViewingRegressionNative+POINT
-    $point.X=[int]$s.readerButtonX;$point.Y=[int]$s.readerButtonY
-    [void][ViewingRegressionNative]::ClientToScreen($window,[ref]$point)
-    [void][ViewingRegressionNative]::SetCursorPos($point.X,$point.Y)
-    $s=Wait-State {param($v) $v.readerButtonVisible -eq '1' -and $v.readerButtonHovered -eq '1'} '普通窗口未显示阅读按钮悬停'
-    Save-ClientEvidence $window 'reading-entry-hover'
+    # 1.40.0 起普通看图的工具栏上不再有「连续阅读」按钮（维护者要求，不美观）；
+    # 进入阅读走右键菜单、快捷键或设置。原位置点一下不应进入阅读。
+    Assert-True ($s.readerButtonVisible -eq '0') '普通窗口不显示连续阅读按钮'
     Click $window ([int]$s.readerButtonX) ([int]$s.readerButtonY)
-    $s=Wait-State {param($v) $v.reader -eq '1' -and $v.readerWaiting -eq '0'} '浮动按钮未进入阅读'
-    Assert-True ($s.image -eq $image) '按钮进入与快捷键采用同一规则'
+    Start-Sleep -Milliseconds 300
+    $s=Read-State
+    Assert-True ($s.reader -eq '0') '原按钮位置点击不再进入阅读'
+    Invoke-ReaderShortcut
+    $s=Wait-State {param($v) $v.reader -eq '1' -and $v.readerWaiting -eq '0'} '快捷键未再次进入阅读'
+    Assert-True ($s.image -eq $image -and $s.readerButtonVisible -eq '1') '再次进入保持当前图，退出按钮可见'
     Save-ClientEvidence $window 'reading-entry-active'
     Invoke-ReaderShortcut
     $s=Wait-State {param($v) $v.reader -eq '0'} 'Ctrl R未退出连续阅读'
     # 两套Alt改绑分别持久化，改绑后实际缩放，普通滚轮三种旧映射不变。
     foreach($reading in @(0,1)) {
-        $settings=Open-ShortcutSettings;$scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-        Click $settings ([int]((371+142*$reading)*$scale)) ([int](104*$scale))
-        Click $settings ([int](436*$scale)) ([int](271*$scale))
+        # 滚轮方案卡：先选「单图 / 连续阅读」，再把 Alt 行（下标 3）设成缩放（动作 0）。
+        $settings=Open-ShortcutSettings
+        [void](Invoke-HuabangSettingsClick $settings WheelMode $reading)
+        [void](Invoke-HuabangSettingsClick $settings WheelSegment 3 0)
         Message $settings 0x0010
         $field=if($reading){'readerWheel3'}else{'wheel3'}
         $s=Wait-State {param($v) $v[$field] -eq '0'} 'Alt配置未切换为缩放'
@@ -544,10 +546,8 @@ function Test-FeedbackInput {
         Assert-True ($s.image -eq $before.image) 'Alt改绑缩放不再切图'
     }
     # 在快捷键页重新绑定 F5，验证清空旧 Ctrl R 并跨重启生效。
-    $settings=Open-ShortcutSettings;$scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    $natural=52+330+40*36+20;$steps=[int][Math]::Ceiling(($natural-500)/72.0)
-    for($i=0;$i -lt $steps;$i++){Message $settings 0x020A 4287102976}
-    Click $settings ([int](417*$scale)) ([int](($natural-$steps*72)*$scale))
+    $settings=Open-ShortcutSettings
+    [void](Invoke-HuabangSettingsClick $settings KeyCap (Get-ShortcutRow 'ToggleReader'))
     Message $settings 0x0100 0x74;Message $settings 0x0101 0x74;Message $settings 0x0010
     $s=Wait-State {param($v) $v.binding36 -eq '116'} '阅读开关未改绑F5'
     Stop-Viewer;$s=Start-Viewer $paths[0]
@@ -589,6 +589,7 @@ function Test-DefaultWheel {
 }
 
 function Test-ReaderWheel {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Set-Option 12 0 323
     $s=Set-Option 19 1 330
     $s=Set-Option 21 0 332
@@ -596,12 +597,11 @@ function Test-ReaderWheel {
         $s=Set-Option 20 $axis 331
         for($modifier=0;$modifier -lt 4;$modifier++) {
             for($choice=0;$choice -lt 4;$choice++) {
+                # 滚轮方案卡切到「连续阅读」，再在组合 $modifier 那一行直接点动作 $choice 的分段。
                 $settings=Open-ShortcutSettings
-                $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-                Click $settings ([int](513*$scale)) ([int](104*$scale))
-                $s=Read-State; $field='readerWheel'+$modifier
-                $clicks=($choice-[int]$s[$field]+4)%4
-                for($i=0;$i -lt $clicks;$i++) {Click $settings ([int](436*$scale)) ([int]((52+93+42*$modifier)*$scale))}
+                [void](Invoke-HuabangSettingsClick $settings WheelMode 1)
+                $field='readerWheel'+$modifier
+                [void](Invoke-HuabangSettingsClick $settings WheelSegment $modifier $choice)
                 if($axis -eq 0 -and $modifier -eq 0 -and $choice -eq 1) {Save-ClientEvidence $settings '连续阅读独立滚轮设置.png'}
                 Message $settings 0x0010; Start-Sleep -Milliseconds 200
                 $s=Wait-State {param($v) [int]$v[$field] -eq $choice} '阅读滚轮设置未生效'
@@ -644,8 +644,8 @@ function Test-ReaderWheel {
             }
         }
     }
-    $settings=Open-ShortcutSettings; $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](494*$scale)) ([int](316*$scale))
+    $settings=Open-ShortcutSettings
+    [void](Invoke-HuabangSettingsClick $settings KeyReset)
     Message $settings 0x0010; Start-Sleep -Milliseconds 200
     Stop-Viewer; $s=Start-Viewer $paths[0]
     Assert-True ($s.readerWheel0 -eq '1' -and $s.readerWheel1 -eq '0' -and $s.readerWheel2 -eq '2' -and
@@ -654,6 +654,7 @@ function Test-ReaderWheel {
 }
 
 function Test-PsdDock {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     Stop-Viewer
     $fixture=Join-Path $pictures '10-visibility.psd'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../test/image-tools/visibility-stack.psd') -Destination $fixture
@@ -670,7 +671,7 @@ function Test-PsdDock {
     $s=Wait-State {param($v) $v.toolbarVisible -eq '1'} '鼠标移入图层按钮未保留工具栏'
     Click $window ([int]$s.layerButtonX) ([int]$s.layerButtonY)
     Start-Sleep -Milliseconds 300
-    Assert-True ([ViewingRegressionNative]::Find($process.Id,'YeImageViewer.PsdLayers') -eq [IntPtr]::Zero) 'PSD菜单只打开主窗口面板，不创建旧图层弹窗'
+    Assert-True ([ViewingRegressionNative]::Find($process.Id,'HuabangImageViewer.PsdLayers') -eq [IntPtr]::Zero) 'PSD菜单只打开主窗口面板，不创建旧图层弹窗'
     $s=Wait-State {param($v) $v.dockOpen -eq '1' -and $v.dockBusy -eq '0' -and $v.dockLayers -eq '3'} 'PSD停靠面板未完成索引'
     Assert-True ([int]$s.dockX -lt [int]$s.width -and $s.dockVisible -eq '3' -and $s.dockOverride -eq '0') '原始可见性直接使用文件合成图，侧栏独立占位'
     Assert-True ($s.dockBackend -eq '1') '真实窗口加载PhotoCraft后端，不使用旧RGB合成器冒充通过'
@@ -814,14 +815,7 @@ function Test-KeyboardPan {
         }
     }
     $settings=Open-ShortcutSettings
-    $source=Get-Content (Join-Path $PSScriptRoot '../YeImageViewer/include/Setting.h') -Raw
-    $rows=@([regex]::Matches($source,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
-    $row=[Array]::IndexOf($rows,'PanUp')
-    $natural=52+330+40*$row+20
-    $steps=[Math]::Max(0,[int][Math]::Ceiling(($natural-500)/72.0))
-    for($i=0;$i -lt $steps;$i++) {Message $settings 0x020A 4287102976}
-    $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](417*$scale)) ([int](($natural-$steps*72)*$scale))
+    [void](Invoke-HuabangSettingsClick $settings KeyCap (Get-ShortcutRow 'PanUp'))
     Message $settings 0x0100 0x74; Message $settings 0x0101 0x74
     Message $settings 0x0010; Start-Sleep -Milliseconds 250
     Stop-Viewer; $s=Start-Viewer $keyboardFixture
@@ -961,6 +955,7 @@ function Move-SlideY([int]$Target) {
 }
 
 function Test-SensitivitySliders {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $initial=Read-State
     $s=Set-Option 24 1 266
     $s=Set-Option 25 9 267
@@ -1009,6 +1004,7 @@ function Test-SensitivitySliders {
 }
 
 function Test-RapidPan {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Set-Option 12 0 323
     $s=Set-Option 22 0 333
     $s=Read-State; $x=[int]((Number $s 'width')/2); $y=[int]((Number $s 'height')/2)
@@ -1034,6 +1030,7 @@ function Test-RapidPan {
 }
 
 function Test-Pan {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Set-Option 12 0 323
     $s=Set-Option 22 0 333
     $s=Set-Option 14 0 322
@@ -1164,6 +1161,7 @@ function Inertia-Flick([int]$Flags=1,[int]$Step=20,[int]$Delay=20,[int]$Pause=0,
 }
 
 function Test-Inertia {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Set-Option 12 0 323
     $s=Set-Option 22 0 333
     $s=Move-SlideY 0
@@ -1276,6 +1274,7 @@ function Test-Inertia {
 }
 
 function Test-ReaderPan {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $s=Set-Option 12 0 323
     $s=Set-Option 13 1 324
     $s=Set-Option 19 1 330
@@ -1290,10 +1289,12 @@ function Test-ReaderPan {
 function Test-ActualSize {
     Message $window 0x0100 0x70
     $settings=[IntPtr]::Zero; $deadline=[DateTime]::UtcNow.AddSeconds(5)
-    do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
+    do {$settings=[ViewingRegressionNative]::Find($process.Id,'HuabangImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
     while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
-    $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](169*$scale)) ([int](194*$scale))
+    if($settings -eq [IntPtr]::Zero) {throw '默认实际大小测试的设置窗口未打开'}
+    # 旧复选框 4「优先 1:1」已并入「默认缩放规则」：勾上 = 选「实际大小」。
+    Wait-HuabangSettingsReady $settings
+    [void](Invoke-HuabangSettingsClick $settings LegacyCheckbox 4 1)
     Message $settings 0x0010; Start-Sleep -Milliseconds 400
     $s=Read-State
     Assert-True ($s.settingActualPreferred -eq '1' -and $s.zoom -eq '100') '默认实际大小开关实际改变大图显示为 100%，不是只保存勾选状态'
@@ -1308,22 +1309,34 @@ function Test-ActualSize {
 function Open-ShortcutSettings {
     Command 1010
     $settings=[IntPtr]::Zero; $deadline=[DateTime]::UtcNow.AddSeconds(5)
-    do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
+    do {$settings=[ViewingRegressionNative]::Find($process.Id,'HuabangImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
     while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
     if($settings -eq [IntPtr]::Zero) {
         # 偶发（全量闸门里约百分之一）：先把现场记下来，再多等 10 秒区分「晚开」和「根本没开」，结论仍然判失败。
         $windows=[ViewingRegressionNative]::ListWindows([uint32]$process.Id)
         $late=[Diagnostics.Stopwatch]::StartNew()
-        do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
+        do {$settings=[ViewingRegressionNative]::Find($process.Id,'HuabangImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
         while($settings -eq [IntPtr]::Zero -and $late.ElapsedMilliseconds -lt 10000)
         $state=Read-State
-        $detail="超时时进程窗口：$windows；状态 loading=$($state.loading) openAnimating=$($state.openAnimating) viewSettled=$($state.viewSettled)；设置路径 请求=$($state.settingRequests) 新开=$($state.settingLaunches) 激活旧窗=$($state.settingActivations) 线程=$($state.settingThreads) 运行中=$($state.settingWorking) 有窗口=$($state.settingHwnd)"
+        $detail="超时时进程窗口：$windows；状态 loading=$($state.loading) openAnimating=$($state.openAnimating) viewSettled=$($state.viewSettled)；设置路径 请求=$($state.settingRequests) 新开=$($state.settingLaunches) 激活旧窗=$($state.settingActivations) 线程=$($state.settingThreads) 运行中=$($state.settingWorking) 有窗口=$($state.settingHwnd) 建窗失败=$($state.settingCreateFailures)/错误码$($state.settingCreateError) 上个窗口存活=$($state.settingLastLifetimeMs)ms 关闭原因=$($state.settingCloseReason)"
         if($settings -ne [IntPtr]::Zero) {throw "快捷键审计窗口晚开：超时 5 秒后又过 $($late.ElapsedMilliseconds) ms 才出现。$detail"}
         throw "快捷键审计窗口未打开（再等 10 秒也没有）。$detail"
     }
-    $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](387*$scale)) ([int](26*$scale))
+    # 不再有标签页：所有分类在一张连续页面上，定位消息会把目标滚到可见。
+    # 等第一帧画完再交出去（第一帧会按打开入口重设一次滚动位置）。
+    Wait-HuabangSettingsReady $settings
     return $settings
+}
+
+# 快捷键行在界面上的序号（KeyCap / KeyClear 的 Index），从生产声明按动作名查，不手抄顺序。
+function Get-ShortcutRow([string]$Action) {
+    if (-not (Test-Path variable:script:shortcutRows)) {
+        $source=Get-Content (Join-Path $PSScriptRoot '../HuabangImageViewer/include/Setting.h') -Raw
+        $script:shortcutRows=@([regex]::Matches($source,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
+    }
+    $row=[Array]::IndexOf($script:shortcutRows,$Action)
+    if ($row -lt 0) {throw "Setting.h 里找不到快捷键动作 $Action"}
+    return $row
 }
 
 # 工具栏悬停提示：0.5 秒后才出现、5 秒自动消失、按下就收起（维护者反馈「一直存在不消失」）。
@@ -1352,6 +1365,30 @@ function Test-ToolbarTooltip {
     Hover 20 20
 }
 
+# 「反色显示」（右键菜单，论坛 126）：画面中心那个像素变成 255−c，再点一次原样回来。
+# 菜单命令号 = ContextMenu::invertDisplay（saveImageCopy=1400 起数到第 7 个）。
+function Test-InvertDisplay {
+    $s=Wait-State {param($v) $v.loading -eq '0' -and $v.viewSettled -eq '1'} '反色测试前图片未就绪'
+    Assert-True ($s.invertDisplay -eq '0') '启动时不反色'
+    $client=New-Object ViewingRegressionNative+RECT
+    [void][ViewingRegressionNative]::GetClientRect($window,[ref]$client)
+    $cx=[int]($client.Right/2); $cy=[int]($client.Bottom/2)
+    $before=Screen-Pixel $cx $cy
+    Command 1406
+    $null=Wait-State {param($v) $v.invertDisplay -eq '1'} '右键「反色显示」没有生效'
+    Start-Sleep -Milliseconds 250
+    $after=Screen-Pixel $cx $cy $true
+    $diff=[Math]::Max([Math]::Abs($after.R-(255-$before.R)),[Math]::Max([Math]::Abs($after.G-(255-$before.G)),[Math]::Abs($after.B-(255-$before.B))))
+    Assert-True ($diff -le 8) ("反色后画面中心变为 255−c：$($before.R),$($before.G),$($before.B) → $($after.R),$($after.G),$($after.B)")
+    Command 1406
+    $null=Wait-State {param($v) $v.invertDisplay -eq '0'} '再点一次没有取消反色'
+    Start-Sleep -Milliseconds 250
+    $back=Screen-Pixel $cx $cy $true
+    $diff=[Math]::Max([Math]::Abs($back.R-$before.R),[Math]::Max([Math]::Abs($back.G-$before.G),[Math]::Abs($back.B-$before.B)))
+    Assert-True ($diff -le 8) ("取消反色后恢复原色：$($back.R),$($back.G),$($back.B)")
+    [void][ViewingRegressionNative]::SetWindowPos($window,[IntPtr](-2),0,0,0,0,0x0013)
+}
+
 # 关掉设置马上再开：窗口销毁后设置线程还要写设置文件，这段时间里 isWorking 仍为真，
 # 旧版本会去「激活」已经不存在的窗口，请求直接丢掉（全量闸门里偶发、单独跑抓不到）。
 function Test-SettingsReopen {
@@ -1360,7 +1397,7 @@ function Test-SettingsReopen {
         Message $settings 0x0010
         Command 1010   # 不等，立刻再开
         $deadline=[DateTime]::UtcNow.AddSeconds(5); $again=[IntPtr]::Zero
-        do {$again=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); if($again -ne [IntPtr]::Zero -and $again -ne $settings){break}; Start-Sleep -Milliseconds 50}
+        do {$again=[ViewingRegressionNative]::Find($process.Id,'HuabangImageViewerSettingWnd'); if($again -ne [IntPtr]::Zero -and $again -ne $settings){break}; Start-Sleep -Milliseconds 50}
         while([DateTime]::UtcNow -lt $deadline)
         $st=Read-State
         Assert-True ($again -ne [IntPtr]::Zero -and $again -ne $settings) ("关掉设置立刻再开第 $round 次仍能打开（延后重开 $($st['settingDeferred']) 次）")
@@ -1370,26 +1407,23 @@ function Test-SettingsReopen {
 }
 
 function Test-ShortcutAudit {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     $report=[Collections.Generic.List[object]]::new()
     # 界面顺序不是枚举存储顺序，从两个生产声明建立映射，不能手抄一张顺序表。
-    $configSource=Get-Content (Join-Path $PSScriptRoot '../YeImageViewer/include/ShortcutConfig.h') -Raw
-    $settingSource=Get-Content (Join-Path $PSScriptRoot '../YeImageViewer/include/Setting.h') -Raw
-    $enumBody=[regex]::Match($configSource,'enum class Action : uint32_t\s*\{([\s\S]*?)\};').Groups[1].Value
+    $configSource=Get-Content (Join-Path $PSScriptRoot '../HuabangImageViewer/include/ShortcutConfig.h') -Raw
+    $settingSource=Get-Content (Join-Path $PSScriptRoot '../HuabangImageViewer/include/Setting.h') -Raw
+    $enumBody=[regex]::Match($configSource,'enum class Action : uint32_t\s*\{([\s\S]*?)\};').Groups[1].Value -replace '//.*',''   # 枚举里的行尾注释不算动作名
     $actionNumbers=@{}; $number=0
     foreach($name in ($enumBody -split ',')) {
         $name=$name.Trim()
         if($name -and $name -ne 'Count') {$actionNumbers[$name]=$number; $number++}
     }
     $rows=@([regex]::Matches($settingSource,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
-    Assert-True ($rows.Count -eq 37 -and $actionNumbers.Count -eq 37 -and (@($rows | Select-Object -Unique).Count -eq 37)) '快捷键审计清单覆盖全部生产界面动作且无重复'
+    Assert-True ($rows.Count -ge 37 -and $rows.Count -eq $actionNumbers.Count -and (@($rows | Select-Object -Unique).Count -eq $rows.Count) -and -not ($rows | Where-Object { -not $actionNumbers.ContainsKey($_) })) '快捷键审计清单覆盖全部生产界面动作且无重复'
     for($bindingIndex=0;$bindingIndex -lt $rows.Count;$bindingIndex++) {
+        # 点该行的键帽进入录制（定位消息先把这一行滚到可见），再按 F5。
         $settings=Open-ShortcutSettings
-        $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-        $natural=52+330+40*$bindingIndex+20
-        $steps=[Math]::Max(0,[int][Math]::Ceiling(($natural-500)/72.0))
-        for($step=0;$step -lt $steps;$step++) {Message $settings 0x020A 4287102976}
-        $cy=[int](($natural-$steps*72)*$scale)
-        Click $settings ([int](417*$scale)) $cy
+        [void](Invoke-HuabangSettingsClick $settings KeyCap $bindingIndex)
         Message $settings 0x0100 0x74
         Message $settings 0x0101 0x74
         Message $settings 0x0010; Start-Sleep -Milliseconds 200
@@ -1398,8 +1432,7 @@ function Test-ShortcutAudit {
         Stop-Viewer; $s=Start-Viewer $paths[1]
         Assert-True ([int]$s[$field] -eq 116) ('快捷键行 '+$bindingIndex+' 改绑、换图与重启后恢复 F5')
         $settings=Open-ShortcutSettings
-        for($step=0;$step -lt $steps;$step++) {Message $settings 0x020A 4287102976}
-        Click $settings ([int](563*$scale)) $cy
+        [void](Invoke-HuabangSettingsClick $settings KeyClear $bindingIndex)
         Message $settings 0x0010; Start-Sleep -Milliseconds 200
         $s=Wait-State {param($v) $v[$field] -eq '0'} ('快捷键行 '+$bindingIndex+' 未清空')
         Stop-Viewer; $s=Start-Viewer $paths[0]
@@ -1408,21 +1441,17 @@ function Test-ShortcutAudit {
     }
     # 恢复默认必须重新提供 F1/F3 等入口；后续使用固定菜单命令不依赖改绑。
     $settings=Open-ShortcutSettings
-    $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-    Click $settings ([int](494*$scale)) ([int](316*$scale))
+    [void](Invoke-HuabangSettingsClick $settings KeyReset)
     Message $settings 0x0010; Start-Sleep -Milliseconds 200
     $s=Read-State
     Assert-True ($s.binding27 -eq '114' -and $s.wheel0 -eq '0' -and $s.wheel1 -eq '1' -and $s.wheel2 -eq '2') '快捷键页恢复默认同时还原键盘与滚轮'
     for($modifier=0;$modifier -lt 4;$modifier++) {
         for($wheelChoice=0;$wheelChoice -lt 4;$wheelChoice++) {
+            # 滚轮方案卡停在「单图」，在组合 $modifier 那一行直接点动作 $wheelChoice 的分段。
             $settings=Open-ShortcutSettings
-            $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-            $s=Read-State; $field='wheel'+$modifier
-            $current=[int]$s[$field]
-            $clicks=($wheelChoice-$current+4)%4
-            for($clickIndex=0;$clickIndex -lt $clicks;$clickIndex++) {
-                Click $settings ([int](436*$scale)) ([int]((52+93+42*$modifier)*$scale))
-            }
+            $field='wheel'+$modifier
+            [void](Invoke-HuabangSettingsClick $settings WheelMode 0)
+            [void](Invoke-HuabangSettingsClick $settings WheelSegment $modifier $wheelChoice)
             Message $settings 0x0010; Start-Sleep -Milliseconds 200
             $s=Wait-State {param($v) [int]$v[$field] -eq $wheelChoice} '滚轮设置未切换'
             Stop-Viewer; $s=Start-Viewer $paths[1]
@@ -1458,98 +1487,124 @@ function Move-SettingPointer([IntPtr]$Target,[double]$Scale,[int]$X,[int]$Y) {
     [void][ViewingRegressionNative]::SetCursorPos($p.X,$p.Y)
     Start-Sleep -Milliseconds 100
 }
+# 设置窗口的真实屏幕像素（逻辑 900×640 画布，物理倍率 = 客户区宽 / 900）。
+# 滑块是贴在窗口最右侧的细覆盖条（SettingsPage::SCROLLBAR_TRACK：x 886、宽 8、y 8～576；
+# 不悬停时只画右侧 5 像素），沿 x = 891 这一列找与页面底色明显不同的像素就是滑块。
+# 页面底色取侧栏与卡片之间那条空白（x 238，侧栏宽 224、卡片从 256 起），它永远是 SettingsTheme 的 page。
 function Read-ScrollPixels([IntPtr]$Target) {
     $r=New-Object ViewingRegressionNative+RECT;$o=New-Object ViewingRegressionNative+POINT
     [void][ViewingRegressionNative]::GetClientRect($Target,[ref]$r)
     [void][ViewingRegressionNative]::ClientToScreen($Target,[ref]$o)
-    $scale=$r.Right/620.0
+    $scale=$r.Right/900.0
     $b=[Drawing.Bitmap]::new($r.Right,$r.Bottom);$g=[Drawing.Graphics]::FromImage($b)
     try {
         $g.CopyFromScreen($o.X,$o.Y,0,0,$b.Size)
-        $ys=@();$color=0
-        # 仅沿实际滑块中心扫描，覆盖修复前后的浅/深色三态；不靠探针自报成功。
-        for($y=[int](58*$scale);$y -lt [int](614*$scale);$y++) {
-            $c=$b.GetPixel([int](612*$scale),$y);$rgb=$c.ToArgb() -band 0xffffff
-            if($rgb -in @(0x777777,0x555555,0x333333,0x999999,0xbbbbbb,0xdddddd,0x006aa4,0x4cc2ff)){$ys+=,$y;$color=$rgb}
+        $page=$b.GetPixel([int](238*$scale),[int](300*$scale))
+        $x=[int](891*$scale);$ys=@()
+        for($y=[int](8*$scale);$y -lt [int](576*$scale);$y++){
+            $c=$b.GetPixel($x,$y)
+            if(([Math]::Abs($c.R-$page.R)+[Math]::Abs($c.G-$page.G)+[Math]::Abs($c.B-$page.B)) -gt 60){$ys+=,$y}
         }
+        $color=if($ys.Count){$b.GetPixel($x,$ys[[int]($ys.Count/2)]).ToArgb() -band 0xffffff}else{0}
         return @{Top=if($ys.Count){$ys[0]/$scale}else{-1};Bottom=if($ys.Count){($ys[-1]+1)/$scale}else{-1};Color=$color;Scale=$scale;
-            Background=($b.GetPixel([int](10*$scale),[int](100*$scale)).ToArgb() -band 0xffffff);
-            Card=($b.GetPixel([int](24*$scale),[int](100*$scale)).ToArgb() -band 0xffffff)}
+            Background=($page.ToArgb() -band 0xffffff)}
     } finally {$g.Dispose();$b.Dispose()}
 }
+# 设置页的新行为（v1.41 起没有标签页，一张连续页面 + 左栏导航 + 右侧细覆盖滚动条），全部用真窗口、真像素验：
+# 主题 × 语言切换后页面底色是 SettingsTheme 的 F3F3F3 / 202020；点左栏分类页面真的滚过去；
+# 真鼠标拖滑块：按住不跳、移动立即滚、普通/悬停/按下三态颜色不同、拖离滚动条和拖出窗口仍保持捕获、
+# 松键后不再滚；点轨道按页前进；WM_CANCELMODE 取消捕获后移动不再滚。
 function Test-SettingsScroll {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     Message $window 0x0100 0x70
     $deadline=[DateTime]::UtcNow.AddSeconds(5)
-    do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd');Start-Sleep -Milliseconds 50}
+    do {$settings=[ViewingRegressionNative]::Find($process.Id,'HuabangImageViewerSettingWnd');Start-Sleep -Milliseconds 50}
     while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
     Assert-True ($settings -ne [IntPtr]::Zero) '设置滚动专项打开真实窗口'
+    Wait-HuabangSettingsReady $settings
     [ViewingRegressionNative]::Activate($settings)
+    # 这一项从屏幕上读像素：先把设置窗口置顶，别的窗口盖上来就不会搅乱读数（2026-11-30 闸门在桌面被使用时
+    # 两次失败、单独与 v1.39.1 对照四轮全过，见 docs/规范/错误复盘.md）。只改 Z 序，不抢焦点。
+    [void][ViewingRegressionNative]::SetWindowPos($settings,[IntPtr](-1),0,0,0,0,0x0013)
+    $trackTop=8; $trackBottom=576
+    $settle=650   # 点左栏是平滑滚动（约 120 ms 走完九成），留足时间再读
     try {
+        $client=New-Object ViewingRegressionNative+RECT
+        [void][ViewingRegressionNative]::GetClientRect($settings,[ref]$client)
+        $scale=$client.Right/900.0
         foreach($mode in @(1,2)) {foreach($language in @(0,1,2)) {
-            $p=Read-ScrollPixels $settings;$scale=$p.Scale
-            Click $settings ([int](77*$scale)) ([int](26*$scale))
-            for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
-            Click $settings ([int]((176+135*($mode+0.5))*$scale)) ([int](335*$scale))
-            Click $settings ([int]((176+135*($language+0.5))*$scale)) ([int](383*$scale))
-            foreach($tab in @(0,2)) {
-                Click $settings ([int]((77+155*$tab)*$scale)) ([int](26*$scale))
-                for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
-                Move-SettingPointer $settings $scale 580 100
-                $start=Read-ScrollPixels $settings
-                Assert-True ($start.Top -ge 58 -and $start.Top -le 60) "主题$mode/语言$language/页$tab 滑块在轨道顶部"
-                $grip=[int](($start.Top+$start.Bottom)/2)
-                Move-SettingPointer $settings $scale 612 $grip
-                $hover=Read-ScrollPixels $settings
-                [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-                try {
-                    Start-Sleep -Milliseconds 100
-                    $down=Read-ScrollPixels $settings
-                    Assert-True ([Math]::Abs($down.Top-$start.Top) -le 1) '按住滑块不跳动'
-                    Move-SettingPointer $settings $scale 612 ($grip+90)
-                    $moved=Read-ScrollPixels $settings
-                    Assert-True ($moved.Top -gt $start.Top+75) '按住移动立即滚动，无需等松键'
-                    Assert-True ($start.Color -ne $hover.Color -and $hover.Color -ne $down.Color) '滚动条普通/悬停/按下三态真实像素不同'
-                    Move-SettingPointer $settings $scale 580 ($grip+90)
-                    $side=Read-ScrollPixels $settings
-                    Assert-True ([Math]::Abs($side.Top-$moved.Top) -le 1) '横向拖离滚动条仍保持捕获且不跳动'
-                } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
-                Move-SettingPointer $settings $scale 580 100
-                $released=Read-ScrollPixels $settings
-                Assert-True ([Math]::Abs($released.Top-$moved.Top) -le 1) '松键后移动不再滚动'
-                $expectedBg=if($mode -eq 1){0xededed}else{0x1c1c1c}
-                Assert-True ($released.Background -eq $expectedBg) '设置页实际绘制中性浅/深色背景'
-                # 回到顶部后，点远端轨道只翻一页，不跳到点击位置。
-                for($i=0;$i -lt 60;$i++){Message $settings 0x020A 7864320}
-                Click $settings ([int](612*$scale)) ([int](610*$scale));Start-Sleep -Milliseconds 100
-                $page=Read-ScrollPixels $settings
-                Assert-True ($page.Top -gt 58 -and $page.Bottom -lt 612) '点击轨道按页前进'
-                Save-ClientEvidence $settings ("设置滚动-主题$mode-语言$language-页$tab.png")
-                $grip=[int](($page.Top+$page.Bottom)/2)
-                Move-SettingPointer $settings $scale 612 $grip
-                [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-                try {
-                    Message $settings 0x001F # WM_CANCELMODE，检验捕获取消及随后的松键隔离。
-                    Move-SettingPointer $settings $scale 612 ($grip+70)
-                    $cancel=Read-ScrollPixels $settings
-                    Assert-True ([Math]::Abs($cancel.Top-$page.Top) -le 1) '取消捕获后继续移动不改滚动位置'
-                } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+            $tag="主题$mode/语言$language"
+            [void](Invoke-HuabangSettingsClick $settings LegacyRadio 1 $mode)
+            [void](Invoke-HuabangSettingsClick $settings LegacyRadio 2 $language)
+            Start-Sleep -Milliseconds 300
+            # 指针放在内容区中间（不悬停滚动条），左栏点击用定位消息点。
+            Move-SettingPointer $settings $scale 600 300
+            [void](Invoke-HuabangSettingsClick $settings Nav 0); Start-Sleep -Milliseconds $settle
+            $top=Read-ScrollPixels $settings
+            Assert-True ($top.Top -ge $trackTop-1 -and $top.Top -le $trackTop+3) "$tag 点左栏「常规」滑块在轨道顶部：$($top.Top)"
+            $expectedBg=if($mode -eq 1){0xf3f3f3}else{0x202020}
+            Assert-True ($top.Background -eq $expectedBg) ("$tag 设置页实际绘制 SettingsTheme 页面底色：" + ('{0:x6}' -f $top.Background))
+            [void](Invoke-HuabangSettingsClick $settings Nav 7); Start-Sleep -Milliseconds $settle
+            $shortcuts=Read-ScrollPixels $settings
+            Assert-True ($shortcuts.Top -gt $top.Top+40) "$tag 点左栏「快捷键」页面真的滚过去：滑块 $($top.Top) → $($shortcuts.Top)"
+            [void](Invoke-HuabangSettingsClick $settings Nav 8); Start-Sleep -Milliseconds $settle
+            $about=Read-ScrollPixels $settings
+            Assert-True ($about.Bottom -ge $trackBottom-3 -and $about.Bottom -le $trackBottom+1) "$tag 点左栏「关于」滚到页面底部：滑块底 $($about.Bottom)"
+            [void](Invoke-HuabangSettingsClick $settings Nav 0); Start-Sleep -Milliseconds $settle
+
+            # 真鼠标拖滑块。
+            Wait-HuabangViewerDesktopTestSlot
+            [ViewingRegressionNative]::Activate($settings)
+            Move-SettingPointer $settings $scale 600 300
+            $start=Read-ScrollPixels $settings
+            $grip=[int](($start.Top+$start.Bottom)/2)
+            Move-SettingPointer $settings $scale 891 $grip
+            $hover=Read-ScrollPixels $settings
+            [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+            try {
+                Start-Sleep -Milliseconds 100
+                $down=Read-ScrollPixels $settings
+                Assert-True ([Math]::Abs($down.Top-$start.Top) -le 1) "$tag 按住滑块不跳动"
+                Move-SettingPointer $settings $scale 891 ($grip+90)
+                $moved=Read-ScrollPixels $settings
+                Assert-True ($moved.Top -gt $start.Top+75) "$tag 按住移动立即滚动，无需等松键：$($start.Top) → $($moved.Top)"
+                Assert-True ($start.Color -ne $hover.Color -and $hover.Color -ne $down.Color) ("$tag 滚动条普通/悬停/按下三态真实像素不同：" + ('{0:x6}/{1:x6}/{2:x6}' -f $start.Color,$hover.Color,$down.Color))
+                Move-SettingPointer $settings $scale 600 ($grip+90)
+                $last=Read-ScrollPixels $settings
+                Assert-True ([Math]::Abs($last.Top-$moved.Top) -le 1) "$tag 横向拖离滚动条仍保持捕获且不跳动"
                 if($mode -eq 1 -and $language -eq 0) {
-                    Move-SettingPointer $settings $scale 612 $grip
-                    [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-                    try {
-                        Move-SettingPointer $settings $scale 660 640
-                        $end=Read-ScrollPixels $settings
-                        Assert-True ($end.Bottom -ge 612 -and $end.Bottom -le 614) '捕获拖出窗口右下仍能到达底部'
-                        Move-SettingPointer $settings $scale -10 0
-                        $top=Read-ScrollPixels $settings
-                        Assert-True ($top.Top -ge 58 -and $top.Top -le 60) '捕获拖出窗口左上仍能回到顶部'
-                    } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+                    Move-SettingPointer $settings $scale 960 720
+                    $last=Read-ScrollPixels $settings
+                    Assert-True ($last.Bottom -ge $trackBottom-3 -and $last.Bottom -le $trackBottom+1) "$tag 捕获拖出窗口右下仍能到达底部：$($last.Bottom)"
+                    Move-SettingPointer $settings $scale -10 0
+                    $last=Read-ScrollPixels $settings
+                    Assert-True ($last.Top -ge $trackTop-1 -and $last.Top -le $trackTop+3) "$tag 捕获拖出窗口左上仍能回到顶部：$($last.Top)"
                 }
-            }
+            } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+            Move-SettingPointer $settings $scale 600 100
+            $released=Read-ScrollPixels $settings
+            Assert-True ([Math]::Abs($released.Top-$last.Top) -le 1) "$tag 松键后移动不再滚动"
+
+            # 回到顶部后，点滑块下方的轨道只翻一页，不跳到点击位置。
+            [void](Invoke-HuabangSettingsClick $settings Nav 0); Start-Sleep -Milliseconds $settle
+            $before=Read-ScrollPixels $settings
+            Click $settings ([int](891*$scale)) ([int](566*$scale)); Start-Sleep -Milliseconds $settle
+            $paged=Read-ScrollPixels $settings
+            Assert-True ($paged.Top -gt $before.Top+5 -and $paged.Bottom -lt $trackBottom-3) "$tag 点击轨道按页前进：$($before.Top) → $($paged.Top)"
+            Save-ClientEvidence $settings ("设置滚动-主题$mode-语言$language.png")
+
+            # 按住滑块时收到 WM_CANCELMODE：捕获取消，随后的移动和松键都不能再滚。
+            $grip=[int](($paged.Top+$paged.Bottom)/2)
+            Move-SettingPointer $settings $scale 891 $grip
+            [ViewingRegressionNative]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+            try {
+                Message $settings 0x001F
+                Move-SettingPointer $settings $scale 891 ($grip+70)
+                $cancel=Read-ScrollPixels $settings
+                Assert-True ([Math]::Abs($cancel.Top-$paged.Top) -le 1) "$tag 取消捕获后继续移动不改滚动位置"
+            } finally {[ViewingRegressionNative]::mouse_event(4,0,0,0,[UIntPtr]::Zero)}
+            Move-SettingPointer $settings $scale 600 300
         }}
-        Click $settings ([int](542*$scale)) ([int](26*$scale));Move-SettingPointer $settings $scale 612 100
-        $about=Read-ScrollPixels $settings
-        Assert-True ($about.Top -eq -1) '无溢出的关于页不绘制滚动条'
         Write-Host "设置滚动与主题专项通过：$script:passed 项"
     } finally {Message $settings 0x0010}
 }
@@ -1559,7 +1614,13 @@ function Test-SettingsAudit {
     $s=Wait-State {param($v) $v.slideshowSeconds -eq '15'} '幻灯片15秒选项未生效'
     Stop-Viewer;$s=Start-Viewer $paths[0]
     Assert-True ($s.slideshowSeconds -eq '15') '幻灯片间隔退出重启后保留'
-    $counts=@(3,3,3,2,2,4,2,2,2,4,2,2,3,3,2,2,2,3,3,2,2,2,2,2,3,20,2,2,2,3)
+    # 每行的选项数从生产页面模型读（SettingsPage::OPTION_ROWS 的 legacy 编号 → options），不手抄。
+    $pageSource=Get-Content (Join-Path $PSScriptRoot '../HuabangImageViewer/include/SettingsPage.h') -Raw
+    $counts=@(0)*30
+    foreach($m in [regex]::Matches($pageSource,'\{\s*(\d+),\s*Section::\w+,\s*Kind::\w+,\s*(\d+)\s*\}')) {
+        $legacy=[int]$m.Groups[1].Value; if($legacy -lt 30){$counts[$legacy]=[int]$m.Groups[2].Value}
+    }
+    if(@($counts | Where-Object {$_ -lt 2}).Count) {throw ('SettingsPage.h 的 OPTION_ROWS 没覆盖全部 30 行旧单选：'+($counts -join ','))}
     $fields=@('settingSwitchAnimation','settingTheme','settingLanguage','settingRightClick',
         'pref325','pref259','pref258','pref261','pref263','pref262','pref264','pref265',
         'pref323','pref324','pref322','pref326','pref327','pref328','pref329','pref330',
@@ -1573,11 +1634,12 @@ function Test-SettingsAudit {
             if ([int]$s[$checks[$index]] -ne $choice) {
                 Message $window 0x0100 0x70
                 $settings=[IntPtr]::Zero; $deadline=[DateTime]::UtcNow.AddSeconds(5)
-                do {$settings=[ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
+                do {$settings=[ViewingRegressionNative]::Find($process.Id,'HuabangImageViewerSettingWnd'); Start-Sleep -Milliseconds 50}
                 while($settings -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
                 if($settings -eq [IntPtr]::Zero) {throw '设置审计窗口未打开'}
-                $scale=[ViewingRegressionNative]::GetDpiForWindow($settings)/96.0
-                Click $settings ([int]((169+280*($index%2))*$scale)) ([int]((52+70+36*[Math]::Floor($index/2))*$scale))
+                # 旧复选框现在是各分类里的开关；4「优先 1:1」并入「默认缩放规则」（1 = 实际大小，0 = 适应窗口）。
+                Wait-HuabangSettingsReady $settings
+                [void](Invoke-HuabangSettingsClick $settings LegacyCheckbox $index $choice)
                 Message $settings 0x0010
                 Start-Sleep -Milliseconds 250
                 $s=Wait-State {param($v) [int]$v[$checks[$index]] -eq $choice} ('复选项未更新：'+$checks[$index])
@@ -1610,15 +1672,34 @@ function Test-SettingsAudit {
 }
 
 function Test-AssociationDpi {
+    Wait-HuabangViewerDesktopTestSlot   # 每段真实键鼠前再确认桌面空闲（只在脚本开头等一次不够，见 docs/规范/错误复盘.md）
     Message $window 0x0100 0x70
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     do {
-        $settings = [ViewingRegressionNative]::Find($process.Id,'YeImageViewerSettingWnd')
+        $settings = [ViewingRegressionNative]::Find($process.Id,'HuabangImageViewerSettingWnd')
         if ($settings -ne [IntPtr]::Zero) {break}
         Start-Sleep -Milliseconds 60
     } while ([DateTime]::UtcNow -lt $deadline)
     if ($settings -eq [IntPtr]::Zero) {throw 'DPI 回归设置窗口未打开'}
+    Wait-HuabangSettingsReady $settings
     [ViewingRegressionNative]::Activate($settings)
+    # 关联网格的格子数 = supportExt ∪ supportRaw（Setting.h 的 Init 用 std::set<wstring> 这样建，区分大小写），
+    # 最后一个格子就在网格最后一行；从生产声明读，不手抄。
+    $databaseSource=Get-Content (Join-Path $PSScriptRoot '../HuabangImageViewer/include/ImageDatabase.h') -Raw
+    $associationExtensions=@(foreach($listName in @('supportExt','supportRaw')) {
+        $block=[regex]::Match($databaseSource,"$listName\s*\{(.*?)\};",'Singleline')
+        if(-not $block.Success){throw "ImageDatabase.h 里找不到 $listName"}
+        [regex]::Matches($block.Groups[1].Value,'L"([^"]+)"') | ForEach-Object {$_.Groups[1].Value}
+    }) | Sort-Object -Unique -CaseSensitive
+    $lastTag=@($associationExtensions).Count-1
+    if ($lastTag -lt 8) {throw "关联扩展名数量异常：$($lastTag+1)"}
+    function Read-SettingsPixel([int]$X,[int]$Y) {
+        $origin=New-Object ViewingRegressionNative+POINT
+        [void][ViewingRegressionNative]::ClientToScreen($settings,[ref]$origin)
+        $bmp=[Drawing.Bitmap]::new(1,1); $g=[Drawing.Graphics]::FromImage($bmp)
+        try {$g.CopyFromScreen($origin.X+$X,$origin.Y+$Y,0,0,$bmp.Size); return $bmp.GetPixel(0,0)}
+        finally {$g.Dispose(); $bmp.Dispose()}
+    }
     $client = New-Object ViewingRegressionNative+RECT
     $outer = New-Object ViewingRegressionNative+RECT
     [void][ViewingRegressionNative]::GetClientRect($settings,[ref]$client)
@@ -1632,12 +1713,13 @@ function Test-AssociationDpi {
     if(-not [ViewingRegressionNative]::GetMonitorInfo([ViewingRegressionNative]::MonitorFromWindow($settings,2),[ref]$monitorInfo)) {throw '无法读取设置窗口工作区'}
     $availableWidth=[Math]::Floor(($monitorInfo.Work.Right-$monitorInfo.Work.Left)*94/100.0)
     $availableHeight=[Math]::Floor(($monitorInfo.Work.Bottom-$monitorInfo.Work.Top)*94/100.0)
-    $dpiLimit=[Math]::Max(96,[Math]::Min([Math]::Floor($availableWidth*96/620),[Math]::Floor($availableHeight*96/620)))
+    # 逻辑画布 900×640（SettingsPage::WIDTH/HEIGHT），限位规则同 MatWindow::dpiFittedToWorkArea。
+    $dpiLimit=[Math]::Max(96,[Math]::Min([Math]::Floor($availableWidth*96/900),[Math]::Floor($availableHeight*96/640)))
     foreach ($dpi in @(96,120,144,192)) {
         $rect = New-Object ViewingRegressionNative+RECT
         $rect.Left=20; $rect.Top=20
-        $rect.Right=20+[int](620*$dpi/96)+$frameW
-        $rect.Bottom=20+[int](620*$dpi/96)+$frameH
+        $rect.Right=20+[int](900*$dpi/96)+$frameW
+        $rect.Bottom=20+[int](640*$dpi/96)+$frameH
         $memory = [Runtime.InteropServices.Marshal]::AllocHGlobal([Runtime.InteropServices.Marshal]::SizeOf($rect))
         try {
             [Runtime.InteropServices.Marshal]::StructureToPtr($rect,$memory,$false)
@@ -1647,57 +1729,48 @@ function Test-AssociationDpi {
         $fittedDpi=[Math]::Min($dpi,$dpiLimit)
         $scale = $fittedDpi/96.0
         [void][ViewingRegressionNative]::GetClientRect($settings,[ref]$client)
-        Assert-True ([Math]::Abs($client.Right-[Math]::Round(620*$scale)) -le 1 -and
-            [Math]::Abs($client.Bottom-[Math]::Round(620*$scale)) -le 1) ("请求 $dpi DPI，工作区有效 $fittedDpi DPI，客户区 $($client.Right)×$($client.Bottom) 符合限位规则")
-        Click $settings ([int](232*$scale)) ([int](26*$scale))
-        Start-Sleep -Milliseconds 250
+        Assert-True ([Math]::Abs($client.Right-[Math]::Round(900*$scale)) -le 1 -and
+            [Math]::Abs($client.Bottom-[Math]::Round(640*$scale)) -le 1) ("请求 $dpi DPI，工作区有效 $fittedDpi DPI，客户区 $($client.Right)×$($client.Bottom) 符合限位规则")
         if ($dpi -eq 96) {
-            # 仅选择全格式，不点击关联，不修改用户注册表。
-            Click $settings 233 486
+            # 仅选择全格式（关联卡的「全选」），不点击关联，不修改用户注册表。
+            [void](Invoke-HuabangSettingsClick $settings AssocButton 1)
             Start-Sleep -Milliseconds 250
         }
-        $origin = New-Object ViewingRegressionNative+POINT
-        [void][ViewingRegressionNative]::ClientToScreen($settings,[ref]$origin)
-        $bmp = [Drawing.Bitmap]::new(1,1)
-        $g = [Drawing.Graphics]::FromImage($bmp)
-        try {
-            # 最后一行第十个标签底部内侧，避开字体、圆角及边框。
-            $x=[int](474*$scale); $y=[int](367*$scale)
-            $g.CopyFromScreen($origin.X+$x,$origin.Y+$y,0,0,$bmp.Size)
-            $color=$bmp.GetPixel(0,0)
-            if ($null -eq $baseColor) {$baseColor=$color}
-            Save-ClientEvidence $settings ("文件关联-$dpi-DPI.png")
-            Assert-True ([Math]::Abs($color.R-$baseColor.R) -le 3 -and [Math]::Abs($color.G-$baseColor.G) -le 3 -and
-                [Math]::Abs($color.B-$baseColor.B) -le 3) ("文件关联网格请求 $dpi／有效 $fittedDpi DPI，最后一行标签可见：$color / $baseColor")
-        } finally {$g.Dispose(); $bmp.Dispose()}
+        # 网格最后一个标签：定位消息把它滚到可见并给出中心（物理像素）。取中心下方 11 逻辑像素
+        # （标签高 30，离底边 4），避开文字、圆角及边框。
+        $tagPoint=Get-HuabangSettingsPoint $settings AssocTag $lastTag
+        [void][ViewingRegressionNative]::SetWindowPos($settings,[IntPtr](-1),0,0,0,0,0x0013)
+        Start-Sleep -Milliseconds 300
+        $color=Read-SettingsPixel $tagPoint.X ($tagPoint.Y+[int][Math]::Round(11*$scale))
+        if ($null -eq $baseColor) {$baseColor=$color}
         Save-ClientEvidence $settings ("文件关联-$dpi-DPI.png")
-        # 点击实际显示的“立即关联”，真实生产注册只写进该进程的 HKCU 沙箱。
-        $position=([int](531*$scale) -band 65535) -bor ([int](486*$scale) -shl 16)
+        Assert-True ([Math]::Abs($color.R-$baseColor.R) -le 3 -and [Math]::Abs($color.G-$baseColor.G) -le 3 -and
+            [Math]::Abs($color.B-$baseColor.B) -le 3) ("文件关联网格请求 $dpi／有效 $fittedDpi DPI，最后一个标签（第 $($lastTag+1) 个）可见：$color / $baseColor")
+        # 点击实际显示的“立即关联”，真实生产注册只写进该进程的 HKCU 沙箱。会弹模态结果框，所以用 PostMessage 点。
+        $applyPoint=Get-HuabangSettingsPoint $settings AssocButton 3
+        $position=($applyPoint.X -band 65535) -bor ($applyPoint.Y -shl 16)
+        [void][ViewingRegressionNative]::PostMessage($settings,0x0200,[UIntPtr]0,[IntPtr]$position)
         [void][ViewingRegressionNative]::PostMessage($settings,0x0201,[UIntPtr]1,[IntPtr]$position)
         [void][ViewingRegressionNative]::PostMessage($settings,0x0202,[UIntPtr]0,[IntPtr]$position)
         $dialog=[IntPtr]::Zero; $deadline=[DateTime]::UtcNow.AddSeconds(5)
         do {$dialog=[ViewingRegressionNative]::Find($process.Id,'#32770'); Start-Sleep -Milliseconds 50}
         while($dialog -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline)
         Assert-True ($dialog -ne [IntPtr]::Zero) ("$dpi DPI 点击可见关联按钮会显示结果对话框")
-        $root=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($registrySandbox+'\Software\YeImageViewer\Capabilities\FileAssociations')
-        try {Assert-True ($null -ne $root -and $root.GetValue('.png') -eq 'YeImageViewer.ImageFile.png') `
+        $root=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($registrySandbox+'\Software\HuabangImageViewer\Capabilities\FileAssociations')
+        try {Assert-True ($null -ne $root -and $root.GetValue('.png') -eq 'HuabangImageViewer.ImageFile.png') `
             ("$dpi DPI 关联按钮实际登记 PNG 能力，非只检测弹框")} finally {if($root){$root.Dispose()}}
         $no=[ViewingRegressionNative]::GetDlgItem($dialog,7)
         if ($no -eq [IntPtr]::Zero) {throw '关联结果缺少取消打开系统设置的按钮'}
         Message $no 0x00F5
         Start-Sleep -Milliseconds 100
-        Click $settings ([int](387*$scale)) ([int](26*$scale))
-        Start-Sleep -Milliseconds 200
-        $wheelBitmap=[Drawing.Bitmap]::new(1,1)
-        $wheelGraphics=[Drawing.Graphics]::FromImage($wheelBitmap)
-        try {
-            $wheelGraphics.CopyFromScreen($origin.X+[int](540*$scale),$origin.Y+[int](144*$scale),0,0,$wheelBitmap.Size)
-            $wheelColor=$wheelBitmap.GetPixel(0,0)
-            if($null -eq $wheelBaseColor) {$wheelBaseColor=$wheelColor}
-            Assert-True ([Math]::Abs($wheelColor.R-$wheelBaseColor.R) -le 3 -and
-                [Math]::Abs($wheelColor.G-$wheelBaseColor.G) -le 3 -and [Math]::Abs($wheelColor.B-$wheelBaseColor.B) -le 3) `
-                ("$dpi DPI 快捷键页滚轮选项的右侧卡片完整缩放，不挤在左上角")
-        } finally {$wheelGraphics.Dispose(); $wheelBitmap.Dispose()}
+        # 滚轮方案卡第一行（普通滚轮）最右一段「切换图片」：取段中心右侧 55 逻辑像素（段宽 145，避开文字）。
+        $wheelPoint=Get-HuabangSettingsPoint $settings WheelSegment 0 3
+        Start-Sleep -Milliseconds 300
+        $wheelColor=Read-SettingsPixel ($wheelPoint.X+[int][Math]::Round(55*$scale)) $wheelPoint.Y
+        if($null -eq $wheelBaseColor) {$wheelBaseColor=$wheelColor}
+        Assert-True ([Math]::Abs($wheelColor.R-$wheelBaseColor.R) -le 3 -and
+            [Math]::Abs($wheelColor.G-$wheelBaseColor.G) -le 3 -and [Math]::Abs($wheelColor.B-$wheelBaseColor.B) -le 3) `
+            ("$dpi DPI 快捷键分类滚轮选项的右侧完整缩放，不挤在左上角：$wheelColor / $wheelBaseColor")
     }
     Message $settings 0x0010
     Stop-Viewer
@@ -1706,9 +1779,9 @@ function Test-AssociationDpi {
 try {
     [void](New-Item -ItemType Directory -Path $testRoot)
     [void](New-Item -ItemType Directory -Path $evidence -Force)
-    $testViewer = Join-Path $testRoot 'YeImageViewer.exe'
+    $testViewer = Join-Path $testRoot 'huabang-imageviewer.exe'
     Copy-Item -LiteralPath $Viewer -Destination $testViewer
-    foreach($file in @('YeLayerBackend.dll','LAYER_BACKEND_NOTICES.txt')){
+    foreach($file in @('HuabangLayerBackend.dll','LAYER_BACKEND_NOTICES.txt')){
         $source=Join-Path (Split-Path -Parent $Viewer) $file;$target=Join-Path (Split-Path -Parent $testViewer) $file
         Copy-Item -LiteralPath $source -Destination $target
         if((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $target).Hash){throw '窗口回归后端副本哈希不符'}
@@ -1749,9 +1822,9 @@ try {
     finally { $graphics.Dispose(); $bitmap.Dispose() }
     $animated = Join-Path $pictures '09-animated.gif'
     Copy-Item -LiteralPath $Animation -Destination $animated
-    $env:YEIMAGEVIEWER_INTERACTION_PROBE = $statePath
-    $env:YEIMAGEVIEWER_TEST_PRIMARY_MONITOR = '1'
-    if ($SettingsDpiOnly) {$env:YEIMAGEVIEWER_TEST_REGISTRY_SANDBOX=$registrySandbox}
+    $env:HUABANG_IMAGEVIEWER_INTERACTION_PROBE = $statePath
+    $env:HUABANG_IMAGEVIEWER_TEST_PRIMARY_MONITOR = '1'
+    if ($SettingsDpiOnly) {$env:HUABANG_IMAGEVIEWER_TEST_REGISTRY_SANDBOX=$registrySandbox}
 
     $s = Start-Viewer $paths[0]
     if ($FeedbackWindowOnly) {Test-FeedbackWindow;return}
@@ -1798,6 +1871,7 @@ try {
     }
     if ($ShortcutAuditOnly) {Test-SettingsReopen; Test-ShortcutAudit; return}
     if ($TooltipOnly) {Test-ToolbarTooltip; return}
+    if ($InvertOnly) {Test-InvertDisplay; return}
     if ($ActualSizeOnly) {
         Stop-Viewer
         $bigFolder=Join-Path $testRoot 'big-pages'
@@ -2080,10 +2154,10 @@ try {
 }
 finally {
     if ($null -ne $process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force; [void]$process.WaitForExit(3000) }
-    $env:YEIMAGEVIEWER_INTERACTION_PROBE = $oldProbe
-    $env:YEIMAGEVIEWER_TEST_PRIMARY_MONITOR = $oldMonitor
-    $env:YEIMAGEVIEWER_TEST_REGISTRY_SANDBOX=$oldRegistrySandbox
-    if ($SettingsDpiOnly -and $registrySandbox -match '^Software\\YeImageViewerTests\\Native-[a-f0-9]{32}$') {
+    $env:HUABANG_IMAGEVIEWER_INTERACTION_PROBE = $oldProbe
+    $env:HUABANG_IMAGEVIEWER_TEST_PRIMARY_MONITOR = $oldMonitor
+    $env:HUABANG_IMAGEVIEWER_TEST_REGISTRY_SANDBOX=$oldRegistrySandbox
+    if ($SettingsDpiOnly -and $registrySandbox -match '^Software\\HuabangImageViewerTests\\Native-[a-f0-9]{32}$') {
         [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($registrySandbox,$false)
     }
     [void][ViewingRegressionNative]::SetCursorPos($oldCursor.X,$oldCursor.Y)
@@ -2092,7 +2166,7 @@ finally {
     if (-not $KeepEvidence) {
         $resolved = [IO.Path]::GetFullPath($testRoot)
         if ($resolved.StartsWith($tempBase,[StringComparison]::OrdinalIgnoreCase) -and
-            (Split-Path -Leaf $resolved) -match '^YeViewer-Viewing-[a-f0-9]{32}$') {
+            (Split-Path -Leaf $resolved) -match '^HuabangViewer-Viewing-[a-f0-9]{32}$') {
             for ($cleanupAttempt=0; $cleanupAttempt -lt 5; $cleanupAttempt++) {
                 try { Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop; break }
                 catch {

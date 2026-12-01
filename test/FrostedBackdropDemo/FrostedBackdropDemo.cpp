@@ -41,7 +41,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-    constexpr wchar_t className[] = L"YeImageViewerTransparentWindowDemo";
+    constexpr wchar_t className[] = L"HuabangImageViewerTransparentWindowDemo";
     WNDCLASSEXW windowClass{ sizeof(windowClass) };
     windowClass.lpfnWndProc = windowProc;
     windowClass.hInstance = instance;
