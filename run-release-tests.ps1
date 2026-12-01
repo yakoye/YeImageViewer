@@ -11,6 +11,7 @@
       3. 语料测试 run-tests.ps1 -All                     阻断
       4. 大图渐进加载探针                                 阻断
       5. 翻页响应性探针                                   阻断
+      5b. 缩放动画探针（滚轮 ×1.15、锚点钉住、吸附）         阻断
       6. 实况照片声音探针（没有音频设备时记为跳过）          阻断
       7. 极端 PNG 测试集（素材不在本地时记为跳过）           阻断
       8. 性能压测 run-performance.ps1                    阻断
@@ -172,6 +173,10 @@ Invoke-Stage -Name "大图渐进加载探针" -LogName "04-progressive.log" -Blo
 
 Invoke-Stage -Name "翻页响应性探针" -LogName "05-paging.log" -Blocking $true `
     -Body { & (Join-Path $repoRoot "tools\image-test-runner\probe-paging-responsiveness.ps1") }
+
+# 发窗口消息、读状态探针，不发真实键鼠：滚轮倍率、锚点漂移、动画时长、「适合窗口 / 100%」吸附
+Invoke-Stage -Name "缩放动画探针" -LogName "05b-zoom-animation.log" -Blocking $true `
+    -Body { & (Join-Path $repoRoot "scripts\probe-zoom-animation.ps1") }
 
 # 读音频会话电平判定：自动播放默认静音，空格重播与悬停「实况」标记出声
 Invoke-Stage -Name "实况照片声音探针" -LogName "06-live-audio.log" -Blocking $true `

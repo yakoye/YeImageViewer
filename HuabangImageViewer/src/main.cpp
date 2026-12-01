@@ -42,6 +42,7 @@
 #include "ReadingPolicy.h"
 #include "ReadingConfig.h"
 #include "ContinuousZoom.h"
+#include "ZoomAnimation.h"
 #include "AnimationControls.h"
 #include "ImageResampling.h"
 #include "ReadingLayout.h"
@@ -453,6 +454,25 @@ public:
     int probePressRoute = 0, probePressX = 0, probePressY = 0;
     int probeActualX = 0, probeActualY = 0;
     bool smoothShift = false;
+    // 缩放 / 平移动画轨道（ZoomAnimation.h，维护者 2026-12-01 照 Picasa 定的手感）：缩放在对数空间、平移按像素，
+    // 可叠加——动画进行中再滚一格、再点一下，画面和速度都连续，不会像「每次从当前值重新起一段」那样顿一下。
+    ZoomAnimation::Track zoomTrack, panXTrack, panYTrack;
+    int64_t trackedZoomTarget = 0;
+    Cood trackedSlideTarget{};
+    double nextZoomSeconds = ZoomAnimation::STEP_SECONDS;   // 下一段缩放动画的时长：滚轮 0.6 秒，其余 0.4 秒
+    double nextPanSeconds = ZoomAnimation::STEP_SECONDS;
+    // 缩放锚点：鼠标（滚轮）或窗口中心（按钮）下的那个图片像素，整段动画里每帧按当前倍率重算平移，让它钉住不动。
+    // 原来只在开始时算好终点平移、再和倍率各自插值，中途锚点会漂。
+    struct ZoomAnchorFrame {
+        bool active = false;
+        double screenX = 0, screenY = 0, sourceX = 0, sourceY = 0;
+        Cood slideTarget{};   // 锚点算出的终点平移；别处改了 slideTarget（拖动等）就放弃锚点
+    } zoomAnchorFrame;
+    std::chrono::steady_clock::time_point lastWheelZoomAt{};
+    const std::chrono::steady_clock::time_point animationClockOrigin = std::chrono::steady_clock::now();
+    double animationNow() const {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - animationClockOrigin).count();
+    }
     bool slideshowPlaying = false;
     bool showExif = false;
     bool zoomTextEditing = false;
@@ -2999,6 +3019,9 @@ public:
         stopKinetic();
         POINT clientPoint{ static_cast<short>(x), static_cast<short>(y) };
         ScreenToClient(m_hWnd, &clientPoint);
+        // 滚轮缩放以「滚轮发生时」的光标为锚点：滚轮消息自己带着光标位置，比上一次 WM_MOUSEMOVE 记下的可靠
+        // （键盘翻页后没动过鼠标、或窗口刚激活时，mousePos 还是旧的，图会绕着别处缩放）
+        mousePos = { clientPoint.x, clientPoint.y };
         if(!(nFlags & WheelInput::ALT_FLAG) && psdDock.wheel(clientPoint.x,clientPoint.y,zDelta)) {
             operateQueue.push({ActionENUM::refresh});return;
         }
@@ -3032,11 +3055,13 @@ public:
             probeWheelIntent = static_cast<int>(modifiedWheel.intent);
         }
         switch (modifiedWheel.intent) {
+        // 滚轮缩放一律以光标为锚点（Picasa 同样如此）。滚轮方案引入后默认滚轮也走这里，
+        // 原先没带锚点标记，实际一直是绕窗口中心缩放，和上面「滚轮以光标为锚点」的设计不符。
         case WheelInput::Intent::ZoomIn:
-            operateQueue.push({ ActionENUM::zoomIn });
+            operateQueue.push({ ActionENUM::zoomIn, ZOOM_ANCHOR_CURSOR, zDelta });
             return;
         case WheelInput::Intent::ZoomOut:
-            operateQueue.push({ ActionENUM::zoomOut });
+            operateQueue.push({ ActionENUM::zoomOut, ZOOM_ANCHOR_CURSOR, zDelta });
             return;
         case WheelInput::Intent::PanVertical:
             if (readingEnabled()) {
@@ -3068,7 +3093,7 @@ public:
         {
         case CursorPos::centerArea:
             operateQueue.push({ zDelta < 0 ? ActionENUM::zoomOut : ActionENUM::zoomIn,
-                ZOOM_ANCHOR_CURSOR });
+                ZOOM_ANCHOR_CURSOR, zDelta });
             break;
 
         case CursorPos::leftEdge:
@@ -6173,6 +6198,7 @@ public:
             put("dockB",int(pixel[0]));put("dockG",int(pixel[1]));put("dockR",int(pixel[2]));put("dockA",int(pixel[3]));
         }
         put("zoomRaw", curPar.zoomTarget); put("zoomIndex", curPar.zoomIndex);
+        put("zoomCurRaw", curPar.zoomCur);   // 正在显示的倍率（动画中途的值），缩放动画探针用
         put("zoomPrevious", curPar.zoomIndex > 0 ? curPar.zoomList[curPar.zoomIndex - 1] : 0);
         put("wheelCount", probeWheelCount); put("wheelIntent", probeWheelIntent);
         put("rightZoomReleases", probeRightZoomReleases); put("rightZoomHeld", rightZoom.held()?1:0);
@@ -6938,8 +6964,14 @@ public:
                 const double srcY = ((double)zoomAnchor.y - curPar.slideCur.y - halfDiffH_old) * curPar.ZOOM_BASE / curPar.zoomCur;
                 slideNext.x = (int)std::round(zoomAnchor.x - halfDiffW_new - srcX * zoomNext / curPar.ZOOM_BASE);
                 slideNext.y = (int)std::round(zoomAnchor.y - halfDiffH_new - srcY * zoomNext / curPar.ZOOM_BASE);
+                zoomAnchorFrame.active = true;
+                zoomAnchorFrame.screenX = zoomAnchor.x; zoomAnchorFrame.screenY = zoomAnchor.y;
+                zoomAnchorFrame.sourceX = srcX; zoomAnchorFrame.sourceY = srcY;
             }
+            else zoomAnchorFrame.active = false;
             curPar.slideTarget = clampSlideForZoom(slideNext, zoomNext);
+            zoomAnchorFrame.slideTarget = curPar.slideTarget;
+            nextPanSeconds = nextZoomSeconds;
         };
 
         switch (operateAction.action) {
@@ -7081,36 +7113,48 @@ public:
             imageInfoScrollOffset = 0;
         } break;
 
-        case ActionENUM::zoomIn: {
-            if (curPar.zoomIndex < curPar.zoomList.size() - 1) {
-                curPar.zoomIndex++;
-
-                auto zoomNext = curPar.zoomList[curPar.zoomIndex];
-                if (curPar.zoomTarget && zoomNext != curPar.zoomTarget) {
-                    computeZoomSlide(zoomNext);
-                }
-                curPar.zoomTarget = zoomNext;
-                curPar.zoomUserAdjusted = true;
-                curPar.viewingTemporaryZoom = true;
-                smoothShift = true;
-                showZoomIndicator();
-            }
-        } break;
-
+        case ActionENUM::zoomIn:
         case ActionENUM::zoomOut: {
-            if (curPar.zoomIndex > 0) {
-                curPar.zoomIndex--;
-
-                auto zoomNext = curPar.zoomList[curPar.zoomIndex];
-                if (curPar.zoomTarget && zoomNext != curPar.zoomTarget) {
-                    computeZoomSlide(zoomNext);
-                }
-                curPar.zoomTarget = zoomNext;
-                curPar.zoomUserAdjusted = true;
-                curPar.viewingTemporaryZoom = true;
-                smoothShift = true;
-                showZoomIndicator();
+            const bool zoomingIn = operateAction.action == ActionENUM::zoomIn;
+            const auto& levels = curPar.zoomList;
+            if (levels.empty()) break;
+            int64_t zoomNext = 0;
+            if (operateAction.value2 != 0) {
+                // 滚轮：一格 ×1.15，从目标倍率往上累（动画中继续滚不会回头）；0.4 秒内连续快滚，
+                // 在「适合窗口」和「100%」两档停住，停手再滚才越过去（维护者 2026-12-01 照 Picasa）。
+                const auto now = std::chrono::steady_clock::now();
+                const bool rapid = lastWheelZoomAt.time_since_epoch().count() != 0 &&
+                    std::chrono::duration<double>(now - lastWheelZoomAt).count() <= ZoomAnimation::SNAP_WINDOW_SECONDS;
+                lastWheelZoomAt = now;
+                const double notches = std::abs(operateAction.value2) / double(WHEEL_DELTA) * (zoomingIn ? 1 : -1);
+                const double next = ZoomAnimation::nextWheelZoom(double(curPar.zoomTarget), notches,
+                    double(curPar.fitWindowZoom(fitBox().width, fitBox().height)), double(curPar.ZOOM_BASE), rapid,
+                    double(levels.front()), double(levels.back()));
+                zoomNext = std::max<int64_t>(1, std::llround(next));
+                nextZoomSeconds = ZoomAnimation::WHEEL_SECONDS;
             }
+            else {
+                // 按钮 / 快捷键：档位表里比当前目标大（小）的那一档。按目标找，不依赖可能过期的 zoomIndex。
+                if (zoomingIn) {
+                    const auto it = std::upper_bound(levels.begin(), levels.end(), curPar.zoomTarget);
+                    if (it != levels.end()) zoomNext = *it;
+                }
+                else {
+                    const auto it = std::lower_bound(levels.begin(), levels.end(), curPar.zoomTarget);
+                    if (it != levels.begin()) zoomNext = *std::prev(it);
+                }
+                nextZoomSeconds = ZoomAnimation::STEP_SECONDS;
+            }
+            if (zoomNext <= 0 || zoomNext == curPar.zoomTarget) break;
+            if (curPar.zoomTarget) computeZoomSlide(zoomNext);
+            curPar.zoomTarget = zoomNext;
+            // zoomIndex 指向不超过目标的最大一档。滚轮倍率不插进档位表，免得档位表越滚越长、按钮步进变碎。
+            curPar.zoomIndex = std::max(0, static_cast<int>(std::distance(levels.begin(),
+                std::upper_bound(levels.begin(), levels.end(), zoomNext))) - 1);
+            curPar.zoomUserAdjusted = true;
+            curPar.viewingTemporaryZoom = true;
+            smoothShift = true;
+            showZoomIndicator();
         } break;
 
         case ActionENUM::zoomPercent: {
@@ -7120,6 +7164,7 @@ public:
                 ZoomEditPolicy::MAX_PERCENT);
             const auto zoomNext = std::max<int64_t>(1, static_cast<int64_t>(std::llround(
                 percent * CurImageParameter::ZOOM_BASE / 100.0)));
+            nextZoomSeconds = ZoomAnimation::STEP_SECONDS;
             if (curPar.zoomTarget && zoomNext != curPar.zoomTarget)
                 computeZoomSlide(zoomNext);
             curPar.selectZoomTarget(zoomNext);
@@ -7134,6 +7179,7 @@ public:
             const auto fitZoom = curPar.fitWindowZoom(fitBox().width, fitBox().height);
             const auto zoomNext = (curPar.zoomTarget == curPar.ZOOM_BASE) ?
                 fitZoom : curPar.ZOOM_BASE;
+            nextZoomSeconds = ZoomAnimation::STEP_SECONDS;
             if (curPar.zoomTarget && zoomNext != curPar.zoomTarget)
                 computeZoomSlide(zoomNext);
             curPar.selectZoomTarget(zoomNext);
@@ -7145,14 +7191,17 @@ public:
         case ActionENUM::zoomFit: {
             rememberViewingRule(ViewingOptions::SCALE, static_cast<uint32_t>(ViewingOptions::Scale::Fit));
             const auto zoomNext = curPar.fitWindowZoom(fitBox().width, fitBox().height);
+            nextZoomSeconds = ZoomAnimation::STEP_SECONDS;
             if (curPar.zoomTarget && zoomNext != curPar.zoomTarget)
                 computeZoomSlide(zoomNext);
             curPar.selectZoomTarget(zoomNext);
             curPar.zoomUserAdjusted = true;
             curPar.viewingTemporaryZoom = false;
-            // 完整显示就该居中，不留偏移（Cood 的赋值返回 void，不能连等）
+            // 完整显示就该居中，不留偏移。平移用一半时间先归位、缩放随后落定（Picasa 的「先对准再缩」），
+            // 不再把 slideCur 直接清零——那样拖开过的图会先瞬移回中间再缩。
             curPar.slideTarget = Cood{};
-            curPar.slideCur = Cood{};
+            zoomAnchorFrame.active = false;
+            nextPanSeconds = ZoomAnimation::STEP_SECONDS / 2;
             smoothShift = true;
             showZoomIndicator();
         } break;
@@ -7160,6 +7209,7 @@ public:
         case ActionENUM::zoomActual: {
             rememberViewingRule(ViewingOptions::SCALE, static_cast<uint32_t>(ViewingOptions::Scale::Actual));
             const auto zoomNext = curPar.ZOOM_BASE;
+            nextZoomSeconds = ZoomAnimation::STEP_SECONDS;
             if (curPar.zoomTarget && zoomNext != curPar.zoomTarget)
                 computeZoomSlide(zoomNext);
             curPar.selectZoomTarget(zoomNext);
@@ -7288,41 +7338,66 @@ public:
         applyReaderZoom(oldReaderZoom, operateAction.action);
         if (curPar.zoomCur != curPar.zoomTarget || curPar.slideCur != curPar.slideTarget) {
             if (GlobalVar::settingParameter.isAllowZoomAnimation && smoothShift) {
-                static auto animationStart = std::chrono::steady_clock::now();
-                static int64_t zoomInit = 0;
-                static int64_t zoomTargetInit = 0;
-                static Cood slideInit{}, slideTargetInit{};
-
-                if (zoomTargetInit != curPar.zoomTarget || slideTargetInit != curPar.slideTarget) {
-                    animationStart = std::chrono::steady_clock::now();
-                    zoomInit = curPar.zoomCur;
-                    zoomTargetInit = curPar.zoomTarget;
-                    slideInit = curPar.slideCur;
-                    slideTargetInit = curPar.slideTarget;
+                const double now = animationNow();
+                // 目标变了：在轨道上追加一段「旧目标 → 新目标」。轨道空闲时先对齐到正在显示的值。
+                if (curPar.zoomTarget != trackedZoomTarget) {
+                    if (zoomTrack.idle()) zoomTrack.jumpTo(std::log(double(std::max<int64_t>(1, curPar.zoomCur))));
+                    zoomTrack.animateTo(std::log(double(std::max<int64_t>(1, curPar.zoomTarget))), now, nextZoomSeconds);
+                    trackedZoomTarget = curPar.zoomTarget;
                 }
+                if (curPar.slideTarget != trackedSlideTarget) {
+                    if (panXTrack.idle()) { panXTrack.jumpTo(curPar.slideCur.x); panYTrack.jumpTo(curPar.slideCur.y); }
+                    panXTrack.animateTo(curPar.slideTarget.x, now, nextPanSeconds);
+                    panYTrack.animateTo(curPar.slideTarget.y, now, nextPanSeconds);
+                    trackedSlideTarget = curPar.slideTarget;
+                }
+                if (zoomAnchorFrame.active && curPar.slideTarget != zoomAnchorFrame.slideTarget)
+                    zoomAnchorFrame.active = false;   // 动画中被拖动或别处改了平移：不再钉锚点
 
-                const double elapsedMs = std::chrono::duration<double, std::milli>(
-                    std::chrono::steady_clock::now() - animationStart).count();
-                const double progress = elapsedMs / ZoomPolicy::ANIMATION_DURATION_MS;
-                if (progress >= 1.0) {
-                    curPar.zoomCur = curPar.zoomTarget;
-                    curPar.slideCur = curPar.slideTarget;
-                    smoothShift = false;
+                const bool zoomDone = zoomTrack.finished(now);
+                const double zoomValue = zoomDone ? double(curPar.zoomTarget) : std::exp(zoomTrack.value(now));
+                curPar.zoomCur = zoomDone ? curPar.zoomTarget : std::max<int64_t>(1, std::llround(zoomValue));
+                if (zoomAnchorFrame.active && !zoomDone) {
+                    const bool upright = curPar.rotation == 0 || curPar.rotation == 2;
+                    const auto slide = ZoomAnimation::anchoredSlide(zoomAnchorFrame.screenX, zoomAnchorFrame.screenY,
+                        zoomAnchorFrame.sourceX, zoomAnchorFrame.sourceY, zoomValue, double(curPar.ZOOM_BASE),
+                        winWidth, winHeight, upright ? curPar.width : curPar.height, upright ? curPar.height : curPar.width);
+                    curPar.slideCur = clampSlideForZoom(
+                        Cood{ static_cast<int>(std::lround(slide.x)), static_cast<int>(std::lround(slide.y)) }, curPar.zoomCur);
+                    // 平移轨道跟着锚点走，锚点一结束（或被打断）就从这里接着动，不跳
+                    panXTrack.jumpTo(curPar.slideCur.x);
+                    panYTrack.jumpTo(curPar.slideCur.y);
+                    trackedSlideTarget = curPar.slideTarget;
                 }
                 else {
-                    const double eased = ZoomPolicy::easeSmoothStep(progress);
-                    curPar.zoomCur = (int64_t)std::llround(
-                        zoomInit + (zoomTargetInit - zoomInit) * eased);
-                    curPar.slideCur.x = (int)std::lround(
-                        slideInit.x + (slideTargetInit.x - slideInit.x) * eased);
-                    curPar.slideCur.y = (int)std::lround(
-                        slideInit.y + (slideTargetInit.y - slideInit.y) * eased);
+                    const bool panDone = panXTrack.finished(now) && panYTrack.finished(now);
+                    curPar.slideCur = panDone ? curPar.slideTarget : Cood{
+                        static_cast<int>(std::lround(panXTrack.value(now))),
+                        static_cast<int>(std::lround(panYTrack.value(now))) };
                 }
+                if (zoomDone) zoomAnchorFrame.active = false;
+                zoomTrack.prune(now);
+                panXTrack.prune(now);
+                panYTrack.prune(now);
+                if (curPar.zoomCur == curPar.zoomTarget && curPar.slideCur == curPar.slideTarget)
+                    smoothShift = false;
             }
             else {
                 curPar.zoomCur = curPar.zoomTarget;
                 curPar.slideCur = curPar.slideTarget;
             }
+        }
+        if (curPar.zoomCur == curPar.zoomTarget && curPar.slideCur == curPar.slideTarget) {
+            // 停稳了（或被别处直接设定了倍率 / 平移）：轨道清空对齐，下一段从这里起
+            if (!zoomTrack.idle() || trackedZoomTarget != curPar.zoomTarget)
+                zoomTrack.jumpTo(std::log(double(std::max<int64_t>(1, curPar.zoomTarget))));
+            if (!panXTrack.idle() || !panYTrack.idle() || trackedSlideTarget != curPar.slideTarget) {
+                panXTrack.jumpTo(curPar.slideTarget.x);
+                panYTrack.jumpTo(curPar.slideTarget.y);
+            }
+            trackedZoomTarget = curPar.zoomTarget;
+            trackedSlideTarget = curPar.slideTarget;
+            zoomAnchorFrame.active = false;
         }
 
         constrainLongImage();

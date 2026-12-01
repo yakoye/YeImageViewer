@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include "ZoomAnimation.h"
 
 // 沉浸显示打开/关闭动画（Picasa 实测见 docs/沉浸显示对照Picasa-分析-20261129.md）：
 //   打开（1.40.0 起）：图片从 85% 轻轻放大到原位，图和压暗背景一起淡入，0.2 秒。
@@ -38,7 +39,8 @@ namespace ImmersiveTransition {
 
     inline Frame open(double elapsedMs) {
         const double t = progress(elapsedMs, OPEN_MS);
-        const double eased = easeOutCubic(t);
+        // 2026-12-01 维护者：时长和 85% 起点不变，曲线换成和缩放同一条「粘性流体」，起步更利落
+        const double eased = ZoomAnimation::viscousFluid(t);
         // 图和背景用同一条曲线淡入：任何一帧都不会出现「图已经在、背景还没压暗」的样子。
         return { OPEN_START_SCALE + (1 - OPEN_START_SCALE) * eased, eased, eased, t >= 1 };
     }

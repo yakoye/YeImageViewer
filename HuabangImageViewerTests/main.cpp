@@ -57,6 +57,7 @@
 #include "ReadingPolicy.h"
 #include "ReadingConfig.h"
 #include "ContinuousZoom.h"
+#include "ZoomAnimation.h"
 #include "AnimationControls.h"
 #include "ImageResampling.h"
 #include "ReadingLayout.h"
@@ -2524,6 +2525,82 @@ void expectExternalEditorConfig() {
     passOrFail("external editor image argument preserves spaces and Unicode with quotes",
         ExternalEditorConfig::quoteImageArgument(L"D:\\Pictures\\测试 图片.png") ==
             L"\"D:\\Pictures\\测试 图片.png\"");
+}
+
+void expectZoomAnimation() {
+    using namespace ZoomAnimation;
+    // 粘性流体：两端、单调，以及分析文档第五节的进度表（含 20 毫秒前瞻，1.09 秒和 0.6 秒两种时长）
+    bool monotonic = viscousFluid(0) == 0 && viscousFluid(1) == 1 && viscousFluid(-1) == 0 && viscousFluid(2) == 1;
+    for (int i = 1; i <= 1000; ++i) monotonic &= viscousFluid(i / 1000.0) >= viscousFluid((i - 1) / 1000.0);
+    passOrFail("viscous-fluid easing starts at 0, ends at 1 and never runs backwards", monotonic);
+    struct Row { double ms, longDuration, shortDuration; };
+    const Row table[] = { {50, .112, .327}, {100, .295, .653}, {150, .507, .822}, {200, .659, .909},
+        {300, .836, .976}, {400, .922, .994}, {600, .982, 1.0} };
+    bool matches = true;
+    for (const auto& r : table) {
+        matches &= std::abs(viscousFluid((r.ms + 20) / 1090.0) - r.longDuration) < 0.0015;
+        matches &= std::abs(viscousFluid((r.ms + 20) / 600.0) - r.shortDuration) < 0.0015;
+    }
+    passOrFail("viscous-fluid progress matches the Picasa table (20 ms look-ahead, 1.09 s and 0.6 s)", matches);
+
+    // 轨道：放完落在目标上；第一帧（0 毫秒）已经动了；放完的段并进基准值
+    Track track; track.jumpTo(0);
+    track.animateTo(10, 0, 0.6);
+    bool basics = track.value(0) > 0 && track.value(0) < 0.5 && std::abs(track.value(0.6) - 10) < 1e-9 &&
+        track.target() == 10 && !track.finished(0.3) && track.finished(0.59);
+    track.prune(0.6);
+    basics &= track.idle() && track.value(5) == 10;
+    passOrFail("an animation track lands exactly on its target, moves on the first frame and prunes finished segments", basics);
+
+    // 叠加：中途改目标，值和速度都不跳（逐毫秒采样，相邻差不超过整段平均速度的若干倍、且没有反向）
+    Track additive; additive.jumpTo(0);
+    additive.animateTo(100, 0, 0.6);
+    // 新段从「此刻」起算、求值多看 20 毫秒，所以追加那一帧会先走一小步（粘性流体起步慢，约为新增距离的 3.6%）——
+    // 这正是「一滚就动」的来源，和 Picasa 一致。其余每一毫秒速度都连续，全程不倒退。
+    double previous = additive.value(0), previousStep = 0, worstJump = 0, retargetStep = 0; bool forward = true;
+    for (int ms = 1; ms <= 1400; ++ms) {
+        const double now = ms / 1000.0;
+        const bool retarget = ms == 150 || ms == 260;
+        if (ms == 150) additive.animateTo(200, now, 0.6);   // 动画中再滚一格
+        if (ms == 260) additive.animateTo(300, now, 0.6);
+        const double v = additive.value(now);
+        const double step = v - previous;
+        forward &= step >= -1e-9;
+        if (retarget) retargetStep = std::max(retargetStep, step - previousStep);
+        else if (ms > 2 && ms != 151 && ms != 261) worstJump = std::max(worstJump, std::abs(step - previousStep));
+        previous = v; previousStep = step;
+    }
+    passOrFail("retargeting mid-animation never reverses, keeps speed continuous, and its first step is under 5% of the added distance",
+        forward && std::abs(additive.value(2) - 300) < 1e-9 && worstJump < 0.1 && retargetStep < 5.0);
+
+    // 滚轮：×1.15 一格；快滚停在「适合窗口 / 100%」；停在吸附点上的那一格被吃掉；慢滚照常越过；夹在上下限内
+    const double fit = 0.4, one = 1.0;
+    bool wheel = std::abs(nextWheelZoom(1.0, 1, fit, one, false, 0.01, 100) - 1.15) < 1e-12 &&
+        std::abs(nextWheelZoom(1.0, -2, fit, one, false, 0.01, 100) - 1 / (1.15 * 1.15)) < 1e-12 &&
+        std::abs(nextWheelZoom(1.0, 1.0 / 3, fit, one, false, 0.01, 100) - std::pow(1.15, 1.0 / 3)) < 1e-12;
+    wheel &= nextWheelZoom(0.95, 1, fit, one, true, 0.01, 100) == one;          // 快滚跨过 100%：停在 100%
+    wheel &= nextWheelZoom(one, 1, fit, one, true, 0.01, 100) == one;            // 正停在 100%：这格吃掉
+    wheel &= std::abs(nextWheelZoom(one, 1, fit, one, false, 0.01, 100) - 1.15) < 1e-12;  // 停手再滚：越过
+    wheel &= nextWheelZoom(0.42, -1, fit, one, true, 0.01, 100) == fit;          // 缩小方向同样吸附「适合窗口」
+    wheel &= nextWheelZoom(90, 3, fit, one, false, 0.01, 100) == 100 && nextWheelZoom(0.011, -3, fit, one, false, 0.01, 100) == 0.01;
+    wheel &= nextWheelZoom(0.3, 40, fit, one, true, 0.01, 100) == fit;           // 一次跨过两档：停在近的那档
+    passOrFail("wheel zoom steps x1.15 per notch, snaps to fit and 100% while scrolling fast, and stays in range", wheel);
+
+    // 锚点：缩放到任何倍率，锚点下的图片像素都还在原来的屏幕位置
+    const int vw = 1200, vh = 800, iw = 3000, ih = 2000;
+    const double zoomBase = 65536, zoom0 = 0.3 * zoomBase;
+    const double ax = 900, ay = 250;
+    const Slide s0{ 37, -12 };
+    const double sx = (ax - s0.x - (vw - iw * zoom0 / zoomBase) / 2) * zoomBase / zoom0;
+    const double sy = (ay - s0.y - (vh - ih * zoom0 / zoomBase) / 2) * zoomBase / zoom0;
+    bool anchored = true;
+    for (double z : { 0.3, 0.45, 1.0, 2.7, 0.05 }) {
+        const auto s = anchoredSlide(ax, ay, sx, sy, z * zoomBase, zoomBase, vw, vh, iw, ih);
+        const double left = s.x + (vw - iw * z) / 2, top = s.y + (vh - ih * z) / 2;
+        anchored &= std::abs(left + sx * z - ax) < 1e-6 && std::abs(top + sy * z - ay) < 1e-6;
+    }
+    anchored &= std::abs(anchoredSlide(ax, ay, sx, sy, zoom0, zoomBase, vw, vh, iw, ih).x - s0.x) < 1e-6;
+    passOrFail("anchored zoom keeps the pixel under the anchor at the same screen position at every zoom", anchored);
 }
 
 void expectHomeScreenLayout() {
@@ -5204,6 +5281,7 @@ int main(int argc, char* argv[]) {
     expectMonitorPlacement();
     expectEscapeBehavior();
     expectSettingsPage();
+    expectZoomAnimation();
     expectHomeScreenLayout();
     expectTextRendering();
     expectImageInfoPresentation();
