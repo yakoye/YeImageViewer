@@ -4,6 +4,8 @@
 #include "PrintAdjustments.h"
 #include "PrintLayout.h"
 #include "TextDrawer.h"
+#include "SettingsTheme.h"
+#include "SoftShapes.h"
 
 // 全局变量存储UI状态
 struct PrintParams {
@@ -63,45 +65,18 @@ private:
     int paperHeightTenthMm = 2970;
     HGLOBAL m_devMode = nullptr;
     HGLOBAL m_devNames = nullptr;
-    cv::Mat printerRes, buttonPrint, buttonNormal, buttonInvert, trackbarBg;
     cv::Mat m_inputBgrMat;  // 输入的图像
     cv::Mat m_uiCanvas;     // UI 画布
-    std::vector<cv::Mat> buttonColorMode;
+    // 统一界面第三批（docs/规范/统一界面设计.md）：原来顶上两行按钮和拖动条是资源图切片（中英各一套、深色靠反相），
+    // 现在全部按设置窗口的令牌现画：分段控件、次按钮、主按钮、圆角滑杆。命中区域和以前完全一样。
+    static const SettingsTheme::Colors& theme() { return SettingsTheme::get(GlobalVar::isCurrentUIDarkMode); }
     explicit Printer(std::nullptr_t){Init();}
 
     void Init() {
         textDrawer.setSize(24);
         smallText.setSize(20);
 
-        rcFileInfo rc;
-        rc = jarkUtils::GetResource(IDB_PNG_PRINTER_RES, L"PNG");
-        printerRes = cv::imdecode(cv::Mat(1, (int)rc.size, CV_8UC1, (uint8_t*)rc.ptr), cv::IMREAD_UNCHANGED);
-        m_uiCanvas = cv::Mat(winHeight, winWidth, CV_8UC4, jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG));
-
-        if (isChineseUI()) {
-            buttonColorMode.push_back(printerRes({ 0, 0, 400, 50 }));
-            buttonColorMode.push_back(printerRes({ 400, 0, 400, 50 }));
-            buttonColorMode.push_back(printerRes({ 0, 50, 400, 50 }));
-            buttonColorMode.push_back(printerRes({ 400, 50, 400, 50 }));
-
-            buttonNormal = printerRes({ 0, 100, 200, 50 });
-            buttonInvert = printerRes({ 200, 100, 200, 50 });
-
-            buttonPrint = printerRes({ 400, 100, 200, 50 });
-            trackbarBg = printerRes({ 0, 150, 800, 100 });
-        }
-        else {
-            buttonColorMode.push_back(printerRes({ 800, 0, 400, 50 }));
-            buttonColorMode.push_back(printerRes({ 1200, 0, 400, 50 }));
-            buttonColorMode.push_back(printerRes({ 800, 50, 400, 50 }));
-            buttonColorMode.push_back(printerRes({ 1200, 50, 400, 50 }));
-
-            buttonNormal = printerRes({ 800, 100, 200, 50 });
-            buttonInvert = printerRes({ 1000, 100, 200, 50 });
-
-            buttonPrint = printerRes({ 1200, 100, 200, 50 });
-            trackbarBg = printerRes({ 800, 150, 800, 100 });
-        }
+        m_uiCanvas = cv::Mat(winHeight, winWidth, CV_8UC4, jarkUtils::to_cv_scalar(theme().page));
 
         params.brightness = GlobalVar::settingParameter.printerBrightness;
         params.contrast = GlobalVar::settingParameter.printerContrast;
@@ -215,19 +190,54 @@ private:
             PrintLayout::MIN_PERCENT + t * (PrintLayout::MAX_PERCENT - PrintLayout::MIN_PERCENT))));
     }
 
+    // 选项按钮：选中 = 强调色描边、正文色；未选 = 卡片底 + 淡描边、次要文字色
     void drawOptionButton(const cv::Rect& rect, const char* text, bool selected) {
-        const auto fill = selected ? GlobalVar::currentTheme.CHECK : GlobalVar::currentTheme.BG_BTN;
-        cv::rectangle(m_uiCanvas, rect, jarkUtils::to_cv_scalar(fill), -1);
-        smallText.putAlignCenter(m_uiCanvas, rect, text, GlobalVar::currentTheme.FG);
+        const auto& t = theme();
+        if (selected) SoftShapes::fillOutlined(m_uiCanvas, rect, t.segmentOn, t.accent, SettingsTheme::RADIUS_CONTROL, 2);
+        else SoftShapes::fillOutlined(m_uiCanvas, rect, t.card, t.cardBorder, SettingsTheme::RADIUS_CONTROL, 1);   // 浅色主题下控件底和页底同色，用卡片底 + 淡描边
+        smallText.putAlignCenter(m_uiCanvas, rect, text, selected ? t.text : t.textMuted);
+    }
+    // 动作按钮（左转 / 右转 / 另存为）：次按钮，卡片底 + 控件描边
+    void drawActionButton(const cv::Rect& rect, const char* text) {
+        const auto& t = theme();
+        SoftShapes::fillOutlined(m_uiCanvas, rect, t.card, t.controlBorder, SettingsTheme::RADIUS_CONTROL, 1);
+        smallText.putAlignCenter(m_uiCanvas, rect, text, t.text);
+    }
+    // 顶上一行：颜色模式（4 段）、正色 / 反色（2 段）、另存为、打印（主按钮）。
+    // 命中仍按原来的 100 像素一列（见 onLButtonDown / onLButtonUp）。
+    void drawTopControls() {
+        const auto& t = theme();
+        cv::rectangle(m_uiCanvas, cv::Rect(0, 0, winWidth, OPTION_TOP), jarkUtils::to_cv_scalar(t.page), -1);
+        const char* modes[4]{ tr("彩色", "Color", "彩色"), tr("黑白", "Grayscale", "黑白"),
+            tr("黑白文档", "Document", "黑白文件"), tr("黑白抖动", "Dither", "黑白抖動") };
+        for (int i = 0; i < 4; ++i)
+            drawOptionButton({ i * 100 + 4, 8, 92, 34 }, modes[i], static_cast<int>(params.colorMode) == i);
+        drawOptionButton({ 404, 8, 92, 34 }, tr("正色", "Normal", "正色"), !params.invertColors);
+        drawOptionButton({ 504, 8, 92, 34 }, tr("反色", "Inverted", "反色"), params.invertColors);
+        drawActionButton({ 604, 8, 92, 34 }, tr("另存为", "Save as", "另存新檔"));
+        const cv::Rect print{ 704, 8, 92, 34 };
+        SoftShapes::fillRounded(m_uiCanvas, print, t.accent, SettingsTheme::RADIUS_CONTROL);
+        smallText.putAlignCenter(m_uiCanvas, print, tr("打印", "Print", "列印"), t.onAccent);
+
+        // 两条拖动条：标签 / 数值 / 滑杆（滑杆热区仍是 x 250~750）
+        const char* names[2]{ tr("亮度", "Brightness", "亮度"), tr("对比度", "Contrast", "對比"), };
+        const uint32_t values[2]{ params.brightness, params.contrast };
+        for (int i = 0; i < 2; ++i) {
+            const int y = 50 + i * 50;
+            smallText.putAlignLeft(m_uiCanvas, { 16, y + 10, 100, 30 }, names[i], t.text);
+            textDrawer.putAlignLeft(m_uiCanvas, { 120, y + 10, 120, 30 }, std::format("{:3} %", values[i]).c_str(), t.text);
+            drawProgressBar(m_uiCanvas, { 250, y + 10, 500, 30 }, values[i] / 200.0);
+        }
+        cv::line(m_uiCanvas, { 0, OPTION_TOP - 1 }, { winWidth, OPTION_TOP - 1 }, SoftShapes::scalar(t.divider), 1);
     }
 
     void drawOptionRows() {
         cv::rectangle(m_uiCanvas, cv::Rect(0, OPTION_TOP, winWidth, PREVIEW_TOP - OPTION_TOP),
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG), -1);
-        const auto fg = GlobalVar::currentTheme.FG;
+            jarkUtils::to_cv_scalar(theme().page), -1);
+        const auto fg = theme().text;
         smallText.putAlignCenter(m_uiCanvas, rotateLabelRect, tr("旋转", "Rotate", "旋轉"), fg);
-        drawOptionButton(rotateLeftRect, tr("左转 90°", "Left 90°", "左轉 90°"), false);
-        drawOptionButton(rotateRightRect, tr("右转 90°", "Right 90°", "右轉 90°"), false);
+        drawActionButton(rotateLeftRect, tr("左转 90°", "Left 90°", "左轉 90°"));
+        drawActionButton(rotateRightRect, tr("右转 90°", "Right 90°", "右轉 90°"));
         smallText.putAlignCenter(m_uiCanvas, rotateValueRect,
             std::format("{}°", (((params.rotation % 4) + 4) % 4) * 90).c_str(), fg);
 
@@ -247,17 +257,17 @@ private:
         drawProgressBar(m_uiCanvas, percentBarRect, static_cast<double>(params.percent - PrintLayout::MIN_PERCENT) /
             (PrintLayout::MAX_PERCENT - PrintLayout::MIN_PERCENT));
         smallText.putAlignCenter(m_uiCanvas, percentValueRect, std::format("{} %", params.percent).c_str(),
-            params.fitMode == PrintLayout::FitMode::Custom ? fg : GlobalVar::currentTheme.FG_LIGHT);
+            params.fitMode == PrintLayout::FitMode::Custom ? fg : theme().textMuted);
     }
 
     void drawPreview(const cv::Mat& adjustedBgra) {
         cv::rectangle(m_uiCanvas, cv::Rect(0, PREVIEW_TOP, winWidth, winHeight - PREVIEW_TOP),
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.BG), -1);
+            jarkUtils::to_cv_scalar(theme().page), -1);
         const auto page = previewPageRect(adjustedBgra.cols, adjustedBgra.rows);
         // 纸永远是白的，深色界面也一样，不然看不出留白
         cv::rectangle(m_uiCanvas, page, cv::Scalar(255, 255, 255, 255), -1);
         cv::rectangle(m_uiCanvas, cv::Rect(page.x - 1, page.y - 1, page.width + 2, page.height + 2),
-            jarkUtils::to_cv_scalar(GlobalVar::currentTheme.FG_LIGHT), 1);
+            jarkUtils::to_cv_scalar(theme().controlBorder), 1);
 
         const cv::Mat rotated = rotateQuarter(adjustedBgra, params.rotation);
         const auto layout = PrintLayout::layoutOnPage(rotated.cols, rotated.rows, page.width, page.height,
@@ -271,6 +281,18 @@ private:
     }
 
 public:
+    // 三语 × 浅深色把打印窗口画成 PNG，给改界面时人眼核对（--transform-render-selftest 的输出目录里 print-*.png）
+    static void renderSamples(const std::filesystem::path& directory){
+        const auto language=GlobalVar::settingParameter.UI_LANG;const bool dark=GlobalVar::isCurrentUIDarkMode;
+        cv::Mat sample(600,900,CV_8UC3);for(int y=0;y<sample.rows;++y)for(int x=0;x<sample.cols;++x)sample.at<cv::Vec3b>(y,x)=cv::Vec3b(uint8_t(x*255/899),uint8_t(y*255/599),uint8_t(160));
+        for(uint32_t lang=0;lang<3;++lang)for(bool theme:{false,true}){
+            GlobalVar::settingParameter.UI_LANG=lang;GlobalVar::isCurrentUIDarkMode=theme;
+            Printer printer(nullptr);printer.params.previewImage=sample;printer.params.colorMode=1;printer.drawingUI();
+            std::vector<uchar> png;cv::imencode(".png",printer.m_uiCanvas,png);
+            std::ofstream(directory/std::format("print-{}-{}.png",lang==0?"zh":lang==1?"en":"tw",theme?"dark":"light"),std::ios::binary).write(reinterpret_cast<const char*>(png.data()),png.size());
+        }
+        GlobalVar::settingParameter.UI_LANG=language;GlobalVar::isCurrentUIDarkMode=dark;
+    }
     static bool offscreenPreviewTest(){
         const auto language=GlobalVar::settingParameter.UI_LANG;const bool dark=GlobalVar::isCurrentUIDarkMode;bool okay=true;
         for(uint32_t lang=0;lang<3;++lang)for(bool theme:{false,true}){
@@ -526,14 +548,18 @@ public:
         cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
     }
 
+    // 滑杆：细轨道（控件描边色）+ 已选部分强调色 + 圆钮，和设置窗口的滑块同一个样子。rect 是热区，轨道画在它的竖直中线上。
     void drawProgressBar(cv::Mat& image, cv::Rect rect, double progress) {
-        cv::rectangle(image, rect, cv::Scalar(255, 0, 0, 255), 2);
-
-        const int progresswidth = static_cast<int>(rect.width * progress);
-        if (0 < progresswidth && progresswidth <= rect.width) {
-            rect.width = progresswidth;
-            cv::rectangle(image, rect, cv::Scalar(204, 72, 63, 255), -1);
-        }
+        const auto& t = theme();
+        progress = std::clamp(progress, 0.0, 1.0);
+        const int trackH = 4, cy = rect.y + rect.height / 2;
+        SoftShapes::fillRounded(image, { rect.x, cy - trackH / 2, rect.width, trackH }, t.controlBorder, trackH / 2);
+        const int filled = static_cast<int>(std::lround(rect.width * progress));
+        if (filled > 0) SoftShapes::fillRounded(image, { rect.x, cy - trackH / 2, filled, trackH }, t.accent, trackH / 2);
+        const double knobX = rect.x + rect.width * progress;
+        SoftShapes::fillDisc(image, knobX, cy, 9, t.card);
+        SoftShapes::strokeDisc(image, knobX, cy, 9, 1.5, t.controlBorder);
+        SoftShapes::fillDisc(image, knobX, cy, 5, t.accent);
     }
 
     // 反相
@@ -727,23 +753,7 @@ public:
         drawPreview(adjusted);
         drawOptionRows();
         
-        if (GlobalVar::isCurrentUIDarkMode) {
-            jarkUtils::overlayImg(m_uiCanvas, toInvertedMat(buttonColorMode[params.colorMode]), 0, 0);
-            jarkUtils::overlayImg(m_uiCanvas, toInvertedMat(params.invertColors ? buttonInvert : buttonNormal), 400, 0);
-            jarkUtils::overlayImg(m_uiCanvas, toInvertedMat(buttonPrint), 600, 0);
-            jarkUtils::overlayImg(m_uiCanvas, toInvertedMat(trackbarBg), 0, 50);
-        }
-        else {
-            jarkUtils::overlayImg(m_uiCanvas, buttonColorMode[params.colorMode], 0, 0);
-            jarkUtils::overlayImg(m_uiCanvas, params.invertColors ? buttonInvert : buttonNormal, 400, 0);
-            jarkUtils::overlayImg(m_uiCanvas, buttonPrint, 600, 0);
-            jarkUtils::overlayImg(m_uiCanvas, trackbarBg, 0, 50);
-        }
-        textDrawer.putAlignLeft(m_uiCanvas, { 120, 60, 120, 30 }, std::format("{:3} %", params.brightness).c_str(), GlobalVar::currentTheme.FG);
-        textDrawer.putAlignLeft(m_uiCanvas, { 120, 110, 120, 30 }, std::format("{:3} %", params.contrast).c_str(), GlobalVar::currentTheme.FG);
-
-        drawProgressBar(m_uiCanvas, { 250, 60, 500, 30 }, params.brightness / 200.0);
-        drawProgressBar(m_uiCanvas, { 250, 110, 500, 30 }, params.contrast / 200.0);
+        drawTopControls();
     }
 
     void idleTask() override {

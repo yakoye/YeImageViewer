@@ -127,7 +127,6 @@ IDB_PNG_TIPS            PNG                     "file\\tips.png"
 
 IDB_PNG_MAIN_RES        PNG                     "file\\mainRes.png"
 
-IDB_PNG_PRINTER_RES     PNG                     "file\\printerRes.png"
 
 IDB_PNG_DONATE_ALIPAY   PNG                     "file\\donate-alipay.png"
 

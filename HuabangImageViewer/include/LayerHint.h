@@ -16,7 +16,7 @@ inline constexpr int FADE_OUT_MS = 600;
 inline constexpr int TOTAL_MS = FADE_IN_MS + HOLD_MS + FADE_OUT_MS;
 
 // 「淡」靠这两个上限：底色最多 55% 不透明，文字也不是纯白。
-inline constexpr unsigned SURFACE_ARGB = 0x8C000000u;
+inline constexpr unsigned SURFACE_ARGB = 0x8C000000u;   // 维护者定的「淡」：不跟浮层统一的 92% 底
 inline constexpr unsigned SURFACE_HOVER_ARGB = 0xD9000000u;
 inline constexpr unsigned TEXT_ARGB = 0xFFE6E9EFu;
 

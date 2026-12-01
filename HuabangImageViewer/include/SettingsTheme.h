@@ -59,3 +59,17 @@ namespace SettingsTheme {
     inline constexpr int ICON_NAV = 18;
     inline constexpr int ICON_INLINE = 16;
 }
+
+// 图上浮层（工具栏、翻页钮、帧控制条、阅读条、悬停提示、Toast、图层按钮 / 提示、实况标记、全屏信息条）的令牌。
+// 压在照片上，任何照片上都要看得清：统一 92% 不透明的深色底 + 一圈淡淡的浅描边 + 浅色字
+// （docs/规范/统一界面设计.md 第 2 节、第三批）。原来各处各写各的：60%~94% 不等的近黑色、蓝灰描边，
+// 实况标记和信息条只有 55%，亮图上字发虚。对比度由单元测试按 WCAG 公式核对（压在纯白图上也 ≥ 4.5:1）。
+namespace OverlayTheme {
+    inline constexpr uint32_t SURFACE = 0xEB1F1F1Fu;        // 浮层底
+    inline constexpr uint32_t SURFACE_HOVER = 0xEF2F4566u;  // 可点浮层悬停（图层按钮、图层提示）
+    inline constexpr uint32_t BORDER = 0x33FFFFFFu;         // 1px 浅描边，深色照片上也分得出边
+    inline constexpr uint32_t TEXT = 0xFFF2F2F2u;
+    inline constexpr uint32_t ACCENT = 0xFF60A5FAu;
+    inline constexpr uint32_t SUCCESS = 0xEB103A1Fu;        // 成功类 Toast 的底（绿）
+    inline constexpr uint32_t SUCCESS_BORDER = 0x3F4ADE80u;
+}

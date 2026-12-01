@@ -12,7 +12,7 @@ class ColorWorkbenchPanel {
     enum {NavColor=410,NavHistory=411,NavFavorites=412,Search=420,Source=421,From=422,To=423,Flow=424,Results=425,
         Edit=431,Delete=432,Favorite=433,Jump=439,Capacity=440,Copies=441,Coordinates=442,Clear=444,Backup=445,Restore=446,
         Name=450,Tags=451,Hex=452,Status=460,NavPalette=480,NavTraditional=481,NavGradient=482,NavImage=483,
-        Open=510,Clipboard=511,Current=512,Count=513,Stop0=524,Angle=528,Kind=529,StopsLabel=530,AngleLabel=531,KindLabel=532};
+        Open=510,Clipboard=511,Current=512,Count=513,Stop0=524,Angle=528,Kind=529,StopsLabel=530,AngleLabel=531,KindLabel=532,FromLabel=533,ToLabel=534,CapacityLabel=535};
     HWND owner=nullptr;int dpi=96,page_=0;bool updating=false,searching=false,editing=false,gradientEditing=false;
     std::filesystem::path path_;ColorFlowView view,results;
     std::vector<ColorLibrary::Record> records;std::vector<ColorFlow::Item> rows,searchRows;
@@ -30,6 +30,11 @@ class ColorWorkbenchPanel {
     void status(const wchar_t* value,bool transient=true){SetDlgItemTextW(owner,Status,value);if(transient)SetTimer(owner,74,1800,nullptr);else KillTimer(owner,74);}  // 74：一次性提示自动清空
     void failure(){status(trW(L"操作失败，数据未报告保存成功；请检查数值、权限或备份",L"Operation failed; data not reported as saved",L"操作失敗，資料未報告儲存成功；請檢查數值、權限或備份"));}
     void control(const wchar_t* cls,const wchar_t* label,int id,DWORD style=0){const auto child=CreateWindowExW(0,cls,label,WS_CHILD|WS_TABSTOP|style,0,0,1,1,owner,reinterpret_cast<HMENU>(INT_PTR(id)),GetModuleHandleW(nullptr),nullptr);if(wcscmp(cls,L"EDIT")==0)SendMessageW(child,EM_SETLIMITTEXT,160,0);}
+    // 两态选项一律用开关（docs/规范/统一界面设计.md 第二批）：原来是 Win32 复选框，和设置窗口的开关不是一个样子。
+    // 控件是 owner-draw 按钮（颜色面板统一把按钮转成 owner-draw，悬停反馈也由那边挂上），开 / 关存在按钮的窗口属性里。
+    static constexpr const wchar_t* TOGGLE_PROPERTY=L"HuabangToggleOn";
+    bool toggled(int id)const{return GetPropW(GetDlgItem(owner,id),TOGGLE_PROPERTY)!=nullptr;}
+    void setToggled(int id,bool on){const HWND child=GetDlgItem(owner,id);if(on)SetPropW(child,TOGGLE_PROPERTY,reinterpret_cast<HANDLE>(1));else RemovePropW(child,TOGGLE_PROPERTY);InvalidateRect(child,nullptr,FALSE);}
     bool confirm(const std::wstring& question){return MessageBoxW(owner,question.c_str(),trW(L"颜色数据",L"Color data",L"色彩資料"),MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)==IDYES;}
     static long long suffix(const std::wstring& key){const auto slash=key.find_last_of(L'/');if(slash==std::wstring::npos)return 0;try{return std::stoll(key.substr(slash+1));}catch(...){return 0;}}
     // 库里存的是 UTC 的 ISO 时间（2026-11-30T10:15:48.185Z）。界面上分组用本地日期、行里用本地时分秒。
@@ -86,11 +91,11 @@ class ColorWorkbenchPanel {
     bool saveEdit(){if(!editing)return true;try{const auto color=ColorValue::parse(text(Hex));if(!color){status(trW(L"HEX无效，修改未保存",L"Invalid HEX; changes not saved",L"HEX無效，修改未儲存"));return false;}
         ColorLibrary::Store(path_).favorite(*color,text(Name),text(Tags),editedRecord);return true;}catch(...){failure();return false;}}
     void savePreferences(){if(updating)return;try{ColorLibrary::Store store(path_);const auto old=store.preferences();auto next=old;const int values[]{100,500,1000,5000,0};const int i=int(SendDlgItemMessageW(owner,Capacity,CB_GETCURSEL,0,0));if(i<0||i>4)return;
-        next.capacity=values[i];next.recordCopies=SendDlgItemMessageW(owner,Copies,BM_GETCHECK,0,0)==BST_CHECKED;next.coordinates=SendDlgItemMessageW(owner,Coordinates,BM_GETCHECK,0,0)==BST_CHECKED;
+        next.capacity=values[i];next.recordCopies=toggled(Copies);next.coordinates=toggled(Coordinates);
         if(next.capacity&&next.capacity!=old.capacity&&store.count(false)>next.capacity&&!confirm(std::wstring(trW(L"只保留最新历史，超出部分将删除。继续？",L"Keep only newest history and remove older entries?",L"只保留最新歷史，超出部分將刪除。繼續？")))){preferences();return;}
         store.preferences(next);reload(true);
     }catch(...){failure();}}
-    void preferences(){try{const auto p=ColorLibrary::Store(path_).preferences();updating=true;const int values[]{100,500,1000,5000,0};for(int i=0;i<5;++i)if(values[i]==p.capacity)SendDlgItemMessageW(owner,Capacity,CB_SETCURSEL,i,0);SendDlgItemMessageW(owner,Copies,BM_SETCHECK,p.recordCopies?BST_CHECKED:BST_UNCHECKED,0);SendDlgItemMessageW(owner,Coordinates,BM_SETCHECK,p.coordinates?BST_CHECKED:BST_UNCHECKED,0);updating=false;}catch(...){updating=false;failure();}}
+    void preferences(){try{const auto p=ColorLibrary::Store(path_).preferences();updating=true;const int values[]{100,500,1000,5000,0};for(int i=0;i<5;++i)if(values[i]==p.capacity)SendDlgItemMessageW(owner,Capacity,CB_SETCURSEL,i,0);setToggled(Copies,p.recordCopies);setToggled(Coordinates,p.coordinates);updating=false;}catch(...){updating=false;failure();}}
 public:
     static constexpr int NAV_WIDTH=96;
     static constexpr int SEARCH_ID=Search; // 左栏顶上的搜索框，颜色面板据此给它画侧栏底色
@@ -107,10 +112,12 @@ public:
         const std::pair<int,const wchar_t*> navigation[]{{NavColor,trW(L"颜色",L"Color",L"色彩")},{NavHistory,trW(L"取色历史",L"History",L"取色歷史")},{NavPalette,trW(L"色卡",L"Palettes",L"色卡")},{NavTraditional,trW(L"传统色",L"Traditional",L"傳統色")},{NavGradient,trW(L"渐变色",L"Gradients",L"漸層色")},{NavImage,trW(L"图片色卡",L"Image palette",L"圖片色卡")},{NavFavorites,trW(L"收藏颜色",L"Favorites",L"收藏色彩")}};
         for(const auto& [id,label]:navigation)control(L"BUTTON",label,id);control(L"EDIT",L"",Search,ES_AUTOHSCROLL);SendDlgItemMessageW(owner,Search,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(trW(L"搜索全部",L"Search all",L"搜尋全部")));
         control(L"COMBOBOX",L"",Source,CBS_DROPDOWNLIST);for(const auto* label:{trW(L"全部来源",L"All sources",L"全部來源"),trW(L"屏幕取色",L"Screen",L"螢幕取色"),trW(L"颜色编辑",L"Editor",L"色彩編輯")})SendDlgItemMessageW(owner,Source,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));SendDlgItemMessageW(owner,Source,CB_SETCURSEL,0,0);
-        for(int id:{From,To,Name,Tags,Hex})control(L"EDIT",L"",id,ES_AUTOHSCROLL);SendDlgItemMessageW(owner,From,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"≥ YYYY-MM-DD"));SendDlgItemMessageW(owner,To,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"≤ YYYY-MM-DD"));
+        for(int id:{From,To,Name,Tags,Hex})control(L"EDIT",L"",id,ES_AUTOHSCROLL);SendDlgItemMessageW(owner,From,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"YYYY-MM-DD"));SendDlgItemMessageW(owner,To,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"YYYY-MM-DD"));
         SendDlgItemMessageW(owner,Name,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(trW(L"名称",L"Name",L"名稱")));SendDlgItemMessageW(owner,Tags,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(trW(L"标签",L"Tags",L"標籤")));SendDlgItemMessageW(owner,Hex,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"HEX"));
         control(L"COMBOBOX",L"",Capacity,CBS_DROPDOWNLIST);for(const auto* label:{L"100",L"500",L"1000",L"5000",trW(L"无限",L"Unlimited",L"無限")})SendDlgItemMessageW(owner,Capacity,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label));
-        control(L"BUTTON",trW(L"复制即记录",L"Record copies",L"複製即記錄"),Copies,BS_AUTOCHECKBOX);control(L"BUTTON",trW(L"保留坐标",L"Keep coordinates",L"保留座標"),Coordinates,BS_AUTOCHECKBOX);
+        control(L"BUTTON",trW(L"复制即记录",L"Record copies",L"複製即記錄"),Copies);control(L"BUTTON",trW(L"保留坐标",L"Keep coordinates",L"保留座標"),Coordinates);
+        // 输入框必须有标签：日期筛选原来只有占位文字「≥ YYYY-MM-DD」，条数下拉框什么都没写
+        control(L"STATIC",trW(L"从",L"From",L"從"),FromLabel,SS_CENTERIMAGE);control(L"STATIC",trW(L"到",L"To",L"到"),ToLabel,SS_CENTERIMAGE);control(L"STATIC",trW(L"最多保留",L"Keep",L"最多保留"),CapacityLabel,SS_CENTERIMAGE);
         for(const auto& [id,label]:std::initializer_list<std::pair<int,const wchar_t*>>{{Clear,trW(L"清空历史",L"Clear history",L"清空歷史")},{Backup,trW(L"备份",L"Backup",L"備份")},{Restore,trW(L"恢复备份",L"Restore backup",L"還原備份")},{Open,trW(L"导入图片",L"Open images",L"匯入圖片")},{Clipboard,trW(L"粘贴图片",L"Paste image",L"貼上圖片")},{Current,trW(L"当前图片",L"Current image",L"目前圖片")}})control(L"BUTTON",label,id);
         control(L"COMBOBOX",L"",Count,CBS_DROPDOWNLIST);for(int count:{3,5,6,8,12}){const auto label=std::to_wstring(count)+trW(L" 色",L" colors",L" 色");SendDlgItemMessageW(owner,Count,CB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()));}SendDlgItemMessageW(owner,Count,CB_SETCURSEL,2,0);control(L"STATIC",L"",Status);
         for(int i=0;i<4;++i)control(L"EDIT",L"",Stop0+i,ES_AUTOHSCROLL);control(L"EDIT",L"90",Angle,ES_AUTOHSCROLL);control(L"COMBOBOX",L"",Kind,CBS_DROPDOWNLIST);
@@ -122,10 +129,17 @@ public:
     void layout(int width,int height,int density,HFONT font){dpi=density;const int x=NAV_WIDTH+14,w=width-x-12;
         const auto place=[&](int id,int px,int py,int pw,int ph,bool visible=true){const auto child=GetDlgItem(owner,id);MoveWindow(child,s(px),s(py),s(pw),s(ph),TRUE);ShowWindow(child,visible?SW_SHOW:SW_HIDE);SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);};
         place(Search,6,12,NAV_WIDTH-12,28);const int navigation[]{NavColor,NavHistory,NavPalette,NavTraditional,NavGradient,NavImage,NavFavorites};for(int i=0;i<7;++i)place(navigation[i],6,52+i*40,NAV_WIDTH-12,32);
-        const int contentControls[]{Source,From,To,Capacity,Copies,Coordinates,Clear,Backup,Restore,Name,Tags,Hex,Status,Open,Clipboard,Current,Count,Stop0,Stop0+1,Stop0+2,Stop0+3,Angle,Kind,StopsLabel,AngleLabel,KindLabel};
+        const int contentControls[]{Source,From,To,Capacity,Copies,Coordinates,Clear,Backup,Restore,Name,Tags,Hex,Status,Open,Clipboard,Current,Count,Stop0,Stop0+1,Stop0+2,Stop0+3,Angle,Kind,StopsLabel,AngleLabel,KindLabel,FromLabel,ToLabel,CapacityLabel};
         for(int id:contentControls)ShowWindow(GetDlgItem(owner,id),SW_HIDE);
         const bool history=page_==1&&!searching,favorites=page_==2&&!searching,images=page_==6&&!searching;int top=12,bottom=height-30;
-        if(history){place(Source,x,12,110,160);place(From,x+120,12,114,26);place(To,x+244,12,114,26);place(Capacity,x+370,12,88,180);place(Copies,x,48,160,26);place(Coordinates,x+174,48,160,26);top=84;}
+        if(history){
+            // 一行：[全部来源 ▾]  从 [日期]  到 [日期]  最多保留 [1000 ▾]；下一行两个开关
+            const bool zh=isChineseUI();const int fromW=zh?18:36,toW=zh?18:22,keepW=zh?56:34;int cx=x;
+            place(Source,cx,12,104,160);cx+=114;
+            place(FromLabel,cx,12,fromW,26);cx+=fromW+4;place(From,cx,12,96,26);cx+=106;
+            place(ToLabel,cx,12,toW,26);cx+=toW+4;place(To,cx,12,96,26);cx+=110;
+            place(CapacityLabel,cx,12,keepW,26);cx+=keepW+4;place(Capacity,cx,12,84,180);
+            place(Copies,x,48,170,26);place(Coordinates,x+184,48,170,26);top=84;}
         if(history||favorites){place(Clear,x,height-62,100,26,history);place(Backup,x+110,height-62,72,26);place(Restore,x+192,height-62,114,26);bottom=height-70;}
         if(favorites&&editing){place(Name,x,12,150,26);place(Tags,x+158,12,220,26);place(Hex,x+386,12,150,26);top=48;}
         if(images){place(Open,x,12,96,26);place(Clipboard,x+104,12,96,26);place(Current,x+208,12,96,26);place(Count,x+312,12,96,150);top=48;}
@@ -158,7 +172,20 @@ public:
     void wheel(short delta){if(searching)results.wheel(delta);else if(page_!=0)view.wheel(delta);}
     void theme(bool dark){view.theme(dark);results.theme(dark);}
     bool canClose(){return !editing||saveEdit();}
-    bool draw(const DRAWITEMSTRUCT&,bool,HFONT){return false;}
+    // 开关：轨道 36×20、圆钮；开 = 强调色轨道 + 白钮靠右，关 = 控件底 + 描边 + 灰钮靠左；悬停描边加深。文字在右边。
+    bool draw(const DRAWITEMSTRUCT& item,bool dark,HFONT font){
+        if(item.CtlID!=Copies&&item.CtlID!=Coordinates)return false;
+        const auto& t=SettingsTheme::get(dark);const int w=item.rcItem.right-item.rcItem.left,h=item.rcItem.bottom-item.rcItem.top;
+        SoftShapes::Canvas canvas(w,h);if(!canvas.valid())return true;canvas.clear(t.page);
+        const bool on=GetPropW(item.hwndItem,TOGGLE_PROPERTY)!=nullptr,hot=ControlFeedback::hot(item.hwndItem),focused=(item.itemState&ODS_FOCUS)!=0;
+        const int tw=s(36),th=s(20),ty=(h-th)/2;
+        if(on)SoftShapes::fillRounded(canvas.mat,{0,ty,tw,th},hot?t.text:t.accent,th/2);
+        else SoftShapes::fillOutlined(canvas.mat,{0,ty,tw,th},t.control,hot||focused?t.text:t.controlBorder,th/2,std::max(1,s(1)));
+        if(on&&hot)SoftShapes::fillRounded(canvas.mat,{std::max(1,s(1)),ty+std::max(1,s(1)),tw-2*std::max(1,s(1)),th-2*std::max(1,s(1))},t.accent,th/2);
+        const double knob=th/2.0-s(4);SoftShapes::fillDisc(canvas.mat,on?tw-th/2.0:th/2.0,ty+th/2.0,knob,on?t.onAccent:(hot?t.text:t.textMuted));
+        canvas.flush();SetBkMode(canvas.dc(),TRANSPARENT);SelectObject(canvas.dc(),font);SetTextColor(canvas.dc(),SoftShapes::colorref(t.text));
+        wchar_t label[128]{};GetWindowTextW(item.hwndItem,label,128);RECT r{tw+s(10),0,w,h};DrawTextW(canvas.dc(),label,-1,&r,DT_SINGLELINE|DT_VCENTER|DT_LEFT|DT_END_ELLIPSIS|DT_NOPREFIX);
+        canvas.blit(item.hDC,item.rcItem.left,item.rcItem.top);return true;}
     void addImage(const cv::Mat& image,const std::wstring& name){const int counts[]{3,5,6,8,12};const int choice=std::clamp(int(SendDlgItemMessageW(owner,Count,CB_GETCURSEL,0,0)),0,4);const auto colors=ColorCatalog::extract(image,counts[choice]);
         if(colors.empty()){status(trW(L"图片没有有效非透明颜色",L"No non-transparent image colors",L"圖片沒有有效非透明色彩"));return;}ColorLibrary::Asset asset;asset.kind=2;asset.name=name;asset.group=trW(L"图片色卡",L"Image palettes",L"圖片色卡");for(const auto& c:colors){asset.colors.push_back(c.color);asset.weights.push_back(int(std::lround(c.fraction*1000000)));}ColorLibrary::Store(path_).asset(asset);reload(true);}
     void startImages(std::vector<std::filesystem::path> files){if(files.empty())return;if(imageRunning){status(trW(L"正在处理上一批图片",L"Previous image batch is still running",L"正在處理上一批圖片"));return;}if(imageWorker.joinable())imageWorker.join();
@@ -203,7 +230,8 @@ public:
         if(selected&&(id==Edit||id==Delete||id==Favorite||id==Jump))return perform(id,*selected);
         if((id>=NavColor&&id<=NavFavorites)||(id>=NavPalette&&id<=NavImage)){if(editing&&!saveEdit())return true;editing=gradientEditing=false;if(!searching)offsets[page_]=view.scroll();page_=id>=NavPalette?id-NavPalette+3:id-NavColor;updating=true;SetDlgItemTextW(owner,Search,L"");updating=false;searching=false;searchRows.clear();{std::lock_guard lock(searchMutex);++searchGeneration;searchPending=false;readyGeneration=0;}KillTimer(owner,71);KillTimer(owner,73);try{ColorLibrary::Store(path_).page(page_);}catch(...){failure();}reload();SendMessageW(owner,WM_SIZE,0,0);view.restoreScroll(offsets[page_]);return true;}
         if(id==Search&&notice==EN_CHANGE){SetTimer(owner,71,250,nullptr);return true;}if((id==From||id==To)&&notice==EN_CHANGE){reload();return true;}if(id==Source&&notice==CBN_SELCHANGE){reload();return true;}
-        if((id==Capacity&&notice==CBN_SELCHANGE)||((id==Copies||id==Coordinates)&&notice==BN_CLICKED)){savePreferences();return true;}
+        if((id==Copies||id==Coordinates)&&notice==BN_CLICKED){setToggled(id,!toggled(id));savePreferences();return true;}
+        if(id==Capacity&&notice==CBN_SELCHANGE){savePreferences();return true;}
         if((id==Name||id==Tags||id==Hex)&&notice==EN_KILLFOCUS){if(saveEdit())reload(true);return true;}
         if((id>=Stop0&&id<Stop0+4&&notice==EN_CHANGE)||(id==Angle&&notice==EN_CHANGE)||(id==Kind&&notice==CBN_SELCHANGE)){updateGradient();return true;}
         try{if(id==Open){openImages();return true;}if(id==Clipboard){pasteImage();return true;}if(id==Current){const auto image=ColorCatalog::getCurrent();if(image.empty())status(trW(L"没有当前图片，请先在看图窗口打开",L"No current image; open in viewer first",L"沒有目前圖片，請先在看圖視窗開啟"));else addImage(image,trW(L"当前图片",L"Current image",L"目前圖片"));return true;}

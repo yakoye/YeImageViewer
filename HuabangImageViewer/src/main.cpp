@@ -1367,7 +1367,7 @@ public:
         if (!readingEnabled()) return;
         const int width = std::max(1, (canvas.cols - 16) / 7);
         const int y = canvas.rows - 44;
-        auto surface = roundedSurface(canvas.cols - 16, 36, 6, 0xEF1B202Au, 0xFF526077u);
+        auto surface = roundedSurface(canvas.cols - 16, 36, 6, OverlayTheme::SURFACE, OverlayTheme::BORDER);
         jarkUtils::overlayImg(canvas, surface, 8, y);
         const char* labels[] = {readerDouble() ? tr("双页", "Double", "雙頁") : tr("单页", "Single", "單頁"),
             readerHorizontal() ? tr("横向", "Horizontal", "橫向") : tr("纵向", "Vertical", "縱向"),
@@ -3894,6 +3894,16 @@ public:
         const bool queueOkay=queue.get().action==ActionENUM::refresh&&queue.get().action==ActionENUM::nextImg&&queue.get().action==ActionENUM::refresh&&queue.get().action==ActionENUM::none;
         if(!queueOkay)++failed;log<<(queueOkay?"PASS ":"FAIL ")<<"refresh coalescing preserves action order\n";
         const bool printOkay=Printer::offscreenPreviewTest();if(!printOkay)++failed;log<<(printOkay?"PASS ":"FAIL ")<<"print percentages stay outside preview\n";
+        Printer::renderSamples(directory);
+        {   // 浮层圆角底：四个角外面全透明（原来直角描边会在角上留线头），上边中点是描边色，中心是填充色
+            const auto surface=roundedSurface(120,40,12,OverlayTheme::SURFACE,OverlayTheme::BORDER);
+            const auto at=[&](int x,int y){return surface.at<cv::Vec4b>(y,x);};
+            const bool cornersClear=at(0,0)[3]==0&&at(119,0)[3]==0&&at(0,39)[3]==0&&at(119,39)[3]==0&&at(1,1)[3]==0;
+            const bool edge=at(60,0)[3]>0&&at(60,0)[2]>at(60,20)[2];
+            const bool center=at(60,20)[3]==(OverlayTheme::SURFACE>>24)&&at(60,20)[2]==((OverlayTheme::SURFACE>>16)&0xFF);
+            const bool okay=cornersClear&&edge&&center;okay?++passed:++failed;
+            log<<(okay?"PASS ":"FAIL ")<<"overlay surfaces keep their border on the rounded corners\n";
+        }
         const bool printOptionsOkay=Printer::offscreenOptionsTest();if(!printOptionsOkay)++failed;log<<(printOptionsOkay?"PASS ":"FAIL ")<<"print rotation, paper orientation, fill and custom size reach the preview\n";
         for(bool dark:{false,true})for(uint32_t level=0;level<4;++level){
             cv::Mat canvas(100,120,CV_8UC4,cv::Scalar(80,100,120,255));
@@ -3918,7 +3928,7 @@ public:
             if(!retained||!restored)++failed;
             log<<(retained&&restored?"PASS ":"FAIL ")<<"same-image transform and reopen policy mode="<<mode<<"\n";
         }
-        log<<"passed="<<passed<<" failed="<<failed<<"\n";return failed==0&&passed==48;
+        log<<"passed="<<passed<<" failed="<<failed<<"\n";return failed==0&&passed==49;
     }
 
     void saveCurrentImageCopy() {
@@ -5419,18 +5429,33 @@ public:
 
     static cv::Mat roundedSurface(int width, int height, int radius,
         uint32_t fill, uint32_t border = 0) {
-        cv::Mat surface(height, width, CV_8UC4, cv::Scalar(0, 0, 0, 0));
-        radius = std::clamp(radius, 1, std::min(width, height) / 2);
-        const auto fillColor = jarkUtils::to_cv_scalar(fill);
-        cv::rectangle(surface, { radius, 0, width - radius * 2, height }, fillColor, -1, cv::LINE_AA);
-        cv::rectangle(surface, { 0, radius, width, height - radius * 2 }, fillColor, -1, cv::LINE_AA);
-        cv::circle(surface, { radius, radius }, radius, fillColor, -1, cv::LINE_AA);
-        cv::circle(surface, { width - radius - 1, radius }, radius, fillColor, -1, cv::LINE_AA);
-        cv::circle(surface, { radius, height - radius - 1 }, radius, fillColor, -1, cv::LINE_AA);
-        cv::circle(surface, { width - radius - 1, height - radius - 1 }, radius, fillColor, -1, cv::LINE_AA);
-        if (border != 0)
-            cv::rectangle(surface, { 0, 0, width - 1, height - 1 },
-                jarkUtils::to_cv_scalar(border), 1, cv::LINE_AA);
+        // 按像素算到圆角矩形边的有向距离，填充和 1px 描边都按覆盖率抗锯齿，描边沿圆角走。
+        // 原来描边是 cv::rectangle 画的直角框，压在圆角填充上，四个角各露出一截直角线头，
+        // 看上去「既不是圆角也不是直角」（维护者 2026-12-01）。
+        cv::Mat surface(std::max(1, height), std::max(1, width), CV_8UC4, cv::Scalar(0, 0, 0, 0));
+        width = surface.cols; height = surface.rows;
+        const double r = std::clamp(radius, 1, std::max(1, std::min(width, height) / 2));
+        const double halfW = width / 2.0, halfH = height / 2.0;
+        const double fa = (fill >> 24) / 255.0, ba = (border >> 24) / 255.0;
+        const double fc[3]{ double(fill & 0xFF), double((fill >> 8) & 0xFF), double((fill >> 16) & 0xFF) };
+        const double bc[3]{ double(border & 0xFF), double((border >> 8) & 0xFF), double((border >> 16) & 0xFF) };
+        for (int y = 0; y < height; ++y) {
+            auto* row = surface.ptr<cv::Vec4b>(y);
+            const double qy = std::abs(y + 0.5 - halfH) - (halfH - r);
+            for (int x = 0; x < width; ++x) {
+                const double qx = std::abs(x + 0.5 - halfW) - (halfW - r);
+                const double outside = std::hypot(std::max(qx, 0.0), std::max(qy, 0.0)) + std::min(std::max(qx, qy), 0.0) - r;
+                const double inside = std::clamp(0.5 - outside, 0.0, 1.0);
+                if (inside <= 0) continue;
+                const double ring = border ? inside - std::clamp(0.5 - (outside + 1.0), 0.0, 1.0) : 0.0;
+                const double fillA = fa * inside, borderA = ba * ring;
+                const double outA = borderA + fillA * (1.0 - borderA);
+                if (outA <= 0) continue;
+                for (int c = 0; c < 3; ++c)
+                    row[x][c] = static_cast<uint8_t>(std::lround((bc[c] * borderA + fc[c] * fillA * (1.0 - borderA)) / outA));
+                row[x][3] = static_cast<uint8_t>(std::lround(outA * 255.0));
+            }
+        }
         return surface;
     }
 
@@ -5546,14 +5571,14 @@ public:
         if(CanBrowseLayers()){
             const auto r=OverlayLayout::layerButtonRect(canvas.cols,canvas.rows,overlayDpi());
             const bool hover=r.contains(mousePos.x,mousePos.y);
-            const auto surface=roundedSurface(r.width,r.height,std::max(2,r.height/5),hover?0xEF395A88u:0xD10D0F14u);
+            const auto surface=roundedSurface(r.width,r.height,std::max(2,r.height/5),hover?OverlayTheme::SURFACE_HOVER:OverlayTheme::SURFACE,OverlayTheme::BORDER);
             jarkUtils::overlayImg(canvas,surface,r.x,r.y);
             textDrawer.setSize(std::max(10,r.height/2));
             textDrawer.putAlignCenter(canvas,toCvRect(r),tr("图层","Layers","圖層"),0xFFFFFFFFu);
         }
         const auto toolbar = OverlayLayout::toolbarRect(canvas.cols, canvas.rows, overlayDpi());
         auto pill = roundedSurface(toolbar.width, toolbar.height,
-            std::max(8, toolbar.height / 3), 0xD10D0F14u, OverlayLayout::TOOLBAR_BORDER);
+            std::max(8, toolbar.height / 3), OverlayTheme::SURFACE, OverlayTheme::BORDER);
         jarkUtils::overlayImg(canvas, pill, toolbar.x, toolbar.y);
 
         const int scale = OverlayLayout::toolbarScale(canvas.cols, overlayDpi());
@@ -5657,7 +5682,7 @@ public:
                 hovered.x + hovered.width / 2, toolbar.y,
                 textDrawer.measureWidth(tooltip, true), textDrawer.getSize(), overlayDpi());
             auto surface = roundedSurface(hint.width, hint.height, HintLayout::scale(7, overlayDpi()),
-                0xE6000000u, 0x1AFFFFFFu);
+                OverlayTheme::SURFACE, OverlayTheme::BORDER);
             jarkUtils::overlayImg(canvas, surface, hint.x, hint.y);
             textDrawer.putAlignCenter(canvas,
                 { hint.x, hint.y, hint.width, hint.height }, tooltip, 0xFFE8EAF0u);
@@ -5693,7 +5718,7 @@ public:
 
         const int x = (canvas.cols - width) / 2;
         const int y = scale(14);
-        auto surface = roundedSurface(width, height, scale(7), 0xE6000000u, 0x1AFFFFFFu);
+        auto surface = roundedSurface(width, height, scale(7), OverlayTheme::SURFACE, OverlayTheme::BORDER);
         jarkUtils::overlayImg(canvas, surface, x, y);
 
         textDrawer.setSize(TextRenderingPolicy::scaledPixelSize(
@@ -5734,7 +5759,7 @@ public:
         if (rect.empty())
             return;
 
-        auto surface = roundedSurface(rect.width, rect.height, scale(7), 0xE6103A1Fu, 0x3F4ADE80u);
+        auto surface = roundedSurface(rect.width, rect.height, scale(7), OverlayTheme::SUCCESS, OverlayTheme::SUCCESS_BORDER);
         jarkUtils::overlayImg(canvas, surface, rect.x, rect.y);
 
         const int padding = scale(13);
@@ -5819,7 +5844,7 @@ public:
             return;
 
         auto surface = roundedSurface(rect.width, rect.height, rect.height / 3,
-            0x8C000000u, 0x33FFFFFFu);
+            OverlayTheme::SURFACE, OverlayTheme::BORDER);
         jarkUtils::overlayImg(canvas, surface, rect.x, rect.y);
         const int padding = FullscreenInfoBar::scaled(FullscreenInfoBar::LOGICAL_PADDING_X, dpi);
         textDrawer.putAlignLeft(canvas,
@@ -5899,7 +5924,7 @@ public:
         const cv::Rect roi(r.x, r.y, r.width, r.height);
         const cv::Mat before = opacity < 255 ? canvas(roi).clone() : cv::Mat();
         auto surface = roundedSurface(r.width, r.height, r.height / 2,
-            layerHintHovered ? LayerHint::SURFACE_HOVER_ARGB : LayerHint::SURFACE_ARGB);
+            layerHintHovered ? LayerHint::SURFACE_HOVER_ARGB : LayerHint::SURFACE_ARGB, OverlayTheme::BORDER);
         jarkUtils::overlayImg(canvas, surface, r.x, r.y);
 
         // 图层图标：上面一块菱形，下面一道折线，像两张叠着的纸
@@ -5953,7 +5978,7 @@ public:
             // 圆形底：抗锯齿实心圆 + 一圈半透明白描边（roundedSurface 带的是矩形描边，小尺寸下看着是个方块）
             cv::Mat chip(rect.height, rect.width, CV_8UC4, cv::Scalar(0, 0, 0, 0));
             const int sub = 16, center = rect.width * sub / 2, radius = rect.width * sub / 2 - sub;
-            cv::circle(chip, { center, center }, radius, jarkUtils::to_cv_scalar(emphasized ? 0xD9000000u : 0x8C000000u),
+            cv::circle(chip, { center, center }, radius, jarkUtils::to_cv_scalar(emphasized ? OverlayTheme::SURFACE_HOVER : OverlayTheme::SURFACE),
                 cv::FILLED, cv::LINE_AA, 4);
             cv::circle(chip, { center, center }, radius, jarkUtils::to_cv_scalar(0x40FFFFFFu),
                 std::max(1, dpi / USER_DEFAULT_SCREEN_DPI), cv::LINE_AA, 4);
@@ -5973,7 +5998,7 @@ public:
         // 悬停或正在出声播放时底色加深，示意这是个可操作的东西
         const bool emphasized = liveBadgeHovered || (livePlayback.active && livePlayback.withSound);
         auto surface = roundedSurface(rect.width, rect.height, rect.height / 2,
-            emphasized ? 0xD9000000u : 0x8C000000u, 0x33FFFFFFu);
+            emphasized ? OverlayTheme::SURFACE_HOVER : OverlayTheme::SURFACE, OverlayTheme::BORDER);
         jarkUtils::overlayImg(canvas, surface, rect.x, rect.y);
 
         drawLiveIcon(canvas, rect.x + (LivePhotoBadge::LOGICAL_PADDING_LEFT + LivePhotoBadge::LOGICAL_ICON_SIZE / 2.0) * (dpi / (double)USER_DEFAULT_SCREEN_DPI),
@@ -6163,7 +6188,7 @@ public:
         if (!frameControlsVisible()) return;
         const auto rect = AnimationControls::bar(canvas.cols, overlayDpi());
         const int padding = std::max(1, 12 * overlayDpi() / 96);
-        auto surface = roundedSurface(rect.width, rect.height, padding, 0xE51B202Au, 0xFF526077u);
+        auto surface = roundedSurface(rect.width, rect.height, padding, OverlayTheme::SURFACE, OverlayTheme::BORDER);
         jarkUtils::overlayImg(canvas, surface, rect.x, rect.y);
         const char* labels[] = {tr("上一帧", "Previous", "上一影格"),
             curPar.isAnimationPause ? tr("播放", "Play", "播放") : tr("暂停", "Pause", "暫停"),
@@ -6219,7 +6244,7 @@ public:
                 OverlayLayout::edgePreviousRect(canvasWidth, canvasHeight, overlayDpi()) :
                 OverlayLayout::edgeNextRect(canvasWidth, canvasHeight, overlayDpi());
             auto surface = roundedSurface(target.width, target.height,
-                target.width / 3, 0xD10D0F14u, OverlayLayout::TOOLBAR_BORDER);
+                target.width / 3, OverlayTheme::SURFACE, OverlayTheme::BORDER);
             jarkUtils::overlayImg(canvas, surface, target.x, target.y);
             // 按钮是竖向长方形，图标按较窄的一边取尺寸并居中，免得被拉长。
             const int iconSize = std::min(target.width, target.height) * 2 / 3;
@@ -6267,7 +6292,7 @@ public:
         }
 
         const auto rect = OverlayLayout::zoomIndicatorRect(canvas.cols, canvas.rows, overlayDpi());
-        const uint32_t surfaceColor = static_cast<uint32_t>(150 * alpha / 255) << 24;
+        const uint32_t surfaceColor = (static_cast<uint32_t>((OverlayTheme::SURFACE >> 24) * alpha / 255) << 24) | (OverlayTheme::SURFACE & 0x00FFFFFFu);
         auto surface = roundedSurface(rect.width, rect.height,
             std::max(6, rect.height / 5), surfaceColor);
         jarkUtils::overlayImg(canvas, surface, rect.x, rect.y);

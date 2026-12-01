@@ -32,6 +32,7 @@
 #include "LivePhotoBadge.h"
 #include "FullscreenInfoBar.h"
 #include "InfoPanelWindow.h"
+#include "PsdDockStyle.h"
 #include "FileTargetConfig.h"
 #include "OperationToast.h"
 #include "MotionTiming.h"
@@ -3179,6 +3180,20 @@ void expectInfoPanel() {
     }
 }
 
+// 图上浮层统一令牌（docs/规范/统一界面设计.md 第三批）：92% 深色底压在纯白、纯黑照片上，浅色字都要 ≥ 4.5:1
+void expectOverlayTheme() {
+    const auto over = [](uint32_t overlay, uint32_t photo) { return ImageInfoPresentation::blendBgra(photo, overlay); };
+    bool readable = true;
+    for (const uint32_t photo : { 0xFFFFFFFFu, 0xFF000000u, 0xFFFFE600u, 0xFF808080u })
+        readable = readable && ContrastRatio::between(OverlayTheme::TEXT, over(OverlayTheme::SURFACE, photo)) >= 4.5 &&
+            ContrastRatio::between(OverlayTheme::TEXT, over(OverlayTheme::SURFACE_HOVER, photo)) >= 4.5 &&
+            ContrastRatio::between(OverlayTheme::TEXT, over(OverlayTheme::SUCCESS, photo)) >= 4.5;
+    passOrFail("overlay text stays readable on white, black, yellow and grey photos", readable);
+    passOrFail("overlay surfaces are at least 92% opaque", (OverlayTheme::SURFACE >> 24) >= 0xEB && (OverlayTheme::SUCCESS >> 24) >= 0xEB);
+    passOrFail("the layer dock now takes its colors from the shared theme",
+        PsdDockStyle::background(false) == SettingsTheme::Light.card && PsdDockStyle::accent(true) == SettingsTheme::Dark.accent);
+}
+
 void expectWheelInput() {
     for(uint32_t flags:{WheelInput::ALT_FLAG,WheelInput::ALT_FLAG|WheelInput::CONTROL_FLAG,
         WheelInput::ALT_FLAG|WheelInput::SHIFT_FLAG,WheelInput::ALT_FLAG|WheelInput::CONTROL_FLAG|WheelInput::SHIFT_FLAG}) {
@@ -5492,6 +5507,7 @@ int main(int argc, char* argv[]) {
     expectOperationToast();
     expectFullscreenInfoBar();
     expectInfoPanel();
+    expectOverlayTheme();
     expectWheelInput();
     expectShortcutConfig();
     expectLivePhotoOptions();
