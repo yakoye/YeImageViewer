@@ -2532,12 +2532,25 @@ void expectHomeScreenLayout() {
         !HomeScreenLayout::USES_RASTER_HERO_IMAGE &&
         HomeScreenLayout::WIDTH == 500 && HomeScreenLayout::HEIGHT == 350 &&
         HomeScreenLayout::hasSeparatedGuideCards());
-    passOrFail("startup primary open button and footer stay inside the canvas",
+    passOrFail("startup open button and settings button stay inside the canvas, settings below the cards",
         HomeScreenLayout::isInside(HomeScreenLayout::OPEN_BUTTON) &&
-        HomeScreenLayout::isInside(HomeScreenLayout::FOOTER) &&
+        HomeScreenLayout::isInside(HomeScreenLayout::SETTINGS_BUTTON) &&
         HomeScreenLayout::OPEN_BUTTON.y < HomeScreenLayout::GUIDE_CARDS.front().y &&
         HomeScreenLayout::GUIDE_CARDS.front().y +
-            HomeScreenLayout::GUIDE_CARDS.front().height < HomeScreenLayout::FOOTER.y);
+            HomeScreenLayout::GUIDE_CARDS.front().height < HomeScreenLayout::SETTINGS_BUTTON.y &&
+        HomeScreenLayout::SETTINGS_BUTTON.x * 2 + HomeScreenLayout::SETTINGS_BUTTON.width == HomeScreenLayout::WIDTH);
+    {
+        // 维护者 2026-12-01：首页加能直接点的「设置」。按渲染后的矩形（DPI/窗口缩放后）点它的中心要命中，
+        // 点打开按钮的中心不能误命中设置。
+        const HomeScreenLayout::Rect rendered{ 100, 50, 750, 525 };
+        const auto& b = HomeScreenLayout::SETTINGS_BUTTON;
+        const auto& o = HomeScreenLayout::OPEN_BUTTON;
+        const int sx = rendered.x + (b.x + b.width / 2) * 3 / 2, sy = rendered.y + (b.y + b.height / 2) * 3 / 2;
+        const int ox = rendered.x + (o.x + o.width / 2) * 3 / 2, oy = rendered.y + (o.y + o.height / 2) * 3 / 2;
+        passOrFail("the home settings button is hit through a scaled render and does not steal the open button",
+            HomeScreenLayout::hitSettingsButton(rendered, sx, sy) && !HomeScreenLayout::hitOpenButton(rendered, sx, sy) &&
+            HomeScreenLayout::hitOpenButton(rendered, ox, oy) && !HomeScreenLayout::hitSettingsButton(rendered, ox, oy));
+    }
     passOrFail("startup text is generated at native monitor DPI without post-raster enlargement",
         HomeScreenLayout::nativeCanvas(96).width == 500 &&
         HomeScreenLayout::nativeCanvas(96).height == 350 &&

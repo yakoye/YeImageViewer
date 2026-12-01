@@ -1693,6 +1693,14 @@ public:
             { rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top }, x, y);
     }
 
+    bool isHomeSettingsButtonAt(int x, int y) const {
+        if (hasCurrentImagePath() || curPar.rotation != 0)
+            return false;
+        const auto rect = currentImageRect();
+        return HomeScreenLayout::hitSettingsButton(
+            { rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top }, x, y);
+    }
+
     // 「适应窗口」用的区域：沉浸显示四周留白（ZoomPolicy::immersiveFitBox），其余形态就是视口。
     ZoomPolicy::FitBox fitBox() const {
         return presentationMode ? ZoomPolicy::immersiveFitBox(imageViewportWidth(), winHeight) :
@@ -2468,6 +2476,12 @@ public:
                 openImageFromDialog();
                 return;
             }
+            if (isHomeSettingsButtonAt(x, y)) {
+                presentationClickCandidate = false;
+                mouseIsPressing = false;
+                ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 });
+                return;
+            }
 
             // 点「实况」标记只当作播放请求：不开始拖动，沉浸预览下也不算点在图片外面
             if (currentIsLivePhoto() && liveBadgeRect.contains(x, y)) {
@@ -2795,7 +2809,7 @@ public:
             return;
         }
         mousePos = { x, y };
-        SetCursor(LoadCursorW(nullptr, isHomeOpenButtonAt(x, y) ? IDC_HAND : IDC_ARROW));
+        SetCursor(LoadCursorW(nullptr, isHomeOpenButtonAt(x, y) || isHomeSettingsButtonAt(x, y) ? IDC_HAND : IDC_ARROW));
 
         if (presentationClickCandidate) {
             const int deltaX = x - presentationPressPos.x;
@@ -8104,6 +8118,21 @@ int WINAPI wWinMain(
     }
     if(arguments&&argumentCount==3&&std::wstring_view(arguments[1])==L"--original-save-selftest"){
         bool okay=false;try{okay=ImageExportJob::originalSaveSelfTest(arguments[2]);}catch(...){}
+        LocalFree(arguments);CoUninitialize();return okay?0:2;
+    }
+    if(arguments&&argumentCount==3&&std::wstring_view(arguments[1])==L"--home-render"){
+        // 首页（三语 × 浅/深色，144 DPI）渲染成 PNG，改首页外观时人工核对
+        std::filesystem::create_directories(arguments[2]);bool okay=true;
+        const auto savedLanguage=GlobalVar::settingParameter.UI_LANG;const bool savedDark=GlobalVar::isCurrentUIDarkMode;
+        try{
+            ImageDatabase db;
+            for(int language=0;language<3;++language)for(bool dark:{false,true}){
+                GlobalVar::settingParameter.UI_LANG=language;GlobalVar::isCurrentUIDarkMode=dark;
+                const auto image=db.getHomeMat(144);
+                okay&=!image.empty()&&cv::imwrite((std::filesystem::path(arguments[2])/std::format(L"home-lang{}-dark{}.png",language,dark?1:0)).string(),image);
+            }
+        }catch(...){okay=false;}
+        GlobalVar::settingParameter.UI_LANG=savedLanguage;GlobalVar::isCurrentUIDarkMode=savedDark;
         LocalFree(arguments);CoUninitialize();return okay?0:2;
     }
     if(arguments&&argumentCount==3&&std::wstring_view(arguments[1])==L"--color-panel-render"){

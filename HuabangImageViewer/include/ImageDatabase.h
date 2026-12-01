@@ -3,6 +3,8 @@
 #include "LRU.h"
 #include "ColorManager.h"
 #include "HomeScreenLayout.h"
+#include "SettingsTheme.h"
+#include "SoftShapes.h"
 #include "TextDrawer.h"
 #include "ShellThumbnail.h"
 #include "JpegPreview.h"
@@ -290,8 +292,8 @@ public:
     }
 
     cv::Mat errorTipsMatDeep, errorTipsMatLight;
-    std::array<cv::Mat, 4> homeMats;
-    std::array<int, 4> homeMatDpis{};
+    std::array<cv::Mat, 6> homeMats;      // 3 种界面语言 × 浅/深色（原来按「是不是中文」分，简体和繁體共用一张，切换后会显示错的语言）
+    std::array<int, 6> homeMatDpis{};
     ColorManager colorManager;
 
     // 这张 Mat 是不是内置的「打不开」提示图。getErrorTipsMat() 返回的是母本的
@@ -447,11 +449,13 @@ public:
     }
 
 
+    // 首页与设置窗口同一套外观（维护者 2026-12-01）：颜色、圆角、字重都取 SettingsTheme，
+    // 浅灰底 + 白卡片 1px 描边 + 实心强调色主按钮，深色主题跟着换。布局不变，仍是 HomeScreenLayout。
     cv::Mat getHomeMat(int dpi = USER_DEFAULT_SCREEN_DPI) {
         dpi = std::max(1, dpi);
-        const bool chinese = isChineseUI();
+        const int language = std::clamp(static_cast<int>(GlobalVar::settingParameter.UI_LANG), 0, 2);
         const bool dark = GlobalVar::isCurrentUIDarkMode;
-        const std::size_t cacheIndex = (chinese ? 0 : 2) + (dark ? 1 : 0);
+        const std::size_t cacheIndex = static_cast<std::size_t>(language) * 2 + (dark ? 1 : 0);
         auto& home = homeMats[cacheIndex];
         if (!home.empty() && homeMatDpis[cacheIndex] == dpi)
             return home;
@@ -460,74 +464,46 @@ public:
         const auto scaled = [dpi](int value) {
             return std::max(1, HomeScreenLayout::scaleForDpi(value, dpi));
         };
+        const auto& t = SettingsTheme::get(dark);
 
-        const uint32_t background = dark ? 0xFF15181Eu : 0xFFF5F7FAu;
-        const uint32_t card = dark ? 0xFF20242Du : 0xFFFFFFFFu;
-        const uint32_t primary = dark ? 0xFFF3F5F8u : 0xFF17202Du;
-        const uint32_t secondary = dark ? 0xFFABB3C0u : 0xFF627086u;
-        const uint32_t accent = dark ? 0xFF35AEE2u : 0xFF178FC8u;
-        const uint32_t buttonHint = 0xFFEAF7FDu;
-
-        home = cv::Mat(scaled(HomeScreenLayout::HEIGHT),
-            scaled(HomeScreenLayout::WIDTH),
-            CV_8UC4, jarkUtils::to_cv_scalar(background));
+        home = cv::Mat(scaled(HomeScreenLayout::HEIGHT), scaled(HomeScreenLayout::WIDTH),
+            CV_8UC4, jarkUtils::to_cv_scalar(t.page));
 
         const auto toRect = [&](const HomeScreenLayout::Rect& rect) {
-            return cv::Rect{ scaled(rect.x), scaled(rect.y),
-                scaled(rect.width), scaled(rect.height) };
-        };
-        const auto rounded = [&](const HomeScreenLayout::Rect& layout,
-            uint32_t fill, int radius) {
-            const cv::Rect rect = toRect(layout);
-            const auto fillScalar = jarkUtils::to_cv_scalar(fill);
-            radius = scaled(radius);
-            radius = std::clamp(radius, 1, std::min(rect.width, rect.height) / 2);
-            cv::rectangle(home,
-                { rect.x + radius, rect.y, rect.width - radius * 2, rect.height },
-                fillScalar, -1, cv::LINE_AA);
-            cv::rectangle(home,
-                { rect.x, rect.y + radius, rect.width, rect.height - radius * 2 },
-                fillScalar, -1, cv::LINE_AA);
-            cv::circle(home, { rect.x + radius, rect.y + radius }, radius,
-                fillScalar, -1, cv::LINE_AA);
-            cv::circle(home, { rect.x + rect.width - radius - 1, rect.y + radius }, radius,
-                fillScalar, -1, cv::LINE_AA);
-            cv::circle(home, { rect.x + radius, rect.y + rect.height - radius - 1 }, radius,
-                fillScalar, -1, cv::LINE_AA);
-            cv::circle(home,
-                { rect.x + rect.width - radius - 1, rect.y + rect.height - radius - 1 },
-                radius, fillScalar, -1, cv::LINE_AA);
+            return cv::Rect{ scaled(rect.x), scaled(rect.y), scaled(rect.width), scaled(rect.height) };
         };
 
         TextDrawer drawer;
-        drawer.setSize(scaled(24));
-        drawer.putAlignCenter(home, toRect(HomeScreenLayout::TITLE),
-            "Huabang ImageViewer", primary);
-        drawer.setSize(scaled(12));
+        drawer.setWeight(FW_SEMIBOLD);
+        drawer.setSize(scaled(SettingsTheme::FONT_HERO + 2));
+        drawer.putAlignCenter(home, toRect(HomeScreenLayout::TITLE), "Huabang ImageViewer", t.text);
+        drawer.setWeight(FW_NORMAL);
+        drawer.setSize(scaled(SettingsTheme::FONT_SMALL));
         drawer.putAlignCenter(home, toRect(HomeScreenLayout::SUBTITLE),
             tr("快速、清晰的 Windows 图片查看器", "A fast and clear image viewer for Windows", "快速、清晰的 Windows 圖片檢視器"),
-            secondary);
+            t.textMuted);
 
-        rounded(HomeScreenLayout::OPEN_BUTTON, accent, 14);
+        // 主按钮：和设置里「立即关联」同一种实心强调色按钮，只是更大
+        SoftShapes::fillRounded(home, toRect(HomeScreenLayout::OPEN_BUTTON), t.accent, scaled(SettingsTheme::RADIUS_CARD));
+        drawer.setWeight(FW_SEMIBOLD);
         drawer.setSize(scaled(16));
         drawer.putAlignCenter(home,
-            toRect({ HomeScreenLayout::OPEN_BUTTON.x + 16,
-                HomeScreenLayout::OPEN_BUTTON.y + 7,
+            toRect({ HomeScreenLayout::OPEN_BUTTON.x + 16, HomeScreenLayout::OPEN_BUTTON.y + 9,
                 HomeScreenLayout::OPEN_BUTTON.width - 32, 26 }),
-            tr("打开一张图片", "Open an image", "開啟一張圖片"), 0xFFFFFFFFu);
-        drawer.setSize(scaled(12));
+            tr("打开一张图片", "Open an image", "開啟一張圖片"), t.onAccent);
+        drawer.setWeight(FW_NORMAL);
+        drawer.setSize(scaled(SettingsTheme::FONT_SMALL));
         drawer.putAlignCenter(home,
-            toRect({ HomeScreenLayout::OPEN_BUTTON.x + 16,
-                HomeScreenLayout::OPEN_BUTTON.y + 35,
-                HomeScreenLayout::OPEN_BUTTON.width - 32, 22 }),
+            toRect({ HomeScreenLayout::OPEN_BUTTON.x + 16, HomeScreenLayout::OPEN_BUTTON.y + 36,
+                HomeScreenLayout::OPEN_BUTTON.width - 32, 20 }),
             tr("点击这里选择图片，也可以直接拖入图片", "Click here to choose an image, or drop one into this window", "點這裡選擇圖片，也可以直接拖入圖片"),
-            buttonHint);
+            t.onAccent);
 
         using TipRow = std::array<const char*, 3>;
         using TipBlock = std::array<TipRow, 3>;
         const auto titles = UiLanguage::pick(GlobalVar::settingParameter.UI_LANG,
             TipRow{ "浏览", "查看", "更多" },
-            TipRow{ "BROWSE", "VIEW", "MORE" },
+            TipRow{ "Browse", "View", "More" },
             TipRow{ "瀏覽", "檢視", "更多" });
         const auto lines = UiLanguage::pick(GlobalVar::settingParameter.UI_LANG,
             TipBlock{
@@ -536,8 +512,8 @@ public:
                 TipRow{ "I/Tab  图片信息", "F2  重命名", "F3  自定义快捷键" },
             },
             TipBlock{
-                TipRow{ "Wheel  Zoom", "Ctrl+Wheel  Vertical", "Shift+Wheel  Horizontal" },
-                TipRow{ "Drag  Pan image", "Double-click  Immersive", "Esc  Exit / close" },
+                TipRow{ "Wheel  Zoom", "Ctrl+Wheel  Scroll ↑↓", "Shift+Wheel  ←→" },   // 卡片窄，长词放不下
+                TipRow{ "Drag  Pan image", "Dbl-click  Immersive", "Esc  Exit / close" },
                 TipRow{ "I/Tab  Image info", "F2  Rename", "F3  Shortcuts" },
             },
             TipBlock{
@@ -546,27 +522,28 @@ public:
                 TipRow{ "I/Tab  圖片資訊", "F2  重新命名", "F3  自訂快速鍵" },
             });
 
+        // 三张提示卡片：设置里的卡片样式（白底、1px 描边、8 圆角），标题下一条分隔线
         for (std::size_t index = 0; index < HomeScreenLayout::GUIDE_CARDS.size(); ++index) {
             const auto& layout = HomeScreenLayout::GUIDE_CARDS[index];
-            rounded(layout, card, 14);
-            drawer.setSize(scaled(14));
-            drawer.putAlignLeft(home,
-                toRect({ layout.x + 10, layout.y + 4,
-                    layout.width - 20, 24 }),
-                titles[index], accent);
-            drawer.setSize(scaled(12));
+            SoftShapes::fillOutlined(home, toRect(layout), t.card, t.cardBorder, scaled(SettingsTheme::RADIUS_CARD), std::max(1, scaled(1)));
+            drawer.setWeight(FW_SEMIBOLD);
+            drawer.setSize(scaled(SettingsTheme::FONT_BODY));
+            drawer.putAlignLeft(home, toRect({ layout.x + 10, layout.y + 6, layout.width - 20, 24 }), titles[index], t.text);
+            const cv::Rect divider = toRect({ layout.x + 10, layout.y + 32, layout.width - 20, 1 });
+            cv::rectangle(home, { divider.x, divider.y, divider.width, std::max(1, scaled(1)) }, jarkUtils::to_cv_scalar(t.divider), -1);
+            drawer.setWeight(FW_NORMAL);
+            drawer.setSize(scaled(SettingsTheme::FONT_SMALL));
             for (int line = 0; line < 3; ++line) {
-                drawer.putAlignLeft(home,
-                    toRect({ layout.x + 10, layout.y + 30 + line * 20,
-                        layout.width - 20, 20 }),
-                    lines[index][line], line == 0 ? primary : secondary);
+                drawer.putAlignLeft(home, toRect({ layout.x + 10, layout.y + 38 + line * 22, layout.width - 20, 22 }),
+                    lines[index][line], line == 0 ? t.text : t.textMuted);
             }
         }
 
-        drawer.setSize(scaled(12));
-        drawer.putAlignCenter(home, toRect(HomeScreenLayout::FOOTER),
-            tr("设置 → 快捷键：所有按键和滚轮操作都可以修改", "Settings > Shortcuts: customize every key and wheel action", "設定 → 快速鍵：所有按鍵和滾輪操作都可以修改"),
-            secondary);
+        // 「设置」按钮：设置窗口里次按钮的样子（白底、控件描边、6 圆角），点了直接打开设置
+        SoftShapes::fillOutlined(home, toRect(HomeScreenLayout::SETTINGS_BUTTON), t.card, t.controlBorder,
+            scaled(SettingsTheme::RADIUS_CONTROL), std::max(1, scaled(1)));
+        drawer.setSize(scaled(SettingsTheme::FONT_BODY));
+        drawer.putAlignCenter(home, toRect(HomeScreenLayout::SETTINGS_BUTTON), tr("设置", "Settings", "設定"), t.text);
         return home;
     }
 

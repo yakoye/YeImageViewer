@@ -23,7 +23,8 @@ inline constexpr std::array<Rect, 3> GUIDE_CARDS{
     Rect{ 182, 174, 136, 108 },
     Rect{ 328, 174, 136, 108 },
 };
-inline constexpr Rect FOOTER{ 36, 300, 428, 32 };
+// 底部原来是一行「设置 → 快捷键：…」的指引文字，改成能直接点的「设置」按钮（维护者 2026-12-01）
+inline constexpr Rect SETTINGS_BUTTON{ 190, 298, 120, 32 };
 
 constexpr int scaleForDpi(int value, int dpi) {
     return dpi > 0 ? (value * dpi + BASE_DPI / 2) / BASE_DPI : value;
@@ -62,6 +63,17 @@ constexpr bool hitOpenButton(const Rect& renderedHome, int clientX, int clientY)
     return contains(OPEN_BUTTON, sourceX, sourceY);
 }
 
+constexpr bool hitSettingsButton(const Rect& renderedHome, int clientX, int clientY) {
+    if (renderedHome.width <= 0 || renderedHome.height <= 0 ||
+        !contains(renderedHome, clientX, clientY))
+        return false;
+    const int sourceX = static_cast<int>(
+        static_cast<int64_t>(clientX - renderedHome.x) * WIDTH / renderedHome.width);
+    const int sourceY = static_cast<int>(
+        static_cast<int64_t>(clientY - renderedHome.y) * HEIGHT / renderedHome.height);
+    return contains(SETTINGS_BUTTON, sourceX, sourceY);
+}
+
 constexpr bool hasSeparatedGuideCards() {
     for (std::size_t index = 0; index < GUIDE_CARDS.size(); ++index) {
         if (!isInside(GUIDE_CARDS[index]))
@@ -78,7 +90,7 @@ inline constexpr bool USES_LEGACY_JARKVIEWER_DIAGRAM = false;
 inline constexpr bool USES_RASTER_HERO_IMAGE = false;
 
 static_assert(isInside(TITLE) && isInside(SUBTITLE));
-static_assert(isInside(OPEN_BUTTON) && isInside(FOOTER));
+static_assert(isInside(OPEN_BUTTON) && isInside(SETTINGS_BUTTON));
 static_assert(hasSeparatedGuideCards());
 
 }
