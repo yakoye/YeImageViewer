@@ -13,8 +13,9 @@ namespace SettingsPage {
     // ---- 窗口骨架 --------------------------------------------------------
     inline constexpr int WIDTH = 900, HEIGHT = 640;
     inline constexpr int SIDEBAR = 224;            // 左栏宽
-    inline constexpr int FOOTER = 56;              // 底部操作栏高（只在右侧内容区下方）
-    inline constexpr int VIEW_HEIGHT = HEIGHT - FOOTER;
+    // 右侧内容区占满整个高度。原来底下有一条「更改会立即保存 / 完成」操作栏，但改动本来就立即保存、
+    // 关窗口用标题栏的 ×，「完成」是多余的（维护者 2026-12-01），提示挪到左栏最下面。
+    inline constexpr int VIEW_HEIGHT = HEIGHT;
     inline constexpr int PAD_X = 32, PAD_TOP = 28, PAD_BOTTOM = 40;
     inline constexpr int SECTION_GAP = 40, TITLE_H = 28, TITLE_GAP = 12, CARD_GAP = 12;
     inline constexpr int CARD_X = SIDEBAR + PAD_X;
@@ -241,8 +242,7 @@ namespace SettingsPage {
     inline constexpr int NAV_TOP = 68, NAV_H = 36, NAV_GAP = 2, RESULT_H = 44, MAX_RESULTS = 11;
     inline constexpr Rect navItem(int index) { return { 12, NAV_TOP + index * (NAV_H + NAV_GAP), SIDEBAR - 24, NAV_H }; }
     inline constexpr Rect resultItem(int index) { return { 12, NAV_TOP + index * (RESULT_H + NAV_GAP), SIDEBAR - 24, RESULT_H }; }
-    inline constexpr Rect FOOTER_RECT{ SIDEBAR, VIEW_HEIGHT, WIDTH - SIDEBAR, FOOTER };
-    inline constexpr Rect DONE_BUTTON{ WIDTH - PAD_X - 104, VIEW_HEIGHT + 12, 104, 32 };
+    inline constexpr Rect SAVED_HINT{ 16, HEIGHT - 16 - 28, SIDEBAR - 32, 28 };   // 左栏最下面的「更改会立即保存」
     inline constexpr Rect CONTENT_VIEW{ SIDEBAR, 0, WIDTH - SIDEBAR, VIEW_HEIGHT };
     inline constexpr Rect SCROLLBAR_TRACK{ WIDTH - SCROLLBAR_MARGIN - SCROLLBAR_W, 8, SCROLLBAR_W, VIEW_HEIGHT - 16 };
     inline constexpr Rect SCROLLBAR_HIT{ WIDTH - 20, 0, 20, VIEW_HEIGHT };

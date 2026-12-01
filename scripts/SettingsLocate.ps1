@@ -16,7 +16,7 @@ $script:HuabangSettingsLocateKinds = @{
     LegacyRadio = 1; LegacyCheckbox = 2; Nav = 3; KeyCap = 4; KeyClear = 5; WheelSegment = 6; WheelMode = 7; KeyReset = 8
     TargetPath = 9; TargetChoose = 10; TargetClear = 11; AssocButton = 12; AssocTag = 13; AssocFilter = 14
     EditorAdd = 15; EditorName = 16; EditorPath = 17; EditorRemove = 18; AboutButton = 19; DonateToggle = 20
-    Search = 21; Done = 22
+    Search = 21
 }
 
 # 窗口刚出现时绘制线程还没画第一帧，而第一帧会按打开入口（F1 常规 / F3 快捷键 / F4 关于）

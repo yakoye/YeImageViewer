@@ -2389,8 +2389,10 @@ void expectSettingsPage() {
     passOrFail("editor name, path and remove controls do not overlap",
         editorName(editors, 2).right() <= editorPath(editors, 2).x && editorPath(editors, 2).right() <= editorRemove(editors, 2).x &&
         editorRemove(editors, 2).bottom() <= editors.bottom() - 40);
-    passOrFail("the footer and done button sit below the scrolling view",
-        FOOTER_RECT.y == VIEW_HEIGHT && DONE_BUTTON.y >= VIEW_HEIGHT && DONE_BUTTON.bottom() <= HEIGHT && DONE_BUTTON.right() <= WIDTH);
+    // 维护者 2026-12-01：去掉底部「更改会立即保存 / 完成」那一行，提示放到左栏最下面
+    passOrFail("the content view fills the whole height and the saved hint sits at the bottom of the sidebar",
+        VIEW_HEIGHT == HEIGHT && SAVED_HINT.right() <= SIDEBAR && SAVED_HINT.bottom() <= HEIGHT &&
+        SAVED_HINT.y > navItem(SECTION_COUNT - 1).bottom() && SAVED_HINT.y > resultItem(MAX_RESULTS - 1).bottom());
     passOrFail("search box and all navigation items fit the sidebar",
         SEARCH.right() <= SIDEBAR && navItem(SECTION_COUNT - 1).bottom() <= HEIGHT - 16 && resultItem(MAX_RESULTS - 1).bottom() <= HEIGHT);
     passOrFail("external entries open General, Associations, Shortcuts and About",

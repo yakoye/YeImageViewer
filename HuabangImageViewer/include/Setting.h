@@ -73,7 +73,7 @@ private:
 
     // 命中目标：悬停、按下、测试定位都用它
     enum class Target : uint8_t {
-        None, Search, SearchClear, Nav, Result, Done, Thumb, Track,
+        None, Search, SearchClear, Nav, Result, Thumb, Track,
         OptionRow, Segment, Slider,
         EditorAdd, EditorName, EditorPath, EditorRemove,
         TargetPath, TargetChoose, TargetClear,
@@ -526,16 +526,14 @@ private:
         }
     }
 
-    void drawFooter(cv::Mat& m) {
+    // 左栏最下面一行小字：改动立即生效，没有「完成 / 保存」按钮
+    void drawSavedHint(cv::Mat& m) {
         const auto& t = theme();
-        const auto f = inWindow(SettingsPage::FOOTER_RECT);
-        cv::rectangle(m, f, jarkUtils::to_cv_scalar(t.page), -1);
-        cv::rectangle(m, { f.x, f.y, f.width, std::max(1, S(1)) }, jarkUtils::to_cv_scalar(t.divider), -1);
-        drawIcon(m, IDR_SVG_SETTINGS_CHECK, { S(SettingsPage::CARD_X), f.y + (f.height - S(16)) / 2, S(16), S(16) }, t.textMuted);
+        const auto f = inWindow(SettingsPage::SAVED_HINT);
+        drawIcon(m, IDR_SVG_SETTINGS_CHECK, { f.x, f.y + (f.height - S(16)) / 2, S(16), S(16) }, t.textMuted);
         font(SettingsTheme::FONT_SMALL);
-        textLeft(m, { S(SettingsPage::CARD_X + 24), f.y, S(360), f.height },
-            tr("更改会立即保存", "Changes are saved automatically", "變更會立即儲存"), t.textMuted);
-        drawButton(m, inWindow(SettingsPage::DONE_BUTTON), tr("完成", "Done", "完成"), true, Hit{ Target::Done });
+        textLeft(m, { f.x + S(24), f.y, f.width - S(24), f.height },
+            tr("更改会立即保存", "Saved automatically", "變更會立即儲存"), t.textMuted);
     }
 
     void drawButton(cv::Mat& m, const cv::Rect& r, const char* label, bool primary, const Hit& self, bool enabled = true, int icon = 0) {
@@ -938,8 +936,8 @@ private:
             }
         }
         drawScrollbar(winCanvas, l);
-        drawFooter(winCanvas);
         drawSidebar(winCanvas, l);
+        drawSavedHint(winCanvas);   // 在左栏底色之上画
     }
 
     // 外部入口（F1/F3/F4、菜单、工具栏）指定的分类：一打开、或窗口已开时被再次唤起，都直接定位过去。
@@ -970,8 +968,7 @@ private:
             return {};
         }
         if (y >= SettingsPage::VIEW_HEIGHT) {
-            if (SettingsPage::DONE_BUTTON.contains(x, y)) return { Target::Done };
-            return {};
+                return {};
         }
         if (SettingsPage::SCROLLBAR_HIT.contains(x, y) && SettingsPage::thumbHeight(l)) {
             const int ty = SettingsPage::thumbY(l, scrollPx());
@@ -1054,7 +1051,6 @@ private:
         switch (hit.target) {
         case Target::Search: return SettingsPage::SEARCH;
         case Target::Nav: return SettingsPage::navItem(hit.a);
-        case Target::Done: return SettingsPage::DONE_BUTTON;
         case Target::OptionRow: case Target::Segment: case Target::Slider: {
             const auto* item = findOption(l, hit.a);
             if (!item) return std::nullopt;
@@ -1244,7 +1240,6 @@ private:
         // 点左侧分类直接跳到，不做滚动动画（维护者 2026-11-30）：动画期间右侧一路扫过别的分类，看着晃，也慢。
         case Target::Nav: scroll = scrollTarget = SettingsPage::scrollTargetFor(l, static_cast<Section>(hit.a)); break;
         case Target::Result: if (hit.a < static_cast<int>(searchResults.size())) { searchSelection = hit.a; jumpTo(searchResults[hit.a].first); } break;
-        case Target::Done: PostMessageW(m_hwnd, WM_CLOSE, 0, 0); break;
         case Target::OptionRow: {
             const int legacy = SettingsPage::OPTION_ROWS[hit.a].legacy;
             applyOption(legacy, optionValue(legacy) ? 0 : 1);
@@ -1512,7 +1507,7 @@ public:
         LegacyRadio = 1, LegacyCheckbox = 2, Nav = 3, KeyCap = 4, KeyClear = 5, WheelSegment = 6, WheelMode = 7, KeyReset = 8,
         TargetPath = 9, TargetChoose = 10, TargetClear = 11, AssocButton = 12, AssocTag = 13, AssocFilter = 14,
         EditorAdd = 15, EditorName = 16, EditorPath = 17, EditorRemove = 18, AboutButton = 19, DonateToggle = 20,
-        Search = 21, Done = 22,
+        Search = 21,
     };
 private:
     LRESULT locate(int kind, int index, int option) {
@@ -1550,14 +1545,13 @@ private:
         case LocateKind::AboutButton: hit = { Target::AboutButton, index }; break;
         case LocateKind::DonateToggle: hit = { Target::DonateToggle }; break;
         case LocateKind::Search: hit = { Target::Search }; break;
-        case LocateKind::Done: hit = { Target::Done }; break;
         default: return -1;
         }
         applyPendingEntry(currentLayout());
         const auto rect = targetRect(hit);
         if (!rect) return -1;
         Page r = *rect;
-        const bool fixed = hit.target == Target::Search || hit.target == Target::Nav || hit.target == Target::Done;
+        const bool fixed = hit.target == Target::Search || hit.target == Target::Nav;
         if (!fixed) {
             const auto l = currentLayout();
             const int target = SettingsPage::scrollToReveal(l, scrollPx(), r);
