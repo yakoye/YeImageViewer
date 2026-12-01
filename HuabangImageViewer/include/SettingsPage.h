@@ -125,8 +125,10 @@ namespace SettingsPage {
     inline constexpr int associationRows(int extensions) {
         return std::max(1, (extensions + ASSOC_COLUMNS - 1) / ASSOC_COLUMNS);
     }
+    // 卡片底下原来有两行说明（44），83 个格式时整段 602 高、比视口（584）还高，点左栏「文件关联」后
+    // 底部四个按钮正好落在视口外（维护者 2026-12-01）。说明改成标题行里的「i」悬停提示，卡片缩到能整屏放下。
     inline constexpr int associationHeight(int extensions) {
-        return HEADER_H + associationRows(extensions) * (ASSOC_TAG_H + ASSOC_GAP) - ASSOC_GAP + 16 + 44 + ROW_H;
+        return HEADER_H + associationRows(extensions) * (ASSOC_TAG_H + ASSOC_GAP) - ASSOC_GAP + 16 + ROW_H;
     }
     inline constexpr int wheelHeight() { return HEADER_H + 4 * STACK_H; }
     inline constexpr int keyboardHeight() { return HEADER_H + KEYBOARD_ROWS * KEY_ROW_H + 44; }
@@ -328,8 +330,15 @@ namespace SettingsPage {
         return { card.x + ROW_PAD + (index % ASSOC_COLUMNS) * (ASSOC_TAG_W + ASSOC_GAP),
                  card.y + HEADER_H + (index / ASSOC_COLUMNS) * (ASSOC_TAG_H + ASSOC_GAP), ASSOC_TAG_W, ASSOC_TAG_H };
     }
-    inline constexpr Rect associationNote(const Rect& card) {
-        return { card.x + ROW_PAD, card.bottom() - ROW_H - 44, card.width - ROW_PAD * 2, 44 };
+    // 筛选框右边的「i」：鼠标悬停显示关联说明（绿色单文件、移动后要重新关联、怎么移除关联）
+    inline constexpr Rect associationInfo(const Rect& card) {
+        const Rect f = associationFilter(card);
+        return { f.right() + 10, f.y + (CONTROL_H - 20) / 2, 20, 20 };
+    }
+    // 悬停提示框：在「i」正下方、卡片内，盖在格式格子上面
+    inline constexpr Rect associationTip(const Rect& card) {
+        const Rect i = associationInfo(card);
+        return { card.x + ROW_PAD, i.bottom() + 8, card.width - ROW_PAD * 2, 96 };
     }
     // 0 选择常用 / 1 全选 / 2 全不选（次按钮，左）；3 立即关联（主按钮，右）
     inline constexpr Rect associationButton(const Rect& card, int index) {

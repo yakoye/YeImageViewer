@@ -77,7 +77,7 @@ private:
         OptionRow, Segment, Slider,
         EditorAdd, EditorName, EditorPath, EditorRemove,
         TargetPath, TargetChoose, TargetClear,
-        AssocFilter, AssocTag, AssocButton,
+        AssocFilter, AssocTag, AssocButton, AssocInfo,
         WheelMode, WheelSegment, KeyReset, KeyCap, KeyClear,
         AboutButton, DonateToggle,
     };
@@ -728,11 +728,21 @@ private:
             textLeft(m, inView({ card.x + SettingsPage::ROW_PAD, card.y + SettingsPage::HEADER_H, card.width - 32, 30 }),
                 tr("没有匹配的格式", "No matching formats", "沒有符合的格式"), t.textMuted);
         }
-        font(SettingsTheme::FONT_SMALL);
-        textDrawer.putWrappedLeft(m, inView(SettingsPage::associationNote(card)), getUIString(11), t.textMuted);
         constexpr std::array<int, 4> ids{ 7, 8, 9, 10 };
         for (int i = 0; i < 4; ++i)
             drawButton(m, inView(SettingsPage::associationButton(card, i)), getUIString(ids[i]), i == 3, Hit{ Target::AssocButton, i });
+        // 关联说明原来是卡片底下两行小字，改成筛选框右边的「i」，悬停才显示（维护者 2026-12-01）
+        const bool infoHot = hover == Hit{ Target::AssocInfo };
+        const auto icon = inView(SettingsPage::associationInfo(card));
+        fillOutlined(m, icon, infoHot ? t.hover : t.card, infoHot ? t.accent : t.textMuted, icon.width / 2);
+        font(SettingsTheme::FONT_SMALL, true);
+        textCenter(m, icon, "i", infoHot ? t.accent : t.textMuted);
+        if (infoHot) {
+            const auto tip = inView(SettingsPage::associationTip(card));
+            fillOutlined(m, tip, t.card, t.controlBorder, S(SettingsTheme::RADIUS_CONTROL));
+            font(SettingsTheme::FONT_SMALL);
+            textDrawer.putWrappedLeft(m, { tip.x + S(12), tip.y + S(10), tip.width - S(24), tip.height - S(20) }, getUIString(11), t.text);
+        }
     }
 
     std::string capturePrompt() const {
@@ -1002,6 +1012,7 @@ private:
                 return {};
             case SettingsPage::Block::Association: {
                 if (SettingsPage::associationFilter(card).contains(x, py)) return { Target::AssocFilter };
+                if (SettingsPage::associationInfo(card).contains(x, py)) return { Target::AssocInfo };
                 const int n = static_cast<int>(filteredExtensions().size());
                 for (int i = 0; i < n; ++i) if (SettingsPage::associationTag(card, i).contains(x, py)) return { Target::AssocTag, i };
                 for (int i = 0; i < 4; ++i) if (SettingsPage::associationButton(card, i).contains(x, py)) return { Target::AssocButton, i };
@@ -1066,6 +1077,7 @@ private:
         case Target::AssocFilter: if (auto c = block(SettingsPage::Block::Association)) return SettingsPage::associationFilter(*c); break;
         case Target::AssocTag: if (auto c = block(SettingsPage::Block::Association)) return SettingsPage::associationTag(*c, hit.a); break;
         case Target::AssocButton: if (auto c = block(SettingsPage::Block::Association)) return SettingsPage::associationButton(*c, hit.a); break;
+        case Target::AssocInfo: if (auto c = block(SettingsPage::Block::Association)) return SettingsPage::associationInfo(*c); break;
         case Target::WheelMode: if (auto c = block(SettingsPage::Block::Wheel)) return SettingsPage::segment(SettingsPage::wheelMode(*c), 2, hit.b); break;
         case Target::WheelSegment: if (auto c = block(SettingsPage::Block::Wheel))
             return SettingsPage::segment(SettingsPage::segmentGroup(SettingsPage::wheelRow(*c, hit.a), true), 4, hit.b); break;
@@ -1192,12 +1204,13 @@ private:
                 MessageBoxW(m_hwnd, getUIStringW(3), getUIStringW(1), MB_OK | MB_ICONERROR);
             else if (result.defaultSelectionRequired) {
                 // 直接打开「默认应用」里花棒自己那一页（registeredAppUser 认 RegisteredApplications 下的值名），
-                // 不再是通用列表：Win11 那页顶上有「设为默认值」，一次把登记的格式都设好（维护者 2026-12-01）。
-                // 系统不认这个参数时（旧版 Win10）会退回默认应用首页，照样能用。
+                // 不再是通用列表。Windows 10/11 不许程序代设默认值，必须用户在这页里亲手选（维护者 2026-12-01）：
+                // 较新的 Win11 这页没有「设为默认值」总按钮，要逐个格式点右侧选花棒，所以文案不再承诺那个按钮。
+                // 系统不认这个参数时（旧版 Win10）会退回默认应用首页。
                 std::wstring message = trW(
-                    L"所选格式已登记到打开方式。\nWindows 10/11 只允许在系统设置里确认默认应用。\n\n接下来会打开「默认应用 › Huabang ImageViewer」，点页面顶部的「设为默认值」即可一次设好全部格式。\n现在打开吗？",
-                    L"Selected formats are registered in Open with.\nWindows 10/11 only lets you confirm the default app in Settings.\n\nDefault apps > Huabang ImageViewer will open next; click \"Set default\" at the top to set all formats at once.\nOpen it now?",
-                    L"所選格式已登記到開啟方式。\nWindows 10/11 只允許在系統設定裡確認預設應用程式。\n\n接下來會開啟「預設應用程式 › Huabang ImageViewer」，按頁面頂端的「設定預設值」即可一次設好全部格式。\n現在開啟嗎？");
+                    L"所选格式已登记到打开方式。\nWindows 10/11 不允许程序代为设置默认应用，必须您在系统设置里亲手确认。\n\n接下来会打开「默认应用 › Huabang ImageViewer」，在那页逐个点格式右侧选 Huabang ImageViewer 即可（部分 Windows 版本页面顶部有「设为默认值」可一次设好）。\n现在打开吗？",
+                    L"Selected formats are registered in Open with.\nWindows 10/11 does not let an app set defaults for you; you must confirm in Settings yourself.\n\nDefault apps > Huabang ImageViewer will open next. Pick Huabang ImageViewer on the right of each format there (some Windows versions show a \"Set default\" button at the top to do all at once).\nOpen it now?",
+                    L"所選格式已登記到開啟方式。\nWindows 10/11 不允許程式代為設定預設應用程式，必須您在系統設定裡親手確認。\n\n接下來會開啟「預設應用程式 › Huabang ImageViewer」，在那頁逐個點格式右側選 Huabang ImageViewer 即可（部分 Windows 版本頁面頂端有「設定預設值」可一次設好）。\n現在開啟嗎？");
                 if (result.thumbnailOperationFailed) message += L"\n\n" + std::wstring(getUIStringW(41));
                 if (MessageBoxW(m_hwnd, message.c_str(), getUIStringW(1), MB_YESNO | MB_ICONINFORMATION) == IDYES) {
                     auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(m_hwnd, L"open",
@@ -1639,6 +1652,17 @@ public:
                     check(okay, label);
                     if (dpi == 144 && language != 2)
                         check(cv::imwrite((output / (label + ".png")).string(), panel.winCanvas), "保存生产绘制 " + label);
+                }
+                // 文件关联「i」悬停提示：三语、各 DPI 都画一遍，144 DPI 存图看折行
+                {
+                    const auto l = panel.currentLayout();
+                    panel.scroll = panel.scrollTarget = SettingsPage::scrollTargetFor(l, Section::Association);
+                    panel.hover = Hit{ Target::AssocInfo };
+                    panel.drawingUI();
+                    panel.hover = {};
+                    const auto label = std::format("assoc-tip-dpi{}-dark{}-lang{}", dpi, dark, language);
+                    check(true, label);
+                    if (dpi == 144) check(cv::imwrite((output / (label + ".png")).string(), panel.winCanvas), "保存生产绘制 " + label);
                 }
                 // 搜索：三种语言的标签都能搜到
                 panel.searchText = language == 1 ? "theme" : "主题";

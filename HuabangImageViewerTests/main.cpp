@@ -2360,10 +2360,20 @@ void expectSettingsPage() {
     }
     passOrFail("all 37 shortcut rows fit the keyboard card with key box and clear button side by side", keys);
     const auto association = blockRect(Block::Association);
-    bool tags = associationTag(association, 82).bottom() <= associationNote(association).y;
+    bool tags = associationTag(association, 82).bottom() + 12 <= associationButton(association, 0).y;
     for (int i = 0; i < 4; ++i) tags &= associationButton(association, i).bottom() <= association.bottom();
     tags &= associationButton(association, 2).right() < associationButton(association, 3).x;
-    passOrFail("83 format tags, the note and the four buttons all fit the association card", tags);
+    tags &= associationInfo(association).x >= associationFilter(association).right() &&
+        associationInfo(association).right() < association.right() - ROW_PAD - 160 &&
+        associationTip(association).right() <= association.right() && associationTip(association).bottom() <= association.bottom();
+    passOrFail("83 format tags, the info icon, its tip and the four buttons all fit the association card", tags);
+    {
+        // 维护者 2026-12-01：点左栏「文件关联」后底部四个按钮落在视口外。跳过去之后整张卡片（含按钮）都要在视口里。
+        const int jump = scrollTargetFor(layout, Section::Association);
+        bool visible = association.y - jump >= 0;
+        for (int i = 0; i < 4; ++i) visible &= associationButton(association, i).bottom() - jump <= VIEW_HEIGHT;
+        passOrFail("jumping to File associations from the sidebar shows the whole card including its four buttons", visible);
+    }
     const auto about = blockRect(Block::About);
     passOrFail("about buttons and both QR codes stay inside the about card",
         aboutButton(about, 0).right() < aboutButton(about, 1).x && aboutButton(about, 1).bottom() <= about.bottom() &&

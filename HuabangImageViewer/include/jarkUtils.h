@@ -169,8 +169,10 @@ inline uint32_t defaultUILanguage() {
 
 struct SettingParameter {
     // 常见格式
+    // 默认关联（新用户、点「选择常用」）：supportExt 里的全部图片格式；webm 是视频、RAW 常交给修图软件开，
+    // 都不默认勾，要的话点「全选」（维护者 2026-12-01：默认应用页里要能找到 psd 等）。
     static inline std::string_view defaultExtList{ 
-        "apng,avif,bmp,gif,heic,heif,ico,jfif,jp2,jpe,jpeg,jpg,jxl,jxr,livp,pbm,pfm,pgm,png,pnm,ppm,qoi,svg,tga,tif,tiff,webp,wp2" };
+        "apng,avif,avifs,blp,bmp,dds,dib,exr,gif,hdr,heic,heif,ico,icon,jfif,jp2,jpe,jpeg,jpg,jxl,jxr,lep,livp,pbm,pcx,pfm,pgm,pic,png,pnm,ppm,psb,psd,psdt,pxm,qoi,ras,sr,svg,tga,tif,tiff,webp,wp2" };
 
     uint8_t header[32];
     RECT rect{};                           // 窗口大小位置

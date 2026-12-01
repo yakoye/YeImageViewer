@@ -77,8 +77,8 @@ $cases = @(
     @{
         Name = "默认关联一个解不了的格式"
         File = "HuabangImageViewer\include\jarkUtils.h"
-        Old = '"apng,avif,bmp,gif'
-        New = '"abc,apng,avif,bmp,gif'
+        Old = '"apng,avif,avifs,blp'
+        New = '"abc,apng,avif,avifs,blp'
         Expect = "Format list regression failed"
     },
     @{
