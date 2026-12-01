@@ -247,17 +247,30 @@ class ScreenColorWindow {
         SoftShapes::fillOutlined(canvas.mat,{0,0,w,h},CurrentColor::pack(color)|0xFF000000u,edge,s(4),hovered||pressed||focused?s(2):s(1));
         canvas.blit(item.hDC,item.rcItem.left,item.rcItem.top);
     }
+    int fontDensity=0;bool fontChinese=false;
     void position(){
         hoverSurface=0;
         RECT client{};GetClientRect(window,&client);
         density=(std::max)(1,(std::min)({dpi,int(client.right*96/ColorPanel::WINDOW_WIDTH),int(client.bottom*96/ColorPanel::WINDOW_HEIGHT)}));
         geometry=ColorPanel::compactLayout();scroll=0;
-        const HFONT previous=font;font=CreateFontW(-s(12),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
-        // 左栏当前项加粗：中文界面用雅黑真粗体，不让 GDI 把常规雅黑人工加粗（UiFontPolicy.h）
-        if(boldFont)DeleteObject(boldFont);{const auto face=UiFontPolicy::chooseForLanguage(isChineseUI(),FW_SEMIBOLD);
-            boldFont=CreateFontW(-s(12),0,0,0,face.weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,face.face);}
+        // 左栏每切一页都会走到这里（维护者 2026-12-01：「切到颜色上感觉有点慢」）。原来每次都重建字体、
+        // 对约 80 个子控件逐个「移动并立即重画 + 重设字体」，一次切页整窗被画几十遍。现在：
+        //   字体只在 DPI / 界面语言变了才重建，没变就不给子控件重设字体；
+        //   摆放期间整窗暂停重画，子控件移动不各自重画，最后统一画一次。
+        const bool chinese=isChineseUI();
+        const bool rebuildFonts=!font||fontDensity!=density||fontChinese!=chinese;
+        HFONT previous=nullptr;
+        if(rebuildFonts){
+            previous=font;font=CreateFontW(-s(12),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
+            // 左栏当前项加粗：中文界面用雅黑真粗体，不让 GDI 把常规雅黑人工加粗（UiFontPolicy.h）
+            if(boldFont)DeleteObject(boldFont);{const auto face=UiFontPolicy::chooseForLanguage(chinese,FW_SEMIBOLD);
+                boldFont=CreateFontW(-s(12),0,0,0,face.weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,face.face);}
+            fontDensity=density;fontChinese=chinese;
+        }
+        SendMessageW(window,WM_SETREDRAW,FALSE,0);
         const auto place=[&](int id,PickerCore::Rect box,bool show=true){const auto r=rect(box);const HWND child=GetDlgItem(window,id);
-            MoveWindow(child,r.left,r.top,r.right-r.left,r.bottom-r.top,TRUE);ShowWindow(child,show?SW_SHOW:SW_HIDE);SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);};
+            MoveWindow(child,r.left,r.top,r.right-r.left,r.bottom-r.top,FALSE);ShowWindow(child,show?SW_SHOW:SW_HIDE);
+            if(rebuildFonts)SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);};
         const bool colorPage=library.page()==0,left=colorPage&&(!geometry.narrow||tab==0),right=colorPage&&(!geometry.narrow||tab==1);
         for(int i=0;i<7;++i){auto field=geometry.fields[i],button=geometry.copies[i];
             place(edits[i],field,right);place(copies[i],button,right);}
@@ -273,6 +286,7 @@ class ScreenColorWindow {
         place(ColorTab,{ColorWorkbenchPanel::NAV_WIDTH+16,12,90,32},colorPage&&geometry.narrow);place(ValueTab,{ColorWorkbenchPanel::NAV_WIDTH+114,12,90,32},colorPage&&geometry.narrow);
         library.layout(ColorPanel::WINDOW_WIDTH,ColorPanel::WINDOW_HEIGHT,density,font);
         if(previous)DeleteObject(previous);
+        SendMessageW(window,WM_SETREDRAW,TRUE,0);
         RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN);
     }
     void scrollTo(int value){scroll=value;position();}

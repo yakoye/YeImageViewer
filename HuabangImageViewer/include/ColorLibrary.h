@@ -1,4 +1,6 @@
 #pragma once
+#include <set>
+#include <mutex>
 #include "ColorValue.h"
 #include <windows.h>
 #include <shlobj.h>
@@ -105,6 +107,10 @@ public:
         if(rc!=0){if(db)api().close(db);db=nullptr;throw std::runtime_error("open");}
         try{
             check(api().timeout(db,300));
+            // 建表 / 扩展表 / 完整性检查（quick_check + 全表扫描）每个进程每个库只做一次（维护者 2026-12-01：
+            // 颜色面板左栏每点一下都要开两三次库，每次都整库校验一遍，取色历史和收藏一多就明显变慢）。
+            // 本进程第一次打开时照旧完整校验；之后同一个库只开连接，坏库仍会在第一次就被拦下。
+            if(alreadyValidated(path)&&!readOnly)return;
             if(!readOnly){
                 Transaction transaction(*this);Statement version(db,"PRAGMA user_version");if(!version.row())throw std::runtime_error("version");const int v=int(version.number(0));
                 if(v==0){Statement tables(db,"SELECT count(*) FROM sqlite_master WHERE type='table'");if(!tables.row()||tables.number(0)!=0)throw std::runtime_error("foreign schema");
@@ -119,8 +125,16 @@ public:
                     "CREATE TABLE IF NOT EXISTS color_asset_stops(asset INTEGER NOT NULL,position INTEGER NOT NULL,rgba INTEGER NOT NULL,weight INTEGER NOT NULL,PRIMARY KEY(asset,position));");transaction.commit();
             }
             validate();
+            if(!readOnly)markValidated(path);
         }catch(...){api().close(db);db=nullptr;throw;}
     }
+    static std::mutex& validatedMutex(){static std::mutex m;return m;}
+    static std::set<std::wstring>& validatedPaths(){static std::set<std::wstring> s;return s;}
+    static std::wstring validatedKey(const std::filesystem::path& p){std::error_code ec;auto k=std::filesystem::weakly_canonical(p,ec).wstring();if(ec)k=p.wstring();for(auto& c:k)c=towlower(c);return k;}
+    static bool alreadyValidated(const std::filesystem::path& p){std::lock_guard lock(validatedMutex());return validatedPaths().contains(validatedKey(p));}
+    static void markValidated(const std::filesystem::path& p){std::lock_guard lock(validatedMutex());validatedPaths().insert(validatedKey(p));}
+    // 库被换掉（恢复备份、清空重建）后要重新完整校验
+    static void forgetValidated(const std::filesystem::path& p){std::lock_guard lock(validatedMutex());validatedPaths().erase(validatedKey(p));}
     ~Store(){if(db)api().close(db);}
     Store(const Store&)=delete;Store& operator=(const Store&)=delete;
     Preferences preferences(){Statement s(db,"SELECT capacity,copies,coords,page FROM prefs WHERE id=1");if(!s.row())throw std::runtime_error("prefs");Preferences p{int(s.number(0)),s.number(1)!=0,s.number(2)!=0,int(s.number(3))};Statement table(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='workspace'");if(table.row()&&table.number(0)){Statement workspace(db,"SELECT page FROM workspace WHERE id=1");if(!workspace.row())throw std::runtime_error("workspace");p.page=int(workspace.number(0));}if(!capacityValid(p.capacity)||p.page<0||p.page>6)throw std::runtime_error("prefs");return p;}
@@ -201,7 +215,8 @@ public:
         Store source(from,true);const auto task=api().backupInit(db,"main",source.db,"main");const int code=task?api().backupStep(task,-1):-1;const int finish=task?api().backupFinish(task):-1;if(code!=101||finish!=0)throw std::runtime_error("restore");validate();
     }
     static void recover(const std::filesystem::path& target,const std::filesystem::path& backup){
-        OpenGate openGate(target);Store source(backup,true);const auto suffix=wide(eventKey());const auto temporary=std::filesystem::path(target.wstring()+L".recover-"+suffix);
+        OpenGate openGate(target);forgetValidated(target);Store source(backup,true);   // 文件要被整个换掉，下次打开重新完整校验
+        const auto suffix=wide(eventKey());const auto temporary=std::filesystem::path(target.wstring()+L".recover-"+suffix);
         source.backup(temporary);
         // SQLite连接仍在其他进程使用时拒绝恢复；不对活动数据库直接文件复制。
         const HANDLE gate=CreateFileW(target.c_str(),GENERIC_READ|GENERIC_WRITE|DELETE,0,nullptr,OPEN_EXISTING,0,nullptr);
