@@ -861,8 +861,7 @@ private:
             line(194, 22, tr("基于 JarkViewer 开发  ·  GNU GPL v3", "Based on JarkViewer  ·  GNU GPL v3", "基於 JarkViewer 開發  ·  GNU GPL v3"), t.textMuted, SettingsTheme::FONT_SMALL);
             line(218, 22, tr("作者  yakoye", "Author  yakoye", "作者  yakoye"), t.textMuted, SettingsTheme::FONT_SMALL);
             divider(m, { card.x + 72, card.y + 256, card.width - 144, 1 });
-            line(268, 20, std::format("{}: {}", getUIString(19), BuildInfo::buildTime()).c_str(), t.textMuted, SettingsTheme::FONT_SMALL);
-            line(290, 20, std::format("Commit ID: {}", BuildInfo::commitId()).c_str(), t.textMuted, SettingsTheme::FONT_SMALL);
+            // 编译时间、提交号已经在上面版本号那一栏里了，下面不再重复列一遍（维护者 2026-12-01）
             if (donateCodesAvailable()) {
                 const auto link = SettingsPage::aboutDonateLink(card);
                 const auto r = inView(link);

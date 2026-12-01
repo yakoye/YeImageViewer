@@ -294,6 +294,8 @@ public:
     cv::Mat errorTipsMatDeep, errorTipsMatLight;
     std::array<cv::Mat, 6> homeMats;      // 3 种界面语言 × 浅/深色（原来按「是不是中文」分，简体和繁體共用一张，切换后会显示错的语言）
     std::array<int, 6> homeMatDpis{};
+    // 首页最下面那行版本信息（版本号 · 提交号 · 编译时间），由 main.cpp 填：版本号只在那里定义
+    std::string homeVersionLine;
     ColorManager colorManager;
 
     // 这张 Mat 是不是内置的「打不开」提示图。getErrorTipsMat() 返回的是母本的
@@ -541,11 +543,18 @@ public:
             }
         }
 
-        // 「设置」按钮：设置窗口里次按钮的样子（白底、控件描边、6 圆角），点了直接打开设置
-        SoftShapes::fillOutlined(home, toRect(HomeScreenLayout::SETTINGS_BUTTON), t.card, t.controlBorder,
-            scaled(SettingsTheme::RADIUS_CONTROL), std::max(1, scaled(1)));
+        // 「文件关联」「设置」两个按钮：设置窗口里次按钮的样子（白底、控件描边、6 圆角）
         drawer.setSize(scaled(SettingsTheme::FONT_BODY));
-        drawer.putAlignCenter(home, toRect(HomeScreenLayout::SETTINGS_BUTTON), tr("设置", "Settings", "設定"), t.text);
+        for (const auto& [rect, label] : { std::pair{ HomeScreenLayout::ASSOCIATION_BUTTON, tr("文件关联", "File associations", "檔案關聯") },
+                                           std::pair{ HomeScreenLayout::SETTINGS_BUTTON, tr("设置", "Settings", "設定") } }) {
+            SoftShapes::fillOutlined(home, toRect(rect), t.card, t.controlBorder,
+                scaled(SettingsTheme::RADIUS_CONTROL), std::max(1, scaled(1)));
+            drawer.putAlignCenter(home, toRect(rect), label, t.text);
+        }
+        if (!homeVersionLine.empty()) {
+            drawer.setSize(scaled(SettingsTheme::FONT_SMALL));
+            drawer.putAlignCenter(home, toRect(HomeScreenLayout::VERSION_LINE), homeVersionLine.c_str(), t.textMuted);
+        }
 
         const auto canvasRect = HomeScreenLayout::nativeCanvas(dpi);
         cv::Mat canvas(canvasRect.height, canvasRect.width, CV_8UC4, jarkUtils::to_cv_scalar(t.page));

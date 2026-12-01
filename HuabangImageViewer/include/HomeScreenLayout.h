@@ -14,7 +14,7 @@ struct Rect {
 
 // 内容区的设计坐标（下面各矩形都在这 500×350 里）。
 inline constexpr int WIDTH = 500;
-inline constexpr int HEIGHT = 350;
+inline constexpr int HEIGHT = 372;   // 2026-12-01 底部加了版本号一行
 inline constexpr int BASE_DPI = 96;
 
 // 整张首页（= 无图启动时的窗口客户区）和设置窗口差不多大（维护者 2026-12-01）：
@@ -36,8 +36,12 @@ inline constexpr std::array<Rect, 3> GUIDE_CARDS{
     Rect{ 182, 174, 136, 108 },
     Rect{ 328, 174, 136, 108 },
 };
-// 底部原来是一行「设置 → 快捷键：…」的指引文字，改成能直接点的「设置」按钮（维护者 2026-12-01）
-inline constexpr Rect SETTINGS_BUTTON{ 190, 298, 120, 32 };
+// 底部原来是一行「设置 → 快捷键：…」的指引文字，改成能直接点的按钮（维护者 2026-12-01）：
+// 「文件关联」直接打开设置的文件关联一节，「设置」打开设置首页；两个按钮并排居中。
+inline constexpr Rect ASSOCIATION_BUTTON{ 130, 298, 116, 32 };
+inline constexpr Rect SETTINGS_BUTTON{ 254, 298, 116, 32 };
+// 最下面一行小字：版本号 · 提交号 · 编译时间（和设置 › 关于里的一样），反馈问题时一眼对上是哪次构建
+inline constexpr Rect VERSION_LINE{ 36, 340, 428, 22 };
 
 constexpr int scaleForDpi(int value, int dpi) {
     return dpi > 0 ? (value * dpi + BASE_DPI / 2) / BASE_DPI : value;
@@ -92,6 +96,9 @@ constexpr bool hitOpenButton(const Rect& renderedHome, int clientX, int clientY)
 constexpr bool hitSettingsButton(const Rect& renderedHome, int clientX, int clientY) {
     return hitContentRect(SETTINGS_BUTTON, renderedHome, clientX, clientY);
 }
+constexpr bool hitAssociationButton(const Rect& renderedHome, int clientX, int clientY) {
+    return hitContentRect(ASSOCIATION_BUTTON, renderedHome, clientX, clientY);
+}
 
 constexpr bool hasSeparatedGuideCards() {
     for (std::size_t index = 0; index < GUIDE_CARDS.size(); ++index) {
@@ -109,7 +116,8 @@ inline constexpr bool USES_LEGACY_JARKVIEWER_DIAGRAM = false;
 inline constexpr bool USES_RASTER_HERO_IMAGE = false;
 
 static_assert(isInside(TITLE) && isInside(SUBTITLE));
-static_assert(isInside(OPEN_BUTTON) && isInside(SETTINGS_BUTTON));
+static_assert(isInside(OPEN_BUTTON) && isInside(SETTINGS_BUTTON) && isInside(ASSOCIATION_BUTTON) && isInside(VERSION_LINE));
+static_assert(!overlaps(ASSOCIATION_BUTTON, SETTINGS_BUTTON) && !overlaps(SETTINGS_BUTTON, VERSION_LINE));
 static_assert(hasSeparatedGuideCards());
 static_assert(CONTENT_X >= 0 && CONTENT_Y >= 0 && CONTENT_X + CONTENT_WIDTH <= CANVAS_WIDTH &&
     CONTENT_Y + CONTENT_HEIGHT <= CANVAS_HEIGHT - TOOLBAR_RESERVE);

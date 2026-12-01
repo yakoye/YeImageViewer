@@ -2621,7 +2621,7 @@ void expectHomeScreenLayout() {
     passOrFail("startup is a code-laid-out functional page without a raster hero image",
         !HomeScreenLayout::USES_LEGACY_JARKVIEWER_DIAGRAM &&
         !HomeScreenLayout::USES_RASTER_HERO_IMAGE &&
-        HomeScreenLayout::WIDTH == 500 && HomeScreenLayout::HEIGHT == 350 &&
+        HomeScreenLayout::WIDTH == 500 && HomeScreenLayout::HEIGHT == 372 &&
         HomeScreenLayout::hasSeparatedGuideCards());
     passOrFail("startup open button and settings button stay inside the canvas, settings below the cards",
         HomeScreenLayout::isInside(HomeScreenLayout::OPEN_BUTTON) &&
@@ -2629,7 +2629,9 @@ void expectHomeScreenLayout() {
         HomeScreenLayout::OPEN_BUTTON.y < HomeScreenLayout::GUIDE_CARDS.front().y &&
         HomeScreenLayout::GUIDE_CARDS.front().y +
             HomeScreenLayout::GUIDE_CARDS.front().height < HomeScreenLayout::SETTINGS_BUTTON.y &&
-        HomeScreenLayout::SETTINGS_BUTTON.x * 2 + HomeScreenLayout::SETTINGS_BUTTON.width == HomeScreenLayout::WIDTH);
+        HomeScreenLayout::ASSOCIATION_BUTTON.x + HomeScreenLayout::SETTINGS_BUTTON.x + HomeScreenLayout::SETTINGS_BUTTON.width == HomeScreenLayout::WIDTH &&
+        HomeScreenLayout::ASSOCIATION_BUTTON.y == HomeScreenLayout::SETTINGS_BUTTON.y &&
+        HomeScreenLayout::VERSION_LINE.y >= HomeScreenLayout::SETTINGS_BUTTON.y + HomeScreenLayout::SETTINGS_BUTTON.height);
     // 内容区设计坐标 → 整张首页按 rendered 画出来时的客户区坐标
     const auto toClient = [](const HomeScreenLayout::Rect& rendered, double ux, double uy) {
         const double cx = HomeScreenLayout::CONTENT_X + ux * HomeScreenLayout::CONTENT_SCALE_NUM / HomeScreenLayout::CONTENT_SCALE_DEN;
@@ -2648,6 +2650,12 @@ void expectHomeScreenLayout() {
         passOrFail("the home settings button is hit through a scaled render and does not steal the open button",
             HomeScreenLayout::hitSettingsButton(rendered, sx, sy) && !HomeScreenLayout::hitOpenButton(rendered, sx, sy) &&
             HomeScreenLayout::hitOpenButton(rendered, ox, oy) && !HomeScreenLayout::hitSettingsButton(rendered, ox, oy));
+        // 维护者 2026-12-01：首页加「文件关联」一键打开设置的关联一节
+        const auto& a = HomeScreenLayout::ASSOCIATION_BUTTON;
+        const auto [ax, ay] = toClient(rendered, a.x + a.width / 2.0, a.y + a.height / 2.0);
+        passOrFail("the home file-association button is hit on its own and never as settings or open",
+            HomeScreenLayout::hitAssociationButton(rendered, ax, ay) && !HomeScreenLayout::hitSettingsButton(rendered, ax, ay) &&
+            !HomeScreenLayout::hitOpenButton(rendered, ax, ay) && !HomeScreenLayout::hitAssociationButton(rendered, sx, sy));
     }
     // 维护者 2026-12-01：首页「设置」被底部浮动工具栏压住点不到。首页做成和设置窗口差不多大，
     // 任何 DPI 下设置按钮（整个内容区）都在工具栏和它的悬停显现区上方。
@@ -2656,8 +2664,8 @@ void expectHomeScreenLayout() {
         const auto canvas = HomeScreenLayout::nativeCanvas(dpi);
         const auto place = HomeScreenLayout::contentPlacement(dpi);
         const auto bar = OverlayLayout::toolbarRect(canvas.width, canvas.height, dpi);
-        const int settingsBottom = place.y + HomeScreenLayout::scaleForDpi(
-            HomeScreenLayout::SETTINGS_BUTTON.y + HomeScreenLayout::SETTINGS_BUTTON.height, HomeScreenLayout::contentDpi(dpi));
+        const int settingsBottom = place.y + HomeScreenLayout::scaleForDpi(   // 最下面的版本行也在工具栏上方
+            HomeScreenLayout::VERSION_LINE.y + HomeScreenLayout::VERSION_LINE.height, HomeScreenLayout::contentDpi(dpi));
         clearOfToolbar &= settingsBottom <= bar.y - HomeScreenLayout::scaleForDpi(12, dpi) &&
             place.x >= 0 && place.x + place.width <= canvas.width;
     }
@@ -3029,8 +3037,19 @@ void expectFullscreenInfoBar() {
     passOrFail("fullscreen info bar hugs the top-left corner",
         narrow.x == 12 && narrow.y == 12 && narrow.width == 320 && narrow.height == 26);
     const auto clamped = FullscreenInfoBar::place(1920, 1080, 96, 4000);
-    passOrFail("a very long title is capped at half the canvas width",
-        clamped.width == 960);
+    passOrFail("a very long title is capped at three quarters of the canvas width",
+        clamped.width == 1440);
+    {
+        // 维护者 2026-12-01：信息条末尾的倍率被省略成「100...」。放不下时只省略文件名中间，序号、尺寸、倍率完整。
+        const std::wstring name = L"gpu矩阵乘计算模型心智图_2026-07-15_15-13-01.png";
+        const std::wstring title = L"[05/31] " + name + L" 1514x857(1.6MB) 100%";
+        const auto shortTitle = FullscreenInfoBar::shortenFileName(title, name, 12);
+        passOrFail("a long file name is shortened in the middle while index, size and zoom stay whole",
+            shortTitle.starts_with(L"[05/31] gpu") && shortTitle.ends_with(L".png 1514x857(1.6MB) 100%") &&
+            shortTitle.find(L"\u2026") != std::wstring::npos && shortTitle.size() < title.size() &&
+            FullscreenInfoBar::shortenFileName(title, name, name.size()) == title &&
+            FullscreenInfoBar::shortenFileName(title, L"other.png", 5) == title);
+    }
     passOrFail("the bar disappears in a window too small to hold it",
         FullscreenInfoBar::place(40, 40, 96, 300).empty());
     // 「实况」标记同在左上角，显示信息条时要整体让开一行，否则两者叠在一起。

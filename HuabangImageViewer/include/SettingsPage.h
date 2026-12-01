@@ -368,7 +368,7 @@ namespace SettingsPage {
         const int w = 168, gap = 12, total = w * 2 + gap;
         return { card.centerX() - total / 2 + index * (w + gap), card.bottom() - 24 - 36, w, 36 };
     }
-    inline constexpr Rect aboutDonateLink(const Rect& card) { return { card.x + 40, card.y + 330, card.width - 80, 32 }; }
+    inline constexpr Rect aboutDonateLink(const Rect& card) { return { card.x + 40, card.y + 276, card.width - 80, 32 }; }   // 编译时间 / Commit 两行去掉后上移
     inline constexpr int DONATE_QR = 220;
     inline constexpr Rect aboutQr(const Rect& card, int index) {
         const int gap = 40, total = DONATE_QR * 2 + gap;

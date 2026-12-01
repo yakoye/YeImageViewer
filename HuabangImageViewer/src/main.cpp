@@ -869,7 +869,7 @@ public:
             imgFileList.emplace_back(m_wndCaption);
             curFileIdx = 0;
             imgDB.put(m_wndCaption, { ImageFormat::Still,
-                imgDB.getHomeMat(GetDpiForWindow(m_hWnd)), {}, {}, getUIString(32) });
+                homeMat(), {}, {}, getUIString(32) });
         }
         else if (curFileIdx >= (int)imgFileList.size()) {
             curFileIdx = (int)imgFileList.size() - 1;
@@ -1718,6 +1718,21 @@ public:
             { rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top }, x, y);
     }
 
+    // 首页图：先把版本行交给图片库（版本号只在本文件定义），再取按当前 DPI 画好的首页
+    cv::Mat homeMat() {
+        if (imgDB.homeVersionLine.empty())
+            imgDB.homeVersionLine = std::format("{}  ·  {}  ·  {}", jarkUtils::wstringToUtf8(appVersion), BuildInfo::commitId(), BuildInfo::buildTime());
+        return imgDB.getHomeMat(GetDpiForWindow(m_hWnd));
+    }
+
+    bool isHomeAssociationButtonAt(int x, int y) const {
+        if (hasCurrentImagePath() || curPar.rotation != 0)
+            return false;
+        const auto rect = currentImageRect();
+        return HomeScreenLayout::hitAssociationButton(
+            { rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top }, x, y);
+    }
+
     bool isHomeSettingsButtonAt(int x, int y) const {
         if (hasCurrentImagePath() || curPar.rotation != 0)
             return false;
@@ -1938,7 +1953,7 @@ public:
             imgFileList.emplace_back(m_wndCaption);
             curFileIdx = 0;
             imgDB.put(m_wndCaption, { ImageFormat::Still,
-                imgDB.getHomeMat(GetDpiForWindow(m_hWnd)), {}, {}, getUIString(32) });
+                homeMat(), {}, {}, getUIString(32) });
             adoptImage(imgDB.getCheckedPtr(imgFileList[curFileIdx], imgFileList[curFileIdx]));
             applyHomeWindowSize();
             return;
@@ -1987,7 +2002,7 @@ public:
                 imgFileList.emplace_back(m_wndCaption);
                 curFileIdx = 0;
                 imgDB.put(m_wndCaption, { ImageFormat::Still,
-                    imgDB.getHomeMat(GetDpiForWindow(m_hWnd)), {}, {}, getUIString(32) });
+                    homeMat(), {}, {}, getUIString(32) });
             }
             else { // 打开的文件不支持，默认加到尾部
                 imgFileList.emplace_back(fullPath.wstring());
@@ -2507,6 +2522,13 @@ public:
                 ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 0 });
                 return;
             }
+            if (isHomeAssociationButtonAt(x, y)) {
+                // 直接打开设置的「文件关联」一节（入口编号 1，见 SettingsPage::sectionForEntry）
+                presentationClickCandidate = false;
+                mouseIsPressing = false;
+                ++probeSettingRequests; operateQueue.push({ ActionENUM::setting, 1 });
+                return;
+            }
 
             // 点「实况」标记只当作播放请求：不开始拖动，沉浸预览下也不算点在图片外面
             if (currentIsLivePhoto() && liveBadgeRect.contains(x, y)) {
@@ -2834,7 +2856,7 @@ public:
             return;
         }
         mousePos = { x, y };
-        SetCursor(LoadCursorW(nullptr, isHomeOpenButtonAt(x, y) || isHomeSettingsButtonAt(x, y) ? IDC_HAND : IDC_ARROW));
+        SetCursor(LoadCursorW(nullptr, isHomeOpenButtonAt(x, y) || isHomeSettingsButtonAt(x, y) || isHomeAssociationButtonAt(x, y) ? IDC_HAND : IDC_ARROW));
 
         if (presentationClickCandidate) {
             const int deltaX = x - presentationPressPos.x;
@@ -5965,6 +5987,7 @@ public:
     std::wstring infoBarMeasuredTitle;
     std::string infoBarUtf8Title;
     int infoBarMeasuredDpi = 0;
+    int infoBarMeasuredCanvas = 0;
     int infoBarTextWidth = 0;
 
     void drawFullscreenInfoBar(cv::Mat& canvas) {
@@ -5974,14 +5997,35 @@ public:
         const int dpi = overlayDpi();
         textDrawer.setSize(TextRenderingPolicy::scaledPixelSize(
             TextRenderingPolicy::LOGICAL_FONT_SIZE, static_cast<uint32_t>(dpi)));
-        if (infoBarMeasuredTitle != currentTitleText || infoBarMeasuredDpi != dpi) {
-            infoBarUtf8Title = jarkUtils::wstringToUtf8(currentTitleText);
-            const int measured = textDrawer.measureWidth(infoBarUtf8Title.c_str());
-            infoBarTextWidth = measured > 0 ?
-                FullscreenInfoBar::measuredTextWidth(measured,dpi) :
-                static_cast<int>(currentTitleText.size()) * 8;
+        if (infoBarMeasuredTitle != currentTitleText || infoBarMeasuredDpi != dpi || infoBarMeasuredCanvas != canvas.cols) {
+            // 放不下时把文件名中间省略（保留开头和扩展名），序号、尺寸、倍率始终完整显示
+            const int maxText = FullscreenInfoBar::maxTextWidth(canvas.cols, dpi);
+            const auto widthOf = [&](const std::wstring& text) {
+                const auto utf8 = jarkUtils::wstringToUtf8(text);
+                const int measured = textDrawer.measureWidth(utf8.c_str());
+                return measured > 0 ? FullscreenInfoBar::measuredTextWidth(measured, dpi) : static_cast<int>(text.size()) * 8;
+            };
+            std::wstring shown = currentTitleText;
+            int width = widthOf(shown);
+            const std::wstring name = hasCurrentImagePath() ?
+                std::filesystem::path(imgFileList[curFileIdx]).filename().wstring() : std::wstring{};
+            if (width > maxText && name.size() > 6) {
+                std::size_t lo = 4, hi = name.size() - 1;   // 二分：能放下的最多保留字符数
+                std::wstring best = FullscreenInfoBar::shortenFileName(currentTitleText, name, lo);
+                while (lo <= hi) {
+                    const std::size_t mid = (lo + hi) / 2;
+                    auto candidate = FullscreenInfoBar::shortenFileName(currentTitleText, name, mid);
+                    if (widthOf(candidate) <= maxText) { best = std::move(candidate); lo = mid + 1; }
+                    else { if (mid == 0) break; hi = mid - 1; }
+                }
+                shown = best;
+                width = widthOf(shown);
+            }
+            infoBarUtf8Title = jarkUtils::wstringToUtf8(shown);
+            infoBarTextWidth = width;
             infoBarMeasuredTitle = currentTitleText;
             infoBarMeasuredDpi = dpi;
+            infoBarMeasuredCanvas = canvas.cols;
         }
         const std::string& utf8Title = infoBarUtf8Title;
         const int textWidth = infoBarTextWidth;
@@ -6765,7 +6809,7 @@ public:
 
                 if (currentPath == m_wndCaption) {
                     imgDB.put(m_wndCaption, { ImageFormat::Still,
-                        imgDB.getHomeMat(GetDpiForWindow(m_hWnd)), {}, {}, getUIString(32) });
+                        homeMat(), {}, {}, getUIString(32) });
                     adoptImage(imgDB.getCheckedPtr(currentPath, currentPath));
                 }
                 else {
@@ -8219,6 +8263,7 @@ int WINAPI wWinMain(
         const auto savedLanguage=GlobalVar::settingParameter.UI_LANG;const bool savedDark=GlobalVar::isCurrentUIDarkMode;
         try{
             ImageDatabase db;
+            db.homeVersionLine=std::format("{}  ·  {}  ·  {}",jarkUtils::wstringToUtf8(appVersion),BuildInfo::commitId(),BuildInfo::buildTime());
             for(int language=0;language<3;++language)for(bool dark:{false,true}){
                 GlobalVar::settingParameter.UI_LANG=language;GlobalVar::isCurrentUIDarkMode=dark;
                 const auto image=db.getHomeMat(144);
