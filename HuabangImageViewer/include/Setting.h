@@ -1191,13 +1191,19 @@ private:
             if (!result.associationSucceeded)
                 MessageBoxW(m_hwnd, getUIStringW(3), getUIStringW(1), MB_OK | MB_ICONERROR);
             else if (result.defaultSelectionRequired) {
+                // 直接打开「默认应用」里花棒自己那一页（registeredAppUser 认 RegisteredApplications 下的值名），
+                // 不再是通用列表：Win11 那页顶上有「设为默认值」，一次把登记的格式都设好（维护者 2026-12-01）。
+                // 系统不认这个参数时（旧版 Win10）会退回默认应用首页，照样能用。
                 std::wstring message = trW(
-                    L"所选格式已登记到打开方式。\nWindows 10/11 需要您在系统设置中确认默认应用。\n\n现在打开默认应用设置吗？",
-                    L"Selected formats are registered in Open with.\nWindows 10/11 requires you to confirm the default app in Settings.\n\nOpen Default apps now?",
-                    L"所選格式已登記到開啟方式。\nWindows 10/11 需要您在系統設定中確認預設應用程式。\n\n現在開啟預設應用程式設定嗎？");
+                    L"所选格式已登记到打开方式。\nWindows 10/11 只允许在系统设置里确认默认应用。\n\n接下来会打开「默认应用 › Huabang ImageViewer」，点页面顶部的「设为默认值」即可一次设好全部格式。\n现在打开吗？",
+                    L"Selected formats are registered in Open with.\nWindows 10/11 only lets you confirm the default app in Settings.\n\nDefault apps > Huabang ImageViewer will open next; click \"Set default\" at the top to set all formats at once.\nOpen it now?",
+                    L"所選格式已登記到開啟方式。\nWindows 10/11 只允許在系統設定裡確認預設應用程式。\n\n接下來會開啟「預設應用程式 › Huabang ImageViewer」，按頁面頂端的「設定預設值」即可一次設好全部格式。\n現在開啟嗎？");
                 if (result.thumbnailOperationFailed) message += L"\n\n" + std::wstring(getUIStringW(41));
                 if (MessageBoxW(m_hwnd, message.c_str(), getUIStringW(1), MB_YESNO | MB_ICONINFORMATION) == IDYES) {
-                    const auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(m_hwnd, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOWNORMAL));
+                    auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(m_hwnd, L"open",
+                        L"ms-settings:defaultapps?registeredAppUser=HuabangImageViewer", nullptr, nullptr, SW_SHOWNORMAL));
+                    if (opened <= 32)
+                        opened = reinterpret_cast<INT_PTR>(ShellExecuteW(m_hwnd, L"open", L"ms-settings:defaultapps", nullptr, nullptr, SW_SHOWNORMAL));
                     if (opened <= 32) MessageBoxW(m_hwnd,
                         trW(L"无法打开系统设置，请手动进入 Windows 设置 → 应用 → 默认应用。",
                             L"Could not open Settings. Open Windows Settings > Apps > Default apps manually.",
