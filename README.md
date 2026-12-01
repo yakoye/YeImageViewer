@@ -28,7 +28,7 @@ PSD/PSB 图层与通道采用 PhotoCraft 后端，支持临时分组显隐、蒙
 
 本项目基于 [JarkViewer](https://github.com/jark006/JarkViewer) 开发，并遵循 GNU GPL v3 许可证。感谢上游作者 JARK006 与所有贡献者。
 
-![Preview](preview.png)
+![Preview](preview.jpg)
 
 > 图为沉浸显示模式与完整信息面板。示例照片取自 [raw.pixls.us](https://raw.pixls.us/)（CC0 公有领域），相机 Nikon COOLPIX P1000。
 

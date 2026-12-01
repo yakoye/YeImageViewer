@@ -22,7 +22,7 @@ Current version: **v1.41.0** · [Changelog](CHANGELOG.md)
 
 This project is based on [JarkViewer](https://github.com/jark006/JarkViewer) and is licensed under GNU GPL v3. Thanks to upstream author JARK006 and all contributors.
 
-![Preview](preview.png)
+![Preview](preview.jpg)
 
 > Immersive view with the full information panel. The sample photo comes from [raw.pixls.us](https://raw.pixls.us/) (CC0 public domain), shot on a Nikon COOLPIX P1000.
 

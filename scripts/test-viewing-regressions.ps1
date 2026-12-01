@@ -1412,14 +1412,14 @@ function Test-ShortcutAudit {
     # 界面顺序不是枚举存储顺序，从两个生产声明建立映射，不能手抄一张顺序表。
     $configSource=Get-Content (Join-Path $PSScriptRoot '../HuabangImageViewer/include/ShortcutConfig.h') -Raw
     $settingSource=Get-Content (Join-Path $PSScriptRoot '../HuabangImageViewer/include/Setting.h') -Raw
-    $enumBody=[regex]::Match($configSource,'enum class Action : uint32_t\s*\{([\s\S]*?)\};').Groups[1].Value
+    $enumBody=[regex]::Match($configSource,'enum class Action : uint32_t\s*\{([\s\S]*?)\};').Groups[1].Value -replace '//.*',''   # 枚举里的行尾注释不算动作名
     $actionNumbers=@{}; $number=0
     foreach($name in ($enumBody -split ',')) {
         $name=$name.Trim()
         if($name -and $name -ne 'Count') {$actionNumbers[$name]=$number; $number++}
     }
     $rows=@([regex]::Matches($settingSource,'ShortcutItem\{\s*ShortcutConfig::Action::(\w+),') | ForEach-Object {$_.Groups[1].Value})
-    Assert-True ($rows.Count -eq 37 -and $actionNumbers.Count -eq 37 -and (@($rows | Select-Object -Unique).Count -eq 37)) '快捷键审计清单覆盖全部生产界面动作且无重复'
+    Assert-True ($rows.Count -ge 37 -and $rows.Count -eq $actionNumbers.Count -and (@($rows | Select-Object -Unique).Count -eq $rows.Count) -and -not ($rows | Where-Object { -not $actionNumbers.ContainsKey($_) })) '快捷键审计清单覆盖全部生产界面动作且无重复'
     for($bindingIndex=0;$bindingIndex -lt $rows.Count;$bindingIndex++) {
         # 点该行的键帽进入录制（定位消息先把这一行滚到可见），再按 F5。
         $settings=Open-ShortcutSettings

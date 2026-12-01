@@ -8,7 +8,7 @@ try {
     Copy-Item -LiteralPath $Viewer -Destination (Join-Path $source 'huabang-imageviewer.exe')
     $version = (Get-Item -LiteralPath $Viewer).VersionInfo.ProductVersion
     $buildFolder = "v${version}_abc1234_20261128-2231"
-    $relative = if ($version.Contains('-')) {"HuabangImageViewer\候选版\v$version\$buildFolder"} else {"HuabangImageViewer\v$version\$buildFolder"}
+    $relative = if ($version.Contains('-')) {"Huabang-ImageViewer\候选版\v$version\$buildFolder"} else {"Huabang-ImageViewer\v$version\$buildFolder"}
     [IO.File]::WriteAllText((Join-Path $source 'BUILDINFO.txt'), "version=$version`r`ncommit=abc1234`r`nbuildTime=2026-11-28 22:31`r`n")
     $package = "Huabang-ImageViewer-v$version-win-x64-portable"
     foreach ($name in @("$package.zip", "$package.7z", 'SHA256SUMS.txt', 'huabang-imageviewer.db')) {
